@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.3.0] - 2026-12-02
+
 ### Ajouté
 - Vue « papier » : **page continue**, ou **pages** au format choisi (A4, A5, A3, Letter, Legal ; portrait ou paysage ; marges réglables). Tailles en points, retours à la ligne et sauts de page fidèles à l'impression ; un titre n'est jamais laissé seul en bas de page. Cases et notes modifiables directement sur la page.
 - **Export PDF** identique à la vue « Pages » (mêmes positions, mêmes polices intégrées), texte cherchable et copiable, numéros de page.
