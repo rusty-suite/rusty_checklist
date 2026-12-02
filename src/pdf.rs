@@ -11,7 +11,9 @@ use crate::layout::{metrics as m, PageSetup};
 use crate::model::{Document, ItemKind, State};
 use crate::ui::page::{lay, measure, Laid, Shape};
 use egui::Color32;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// Polices intégrées : (nom de famille egui, fichier TrueType).

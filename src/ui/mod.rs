@@ -4,6 +4,7 @@
 pub mod home;
 pub mod list;
 pub mod page;
+pub mod server;
 pub mod settings;
 pub mod templates;
 
