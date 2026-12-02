@@ -18,9 +18,10 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
         summary(app, ui);
         ui.add_space(tk::SPACE_3);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if app.settings.view == crate::layout::ViewMode::Screen {
-                ui.set_max_width(tk::CONTENT_MAX + 240.0);
-                lines(app, ui, now);
+            if app.editing {
+                centered(ui, tk::CONTENT_MAX + 240.0, |ui| super::editor::show(app, ui, now));
+            } else if app.settings.view == crate::layout::ViewMode::Screen {
+                centered(ui, tk::CONTENT_MAX + 240.0, |ui| lines(app, ui, now));
             } else {
                 super::page::show(app, ui, now);
             }
@@ -28,41 +29,97 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
     });
 }
 
-/// Onglets des checklists ouvertes (une seule : pas de barre).
-fn tabs(app: &mut App, ctx: &egui::Context) {
-    if app.docs.len() < 2 {
-        return;
-    }
-    let (mut close, mut detach) = (None, None);
-    egui::TopBottomPanel::top("rcl_tabs").frame(egui::Frame::new().fill(tk::BG_PANEL).inner_margin(ui_kit::theme::margin_xy(tk::SPACE_3, tk::SPACE_1))).show(ctx, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (i, d) in app.docs.iter().enumerate() {
-                let mut label = d.name();
-                if d.is_dirty() {
-                    label.push_str(" •");
-                }
-                let tab = ui.selectable_label(i == app.active, Text::Label.rich(label)).on_hover_text(d.path.display().to_string());
-                if tab.clicked() {
-                    app.active = i;
-                }
-                tab.context_menu(|ui| {
-                    if ui.button(app.lang.t("window.detach")).clicked() {
-                        detach = Some(i);
-                        ui.close_menu();
-                    }
-                });
-                if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &app.lang.t("toolbar.close")).clicked() {
-                    close = Some(i);
-                }
-                ui.add_space(tk::SPACE_2);
-            }
+/// Colonne de largeur bornée, centrée dans la place disponible.
+fn centered(ui: &mut egui::Ui, max: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let w = ui.available_width().min(max);
+    let side = ((ui.available_width() - w) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(side);
+        ui.vertical(|ui| {
+            ui.set_width(w);
+            add(ui);
         });
     });
+}
+
+/// Onglets des checklists ouvertes, comme ceux d'un navigateur : un clic affiche la liste,
+/// × (ou clic du milieu) la ferme, clic droit pour l'ouvrir dans une nouvelle fenêtre ;
+/// + crée une checklist, en ouvre une ou part d'un modèle.
+fn tabs(app: &mut App, ctx: &egui::Context) {
+    let (mut show, mut close, mut detach) = (None, None, None);
+    let mut add: Option<u8> = None;
+    let lang = app.lang.clone();
+    egui::TopBottomPanel::top("rcl_tabs").frame(egui::Frame::new().fill(tk::BG_PANEL).inner_margin(ui_kit::theme::margin_xy(tk::SPACE_3, tk::SPACE_2))).show(ctx, |ui| {
+        egui::ScrollArea::horizontal().id_salt("rcl_tab_scroll").max_height(34.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, d) in app.docs.iter().enumerate() {
+                    let active = i == app.active;
+                    let fill = if active { tk::BG_RAISED } else { tk::BG_WINDOW };
+                    let stroke = egui::Stroke::new(1.0, if active { tk::ACCENT_RUST } else { tk::BORDER });
+                    egui::Frame::new().fill(fill).stroke(stroke).corner_radius(ui_kit::theme::radius(tk::RADIUS_LG)).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let name = d.name();
+                            let short: String = if name.chars().count() > 28 { format!("{}…", name.chars().take(27).collect::<String>()) } else { name };
+                            // Point : modifications pas encore enregistrées.
+                            let label = if d.is_dirty() { format!("● {short}") } else { short };
+                            let color = if active { tk::TEXT_PRIMARY } else { tk::TEXT_SECONDARY };
+                            let r = ui.add(egui::Label::new(Text::Label.rich(label).color(color)).sense(egui::Sense::click())).on_hover_text(d.path.display().to_string());
+                            if r.clicked() {
+                                show = Some(i);
+                            }
+                            if r.middle_clicked() {
+                                close = Some(i);
+                            }
+                            r.context_menu(|ui| {
+                                if ui.button(lang.t("window.detach")).clicked() {
+                                    detach = Some(i);
+                                    ui.close_menu();
+                                }
+                                if ui.button(lang.t("toolbar.close")).clicked() {
+                                    close = Some(i);
+                                    ui.close_menu();
+                                }
+                            });
+                            if ui.add(egui::Button::new(ui_kit::icons::rich(ui_kit::icons::phosphor::X, 12.0)).frame(false)).on_hover_text(lang.t("toolbar.close")).clicked() {
+                                close = Some(i);
+                            }
+                        });
+                    });
+                }
+                let plus = ui_kit::icon_button(ui, ui_kit::icons::phosphor::PLUS, &lang.t("tabs.add"));
+                let menu = ui.make_persistent_id("rcl_tab_add");
+                if plus.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(menu));
+                }
+                egui::popup::popup_below_widget(ui, menu, &plus, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    ui.set_min_width(200.0);
+                    if ui.button(lang.t("tabs.new_blank")).clicked() {
+                        add = Some(0);
+                    }
+                    if ui.button(lang.t("toolbar.open")).clicked() {
+                        add = Some(1);
+                    }
+                    if ui.button(lang.t("home.from_template")).clicked() {
+                        add = Some(2);
+                    }
+                });
+            });
+        });
+    });
+    if let Some(i) = show {
+        app.active = i;
+    }
     if let Some(i) = close {
         app.close(i);
     }
     if let Some(i) = detach {
         app.detach(i);
+    }
+    match add {
+        Some(0) => app.new_blank(),
+        Some(1) => app.browse_open(),
+        Some(2) => app.section = crate::app::Section::Templates,
+        _ => {}
     }
 }
 
@@ -89,6 +146,12 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(tk::SPACE_2);
         ui.horizontal_wrapped(|ui| {
+            // Remplir les cases, ou éditer le contenu (types et textes des lignes).
+            let modes = [lang.t("editor.mode_fill"), lang.t("editor.mode_edit")];
+            let mut mi = usize::from(app.editing);
+            if ui_kit::select(ui, "rcl_mode", &mut mi, &modes) {
+                app.editing = mi == 1;
+            }
             // Vue : écran, feuille continue, pages (aussi dans les paramètres).
             let views = crate::layout::ViewMode::ALL;
             let labels: Vec<String> = views.iter().map(|v| lang.t(v.key())).collect();

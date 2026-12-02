@@ -16,11 +16,11 @@ pub fn mm_to_pt(mm: f32) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewMode {
     /// Liste à l'écran (largeur de la fenêtre), sans papier.
-    #[default]
     Screen,
     /// Une seule feuille continue de la largeur du papier.
     Continuous,
-    /// Pages séparées au format du papier.
+    /// Pages séparées au format du papier, centrées (vue par défaut).
+    #[default]
     Paged,
 }
 

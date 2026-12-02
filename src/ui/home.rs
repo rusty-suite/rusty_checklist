@@ -19,16 +19,22 @@ pub fn empty(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::DropResult::None => {}
     }
     ui.add_space(tk::SPACE_3);
-    if ui_kit::button_icon(ui, ui_kit::icons::phosphor::CLIPBOARD_TEXT, &lang.t("home.from_template"), ButtonKind::Secondary).clicked() {
-        app.section = crate::app::Section::Templates;
-    }
+    ui.horizontal(|ui| {
+        if ui_kit::button_icon(ui, ui_kit::icons::phosphor::PLUS, &lang.t("home.new_blank"), ButtonKind::Primary).clicked() {
+            app.new_blank();
+        }
+        if ui_kit::button_icon(ui, ui_kit::icons::phosphor::CLIPBOARD_TEXT, &lang.t("home.from_template"), ButtonKind::Secondary).clicked() {
+            app.section = crate::app::Section::Templates;
+        }
+    });
     if !app.settings.recent.is_empty() {
         ui.add_space(tk::SPACE_4);
         recent(app, ui);
     }
 }
 
-/// Checklists récentes : une carte par fichier (absent : grisé, retiré au clic).
+/// Checklists récentes : une rangée par fichier. Un clic sur le nom (ou le dossier) ouvre
+/// la checklist ; un fichier absent est grisé, × le retire de la liste.
 pub fn recent(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     ui.label(Text::Overline.rich(lang.t("home.recent")).color(tk::TEXT_SECONDARY));
@@ -41,17 +47,43 @@ pub fn recent(app: &mut App, ui: &mut egui::Ui) {
         let exists = path.is_file();
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
-        let meta = if exists { lang.t("home.markdown") } else { lang.t("home.missing") };
-        if ui_kit::file_card(ui, &name, &meta, &dir, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if exists && ui_kit::button(ui, &lang.t("home.open"), ButtonKind::Secondary).clicked() {
-                    open = Some(path.clone());
-                }
+        egui::Frame::new()
+            .fill(tk::BG_PANEL)
+            .stroke(egui::Stroke::new(1.0, tk::BORDER))
+            .corner_radius(ui_kit::theme::radius(tk::RADIUS_LG))
+            .inner_margin(ui_kit::theme::margin_xy(tk::SPACE_3, tk::SPACE_2))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let icon_color = if exists { tk::ACCENT_RUST } else { tk::TEXT_MUTED };
+                    ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::LIST_CHECKS, 22.0).color(icon_color));
+                    let r = ui
+                        .vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let color = if exists { tk::TEXT_PRIMARY } else { tk::TEXT_MUTED };
+                            let a = ui.add(egui::Label::new(Text::BodyStrong.rich(&name).color(color)).sense(egui::Sense::click()));
+                            let meta = if exists { dir.clone() } else { format!("{} · {dir}", lang.t("home.missing")) };
+                            let b = ui.add(egui::Label::new(Text::MonoSmall.rich(meta).color(tk::ACCENT_TEAL_TEXT)).truncate().sense(egui::Sense::click()));
+                            a.union(b)
+                        })
+                        .inner;
+                    if exists {
+                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(path.display().to_string());
+                        if r.clicked() {
+                            open = Some(path.clone());
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &lang.t("home.forget")).clicked() {
+                            forget = Some(i);
+                        }
+                        if exists && ui_kit::button(ui, &lang.t("home.open"), ButtonKind::Secondary).clicked() {
+                            open = Some(path.clone());
+                        }
+                    });
+                });
             });
-        }) {
-            forget = Some(i);
-        }
-        ui.add_space(tk::SPACE_2);
+        ui.add_space(tk::SPACE_1);
     }
     if let Some(p) = open {
         app.open(&p);
