@@ -1,0 +1,47 @@
+/* Rusty Checklist : vue web. Couleurs de la charte Rusty Suite (thème sombre). */
+:root {
+  --bg: #0b0f17; --panel: #111827; --raised: #1a2232; --border: #263042; --text: #e5e7eb;
+  --muted: #8b95a7; --rust: #f97316; --teal: #2dd4bf; --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444; --idle: #9aa3b0;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 24px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+header strong { color: var(--rust); }
+nav { display: flex; gap: 16px; align-items: center; flex: 1; flex-wrap: wrap; }
+nav a { color: var(--text); text-decoration: none; }
+nav a:hover { color: var(--rust); }
+.logout { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); }
+main { max-width: 1000px; margin: 0 auto; padding: 20px 16px 60px; }
+h1 { font-size: 1.5em; } h2 { font-size: 1.2em; margin-top: 1.6em; } h3 { font-size: 1.05em; }
+a { color: var(--teal); }
+button, input { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+button { cursor: pointer; } button:hover { border-color: var(--rust); }
+button.primary { background: var(--rust); border-color: var(--rust); color: #fff; }
+.card { display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; color: var(--text); text-decoration: none; }
+a.card:hover { border-color: var(--rust); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.login { max-width: 380px; margin: 60px auto; display: grid; gap: 12px; }
+.login label { display: grid; gap: 4px; color: var(--muted); }
+.error { color: var(--bad); } .msg, .muted { color: var(--muted); }
+.bar { height: 6px; background: var(--raised); border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
+.bar span { display: block; height: 100%; background: var(--ok); }
+.bad { color: var(--bad); }
+.tree { list-style: none; padding: 0; } .tree li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.tree .bar { max-width: 240px; }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; } .inline { display: flex; gap: 6px; }
+.listhead { margin-bottom: 12px; } .listhead .bar { max-width: 360px; }
+.doc { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px 20px 20px; }
+.item { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.item .label { flex: 1; } .item.field .label { flex: 0 0 auto; font-weight: 600; }
+.item .note { flex: 0 0 36%; } .item.field .note { flex: 1; }
+.item[data-state="done"] .label, .item[data-state="cancel"] .label { color: var(--muted); }
+.item[data-state="cancel"] .label { text-decoration: line-through; }
+.box { width: 22px; height: 22px; padding: 0; border-radius: 5px; border: 2px solid var(--idle); background: transparent; flex: 0 0 22px; }
+.box.choice { border-radius: 50%; }
+.box[data-state="progress"] { background: var(--warn); border-color: var(--warn); }
+.box[data-state="done"], .box[data-state="ok"] { background: var(--ok); border-color: var(--ok); }
+.box[data-state="cancel"], .box[data-state="nok"] { background: var(--bad); border-color: var(--bad); }
+.box:disabled { cursor: default; opacity: .8; }
+pre { margin: 0; color: var(--teal); }
+body.offline::after { content: "⚠"; position: fixed; bottom: 12px; right: 12px; background: var(--warn); color: #000; border-radius: 50%; width: 28px; height: 28px; text-align: center; line-height: 28px; }
+@media (max-width: 640px) { .item { flex-wrap: wrap; } .item .note { flex-basis: 100%; margin-left: 32px; } }

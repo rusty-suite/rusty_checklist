@@ -46,3 +46,7 @@ opt-level = 3
 lto = true
 strip = true
 codegen-units = 1
+
+[dev-dependencies]
+# Tests de la vue web : requêtes envoyées directement au routeur.
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,146 @@
+//! Tests de la vue web, requêtes envoyées directement au routeur (sans réseau) : connexion,
+//! droits, jeton anti-CSRF, échappement, chemins, modifications et création.
+
+use super::accounts::{Accounts, Right};
+use super::store::Store;
+use super::web::{router, AppState};
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use std::net::SocketAddr;
+use std::sync::{Arc, RwLock};
+use tower::ServiceExt;
+
+struct Fixture {
+    app: axum::Router,
+    root: std::path::PathBuf,
+}
+
+fn fixture(name: &str) -> Fixture {
+    let root = std::env::temp_dir().join(format!("rcl_web_{}_{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("Clients")).unwrap();
+    std::fs::create_dir_all(root.join("Interne")).unwrap();
+    std::fs::write(root.join("Clients/audit.md"), "# Audit <script>alert(1)</script>\n- [ ] Vérifier <b>tout</b>\n- (OK) Sauvegarde\n").unwrap();
+    std::fs::write(root.join("Interne/secret.md"), "# Secret\n- [ ] x\n").unwrap();
+    let mut acc = Accounts::default();
+    acc.set_password("alice", "mot-de-passe-long").unwrap();
+    acc.set_password("lecteur", "mot-de-passe-long").unwrap();
+    acc.accounts[0].rights.insert("Clients".into(), Right::Fill);
+    acc.accounts[1].rights.insert("Clients".into(), Right::Read);
+    let state = Arc::new(AppState {
+        accounts: Arc::new(RwLock::new(acc)),
+        store: Store::new(root.clone()),
+        sessions: Default::default(),
+        changes: tokio::sync::broadcast::channel(16).0,
+        https: true,
+        recent: Default::default(),
+        t: Arc::new(|k: &str| k.to_string()),
+    });
+    Fixture { app: router(state), root }
+}
+
+fn addr() -> ConnectInfo<SocketAddr> {
+    ConnectInfo("192.168.1.50:50000".parse().unwrap())
+}
+
+async fn call(app: &axum::Router, mut req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
+    req.extensions_mut().insert(addr());
+    let res = app.clone().oneshot(req).await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    (status, headers, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Connexion : renvoie le cookie de session et le jeton CSRF (lu dans la page d'accueil).
+async fn login(app: &axum::Router, name: &str) -> (String, String) {
+    let req = Request::post("/login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("name={name}&password=mot-de-passe-long")))
+        .unwrap();
+    let (status, headers, _) = call(app, req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let (_, _, home) = call(app, Request::get("/").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await;
+    let csrf = home.split("name=\"csrf\" content=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    (cookie, csrf)
+}
+
+fn edit(cookie: &str, csrf: Option<&str>, body: &str) -> Request<Body> {
+    let mut b = Request::post("/api/edit").header(header::CONTENT_TYPE, "application/json").header(header::COOKIE, cookie);
+    if let Some(c) = csrf {
+        b = b.header("x-csrf", c);
+    }
+    b.body(Body::from(body.to_string())).unwrap()
+}
+
+#[tokio::test]
+async fn pages_require_login_and_security_headers() {
+    let f = fixture("login");
+    let (status, headers, _) = call(&f.app, Request::get("/l/Clients/audit.md").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers.get(header::LOCATION).unwrap(), "/login");
+    let (_, headers, _) = call(&f.app, Request::get("/login").body(Body::empty()).unwrap()).await;
+    assert!(headers.get("content-security-policy").unwrap().to_str().unwrap().contains("script-src 'self'"));
+    assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
+    // Mauvais mot de passe : refusé.
+    let bad = Request::post("/login").header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(Body::from("name=alice&password=faux")).unwrap();
+    assert_eq!(call(&f.app, bad).await.0, StatusCode::UNAUTHORIZED);
+    let _ = std::fs::remove_dir_all(&f.root);
+}
+
+#[tokio::test]
+async fn list_is_escaped_and_rights_are_enforced() {
+    let f = fixture("rights");
+    let (cookie, _) = login(&f.app, "alice").await;
+    let (status, headers, page) = call(&f.app, Request::get("/l/Clients/audit.md").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    assert!(!page.contains("<script>alert") && page.contains("&lt;script&gt;"));
+    assert!(!page.contains("<b>tout</b>"));
+    // Dossier sans droit, chemin hors du dossier : refusés.
+    assert_eq!(call(&f.app, Request::get("/l/Interne/secret.md").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, Request::get("/l/..%2F..%2Fsecret.md").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await.0, StatusCode::FORBIDDEN);
+    // Le résumé ne montre que les listes accessibles.
+    let (_, _, summary) = call(&f.app, Request::get("/summary").header(header::COOKIE, &cookie).body(Body::empty()).unwrap()).await;
+    assert!(summary.contains("audit") && !summary.contains("secret"));
+    let _ = std::fs::remove_dir_all(&f.root);
+}
+
+#[tokio::test]
+async fn edits_need_csrf_and_fill_right() {
+    let f = fixture("edit");
+    let (cookie, csrf) = login(&f.app, "alice").await;
+    let body = r#"{"path":"Clients/audit.md","line":1,"state":"done","note":"fait <i>ok</i>"}"#;
+    assert_eq!(call(&f.app, edit(&cookie, None, body)).await.0, StatusCode::FORBIDDEN, "sans jeton");
+    assert_eq!(call(&f.app, edit(&cookie, Some("faux"), body)).await.0, StatusCode::FORBIDDEN, "mauvais jeton");
+    let (status, _, json) = call(&f.app, edit(&cookie, Some(&csrf), body)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json.contains("\"state\":\"done\""));
+    let text = std::fs::read_to_string(f.root.join("Clients/audit.md")).unwrap();
+    assert!(text.contains("- [Validé] Vérifier <b>tout</b> {fait <i>ok</i>}"), "{text}");
+    // Un état d'un autre type de case est refusé.
+    let wrong = r#"{"path":"Clients/audit.md","line":1,"state":"nok"}"#;
+    assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), wrong)).await.0, StatusCode::BAD_REQUEST);
+    // Lecture seule : modification refusée.
+    let (rc, rcsrf) = login(&f.app, "lecteur").await;
+    assert_eq!(call(&f.app, edit(&rc, Some(&rcsrf), body)).await.0, StatusCode::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(&f.root);
+}
+
+#[tokio::test]
+async fn creation_needs_edit_right() {
+    let f = fixture("create");
+    let (cookie, csrf) = login(&f.app, "alice").await;
+    let form = |csrf: &str| {
+        Request::post("/api/mklist")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(format!("csrf={csrf}&parent=Clients&name=Visite")))
+            .unwrap()
+    };
+    // Alice peut remplir mais pas créer.
+    assert_eq!(call(&f.app, form(&csrf)).await.0, StatusCode::FORBIDDEN);
+    assert!(!f.root.join("Clients/Visite.md").exists());
+    let _ = std::fs::remove_dir_all(&f.root);
+}
