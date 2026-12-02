@@ -13,15 +13,19 @@ use crate::model::{ChoiceStatus, Document, ItemKind, LineKind, State};
 pub enum Format {
     Markdown,
     Html,
+    /// PDF identique à la vue « Pages » (voir `pdf`) ; construit par `App::export`, qui
+    /// dispose des polices de l'interface.
+    Pdf,
 }
 
 impl Format {
-    pub const ALL: [Format; 2] = [Format::Html, Format::Markdown];
+    pub const ALL: [Format; 3] = [Format::Pdf, Format::Html, Format::Markdown];
 
     pub fn extension(self) -> &'static str {
         match self {
             Format::Markdown => "md",
             Format::Html => "html",
+            Format::Pdf => "pdf",
         }
     }
 
@@ -29,6 +33,7 @@ impl Format {
         match self {
             Format::Markdown => "export.markdown",
             Format::Html => "export.html",
+            Format::Pdf => "export.pdf",
         }
     }
 }
@@ -42,7 +47,7 @@ pub struct Labels<'a> {
 pub fn render(doc: &Document, format: Format, labels: &Labels) -> String {
     match format {
         Format::Markdown => markdown::write(doc),
-        Format::Html => html(doc, labels),
+        Format::Html | Format::Pdf => html(doc, labels),
     }
 }
 

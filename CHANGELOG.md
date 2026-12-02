@@ -8,6 +8,23 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.3.0] - 2026-12-02
+
+### Ajouté
+- Vue « papier » : **page continue**, ou **pages** au format choisi (A4, A5, A3, Letter, Legal ; portrait ou paysage ; marges réglables). Tailles en points, retours à la ligne et sauts de page fidèles à l'impression ; un titre n'est jamais laissé seul en bas de page. Cases et notes modifiables directement sur la page.
+- **Export PDF** identique à la vue « Pages » (mêmes positions, mêmes polices intégrées), texte cherchable et copiable, numéros de page.
+- Aperçu d'impression (option) : seulement les lignes imprimées.
+- Plusieurs fenêtres : « Nouvelle fenêtre » (Ctrl+Shift+N), et clic droit sur un onglet « Ouvrir dans une nouvelle fenêtre ».
+- Paramètres : affichage, format du papier, orientation, marges, aperçu d'impression.
+- **Mode serveur** (page « Serveur ») : un dossier de checklists partagé par une vue web HTTPS, avec comptes, groupes et droits par dossier (lecture, remplissage, modification, gestion).
+- Vue web : accueil avec les récents, dossiers selon les droits, liste modifiable (états, notes), vue résumé, création de dossiers et de listes, modifications des autres affichées en direct.
+- Adresses par nom `.local`, adresse IP ou nom de domaine interne / public ; certificat auto-signé et empreinte à vérifier.
+- Découverte : le serveur s'annonce sur le réseau local ; les autres postes le trouvent dans la page « Serveur » et l'ouvrent dans le navigateur.
+- Sécurité de la vue web : jeton anti-CSRF, cookies stricts, politique de contenu sans script en ligne, échappement, chemins vérifiés, blocage après des connexions ratées.
+
+### Corrigé
+- Nom de fichier saisi sans extension (création depuis un modèle, export) : l'extension est ajoutée.
+
 ## [0.2.0] - 2026-12-02
 
 ### Ajouté

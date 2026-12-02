@@ -6,6 +6,7 @@ pub const OPEN: &str = "Ctrl+O";
 pub const SAVE: &str = "Ctrl+S";
 pub const EXPORT: &str = "Ctrl+E";
 pub const CLOSE: &str = "Ctrl+W";
+pub const NEW_WINDOW: &str = "Ctrl+Shift+N";
 pub const NEXT_TAB: &str = "Ctrl+Tab";
 
 /// (touches, clé de texte de l'action).
@@ -14,6 +15,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     (SAVE, "toolbar.save"),
     (EXPORT, "toolbar.export"),
     (CLOSE, "toolbar.close"),
+    (NEW_WINDOW, "toolbar.new_window"),
     (NEXT_TAB, "keys.next_tab"),
 ];
 

@@ -18,8 +18,12 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
         summary(app, ui);
         ui.add_space(tk::SPACE_3);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(tk::CONTENT_MAX + 240.0);
-            lines(app, ui, now);
+            if app.settings.view == crate::layout::ViewMode::Screen {
+                ui.set_max_width(tk::CONTENT_MAX + 240.0);
+                lines(app, ui, now);
+            } else {
+                super::page::show(app, ui, now);
+            }
         });
     });
 }
@@ -29,7 +33,7 @@ fn tabs(app: &mut App, ctx: &egui::Context) {
     if app.docs.len() < 2 {
         return;
     }
-    let mut close = None;
+    let (mut close, mut detach) = (None, None);
     egui::TopBottomPanel::top("rcl_tabs").frame(egui::Frame::new().fill(tk::BG_PANEL).inner_margin(ui_kit::theme::margin_xy(tk::SPACE_3, tk::SPACE_1))).show(ctx, |ui| {
         ui.horizontal_wrapped(|ui| {
             for (i, d) in app.docs.iter().enumerate() {
@@ -37,9 +41,16 @@ fn tabs(app: &mut App, ctx: &egui::Context) {
                 if d.is_dirty() {
                     label.push_str(" •");
                 }
-                if ui.selectable_label(i == app.active, Text::Label.rich(label)).on_hover_text(d.path.display().to_string()).clicked() {
+                let tab = ui.selectable_label(i == app.active, Text::Label.rich(label)).on_hover_text(d.path.display().to_string());
+                if tab.clicked() {
                     app.active = i;
                 }
+                tab.context_menu(|ui| {
+                    if ui.button(app.lang.t("window.detach")).clicked() {
+                        detach = Some(i);
+                        ui.close_menu();
+                    }
+                });
                 if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &app.lang.t("toolbar.close")).clicked() {
                     close = Some(i);
                 }
@@ -49,6 +60,9 @@ fn tabs(app: &mut App, ctx: &egui::Context) {
     });
     if let Some(i) = close {
         app.close(i);
+    }
+    if let Some(i) = detach {
+        app.detach(i);
     }
 }
 
@@ -75,6 +89,15 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(tk::SPACE_2);
         ui.horizontal_wrapped(|ui| {
+            // Vue : écran, feuille continue, pages (aussi dans les paramètres).
+            let views = crate::layout::ViewMode::ALL;
+            let labels: Vec<String> = views.iter().map(|v| lang.t(v.key())).collect();
+            let mut vi = views.iter().position(|v| *v == app.settings.view).unwrap_or(0);
+            if ui_kit::select(ui, "rcl_view", &mut vi, &labels) {
+                app.settings.view = views[vi];
+                app.save_settings();
+            }
+            ui.add_space(tk::SPACE_3);
             let pct = (counts.progress() * 100.0).round() as u32;
             ui.label(Text::LabelStrong.rich(lang.tf("summary.progress", &[("pct", &pct.to_string()), ("total", &counts.total.to_string())])).color(tk::TEXT_PRIMARY));
             ui.add_space(tk::SPACE_3);
