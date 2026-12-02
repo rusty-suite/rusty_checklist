@@ -18,6 +18,10 @@ pub fn empty(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::DropResult::Browse => app.browse_open(),
         ui_kit::DropResult::None => {}
     }
+    ui.add_space(tk::SPACE_3);
+    if ui_kit::button_icon(ui, ui_kit::icons::phosphor::CLIPBOARD_TEXT, &lang.t("home.from_template"), ButtonKind::Secondary).clicked() {
+        app.section = crate::app::Section::Templates;
+    }
     if !app.settings.recent.is_empty() {
         ui.add_space(tk::SPACE_4);
         recent(app, ui);

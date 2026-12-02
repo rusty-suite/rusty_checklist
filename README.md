@@ -19,7 +19,7 @@ et signée, portable).
 
 Les blocs de code et le code en ligne ne sont jamais interprétés.
 
-## Fonctionnalités (v0.1)
+## Fonctionnalités
 
 - Plusieurs checklists ouvertes (onglets), glisser-déposer, « Ouvrir avec », récents.
 - Un clic sur une case fait tourner son état ; clic droit pour choisir un état.
@@ -28,6 +28,7 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
   écrasé sans question (relire ou écraser).
 - Rapport HTML (sans les lignes `noprint` ni les choix vides) et export Markdown.
 - Touche F1 (aide clavier), signature du programme et export du journal dans À propos.
+- Modèles d'exemple en 4 langues (dossier `templates/` de ce dépôt, relus au démarrage) : la langue de l'interface est proposée.
 
 Suite prévue (cahier des charges) : modèles et éditeur, types de champs (date avec
 calendrier, heure, nombre…), variables, exports PDF / DOCX / CSV, mode serveur avec vues

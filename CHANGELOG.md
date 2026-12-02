@@ -8,6 +8,12 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Modèles d'exemple (nouvelle section « Modèles ») : mise en service d'un poste de travail, audit de sécurité informatique, départ d'un collaborateur, en français, anglais, allemand et italien. La langue de l'interface est proposée (repli sur l'anglais) ; « Toutes les langues » les montre toutes.
+- « Créer une checklist » : copie du modèle sous le nom choisi, puis ouverture ; le modèle n'est jamais modifié.
+- Les modèles sont relus depuis le dépôt quand l'ordinateur est en ligne (nouveaux modèles et langues sans nouvelle version) ; une copie intégrée sert hors ligne. Tout ce qui est téléchargé est vérifié (identifiants et langues sûrs, tailles bornées).
+- Accueil : bouton « Partir d'un modèle ».
+
 ## [0.1.0] - 2026-12-02
 
 ### Ajouté

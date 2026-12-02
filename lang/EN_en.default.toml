@@ -7,6 +7,18 @@ description = "Fill in Markdown checklists: statuses, notes, fields, progress an
 [nav]
 lists = "Checklists"
 recent = "Recent"
+templates = "Templates"
+
+[templates]
+title = "Templates"
+intro = "Ready-made checklists to start from. Each one becomes your own copy, under the name you choose."
+lang_mine = "My language"
+lang_all = "All languages"
+meta = "{count} items · {lang}"
+use = "Create a checklist"
+created = "Checklist created"
+failed = "Could not create the checklist"
+none = "No template available."
 
 [toolbar]
 open = "Open a checklist"
@@ -66,6 +78,7 @@ no_recent = "No checklist opened yet."
 markdown = "Markdown checklist"
 missing = "File not found"
 open = "Open"
+from_template = "Start from a template"
 
 [settings]
 title = "Settings"

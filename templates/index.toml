@@ -1,0 +1,20 @@
+# Modèles d'exemple de Rusty Checklist : un fichier par langue (templates/<langue>/<id>.md).
+# Le programme lit cet index depuis le dépôt (mis à jour sans nouvelle version) ou sa copie intégrée.
+
+[[template]]
+id = "poste-de-travail"
+title = { fr = "Mise en service d'un poste de travail", en = "Setting up a workstation", de = "Inbetriebnahme eines Arbeitsplatzes", it = "Messa in servizio di una postazione" }
+description = { fr = "Préparer, installer et remettre un ordinateur à un collaborateur.", en = "Prepare, install and hand over a computer to a colleague.", de = "Einen Computer vorbereiten, installieren und übergeben.", it = "Preparare, installare e consegnare un computer a un collaboratore." }
+languages = ["fr", "en", "de", "it"]
+
+[[template]]
+id = "audit-securite"
+title = { fr = "Audit de sécurité informatique", en = "IT security audit", de = "IT-Sicherheitsaudit", it = "Audit di sicurezza informatica" }
+description = { fr = "Points de contrôle essentiels : comptes, mises à jour, sauvegardes, réseau.", en = "Essential checks: accounts, updates, backups, network.", de = "Wichtige Prüfpunkte: Konten, Updates, Sicherungen, Netzwerk.", it = "Controlli essenziali: account, aggiornamenti, backup, rete." }
+languages = ["fr", "en", "de", "it"]
+
+[[template]]
+id = "depart-collaborateur"
+title = { fr = "Départ d'un collaborateur", en = "A colleague leaving", de = "Austritt eines Mitarbeiters", it = "Uscita di un collaboratore" }
+description = { fr = "Récupérer le matériel, fermer les accès et transmettre les données.", en = "Collect the equipment, close the accounts and hand over the data.", de = "Material zurücknehmen, Zugriffe schließen und Daten übergeben.", it = "Ritirare il materiale, chiudere gli accessi e passare i dati." }
+languages = ["fr", "en", "de", "it"]
