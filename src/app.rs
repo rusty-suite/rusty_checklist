@@ -21,6 +21,9 @@ pub const LICENSE: &str = env!("CARGO_PKG_LICENSE");
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
 
+/// Argument de ligne de commande : fenêtre supplémentaire (voir `main`).
+pub const NEW_WINDOW_ARG: &str = "--new-window";
+
 /// Fichiers récents gardés.
 const RECENT_MAX: usize = 12;
 
@@ -36,6 +39,12 @@ pub struct Settings {
     /// Dernières checklists ouvertes (la plus récente d'abord).
     #[serde(default)]
     pub recent: Vec<PathBuf>,
+    /// Affichage : liste à l'écran, feuille continue ou pages.
+    #[serde(default)]
+    pub view: crate::layout::ViewMode,
+    /// Format du papier, orientation, marges (vues papier et futur export PDF).
+    #[serde(default)]
+    pub page: crate::layout::PageSetup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +229,31 @@ impl App {
         }
     }
 
+    /// Nouvelle fenêtre du programme, vide ou avec une checklist (processus séparé).
+    pub fn new_window(&mut self, file: Option<&Path>) {
+        let spawned = std::env::current_exe().and_then(|exe| {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg(NEW_WINDOW_ARG);
+            if let Some(f) = file {
+                cmd.arg(f);
+            }
+            cmd.spawn().map(|_| ())
+        });
+        if let Err(e) = spawned {
+            self.toasts.push(Tone::Error, self.lang.t("window.failed"), e.to_string());
+        }
+    }
+
+    /// Déplace l'onglet `i` dans une nouvelle fenêtre (enregistré d'abord).
+    pub fn detach(&mut self, i: usize) {
+        let Some(path) = self.docs.get(i).map(|d| d.path.clone()) else { return };
+        self.close(i);
+        // Fermé seulement s'il a pu être enregistré : sinon il reste ici (question en cours).
+        if !self.docs.iter().any(|d| d.path == path) {
+            self.new_window(Some(&path));
+        }
+    }
+
     /// Ferme l'onglet `i` (enregistré d'abord s'il a des modifications).
     pub fn close(&mut self, i: usize) {
         if self.docs.get(i).is_some_and(|d| d.is_dirty()) {
@@ -252,6 +286,8 @@ impl App {
             dialog = dialog.set_directory(dir);
         }
         let Some(dest) = dialog.save_file() else { return };
+        // Nom tapé sans « .md » : extension ajoutée (sinon le fichier ne s'ouvrirait plus d'un double-clic).
+        let dest = crate::document::with_extension(dest, "md");
         match crate::document::write_atomic(&dest, &text) {
             Ok(()) => {
                 self.open(&dest);
@@ -264,7 +300,7 @@ impl App {
     }
 
     /// Export de l'onglet actif dans le format choisi.
-    pub fn export(&mut self, format: Format) {
+    pub fn export(&mut self, ctx: &egui::Context, format: Format) {
         let Some(doc) = self.current() else { return };
         let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
         let name = format!("{stem}-rapport.{}", format.extension());
@@ -274,11 +310,18 @@ impl App {
             None => dialog,
         };
         let Some(dest) = dialog.save_file() else { return };
+        let dest = crate::document::with_extension(dest, format.extension());
         let lang = self.lang.clone();
         let state = |s: State| lang.t(s.key());
         let generated = lang.tf("export.generated", &[("app", APP_NAME), ("date", &chrono::Local::now().format("%d.%m.%Y %H:%M").to_string())]);
-        let content = export::render(&doc.doc, format, &export::Labels { state: &state, generated });
-        match std::fs::write(&dest, content) {
+        let bytes = match format {
+            Format::Pdf => {
+                let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
+                crate::pdf::render(ctx, &doc.doc, &self.settings.page, &doc.name(), &footer)
+            }
+            _ => export::render(&doc.doc, format, &export::Labels { state: &state, generated }).into_bytes(),
+        };
+        match std::fs::write(&dest, bytes) {
             Ok(()) => {
                 self.toasts.push(Tone::Success, self.lang.t("export.done"), dest.display().to_string());
             }
@@ -485,7 +528,10 @@ impl App {
             self.save(self.active, false);
         }
         if pressed(Modifiers::COMMAND, Key::E) {
-            self.export(Format::Html);
+            self.export(ctx, Format::Pdf);
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::N) {
+            self.new_window(None);
         }
         if pressed(Modifiers::COMMAND, Key::W) {
             self.close(self.active);
@@ -559,7 +605,7 @@ impl eframe::App for App {
         if a != ui_kit::ChromeAction::None {
             action = a;
         }
-        crate::ui::run_toolbar(self, toolbar);
+        crate::ui::run_toolbar(self, ctx, toolbar);
         match action {
             // « À propos » est dans la fenêtre des paramètres (rouage).
             ui_kit::ChromeAction::Settings | ui_kit::ChromeAction::About => self.show_settings = true,

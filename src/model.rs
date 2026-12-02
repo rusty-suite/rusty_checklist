@@ -96,6 +96,7 @@ impl Document {
         self.lines.iter().enumerate().filter(|(_, l)| matches!(l.kind, LineKind::Item(_))).map(|(i, _)| i)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // accès en lecture (tests, intégrations futures)
     pub fn item(&self, index: usize) -> Option<&Item> {
         match self.lines.get(index).map(|l| &l.kind) {
             Some(LineKind::Item(it)) => Some(it),

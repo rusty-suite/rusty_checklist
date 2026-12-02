@@ -26,7 +26,9 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
 - Progression globale (barre par état) et par section ; filtres par état.
 - Enregistrement automatique ; un fichier modifié par un autre programme n'est jamais
   écrasé sans question (relire ou écraser).
-- Rapport HTML (sans les lignes `noprint` ni les choix vides) et export Markdown.
+- Vue écran, page continue ou pages au format du papier (A4, Letter…), fidèles à l'impression.
+- Export PDF identique à la vue « Pages », rapport HTML et export Markdown.
+- Plusieurs fenêtres.
 - Touche F1 (aide clavier), signature du programme et export du journal dans À propos.
 - Modèles d'exemple en 4 langues (dossier `templates/` de ce dépôt, relus au démarrage) : la langue de l'interface est proposée.
 

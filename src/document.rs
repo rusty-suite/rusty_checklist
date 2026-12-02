@@ -40,6 +40,18 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
+/// Ajoute l'extension attendue si le nom choisi ne l'a pas (« Audit » → « Audit.md »).
+/// Un point dans le nom (« Audit 2026.12 ») ne compte pas comme une extension.
+pub fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
+    let has = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+    if has {
+        return path;
+    }
+    let mut s = path.into_os_string();
+    s.push(format!(".{ext}"));
+    PathBuf::from(s)
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -129,6 +141,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "# T\n- [Validé] a\n");
         assert_eq!(d.save(true), SaveOutcome::Saved);
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    }
+
+    #[test]
+    fn missing_extension_is_added() {
+        assert_eq!(with_extension(PathBuf::from("a/Audit"), "md"), PathBuf::from("a/Audit.md"));
+        assert_eq!(with_extension(PathBuf::from("a/Audit 2026.12"), "md"), PathBuf::from("a/Audit 2026.12.md"));
+        assert_eq!(with_extension(PathBuf::from("a/Liste.MD"), "md"), PathBuf::from("a/Liste.MD"));
+        assert_eq!(with_extension(PathBuf::from("r"), "html"), PathBuf::from("r.html"));
     }
 
     #[test]

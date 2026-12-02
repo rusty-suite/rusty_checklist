@@ -14,8 +14,10 @@ mod document;
 mod export;
 mod keys;
 mod lang;
+mod layout;
 mod markdown;
 mod model;
+mod pdf;
 mod stats;
 mod templates;
 mod ui;
@@ -34,10 +36,18 @@ fn main() -> eframe::Result<()> {
         update::Startup::Normal => None,
     };
     // Fichiers passés en argument (« Ouvrir avec », glisser sur l'exécutable).
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args_rx = match instance::start(app::APP_ID, &args) {
-        instance::Instance::Primary(rx) => rx,
-        instance::Instance::Secondary => return Ok(()),
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Fenêtre supplémentaire (« Nouvelle fenêtre ») : indépendante de l'instance unique,
+    // qui reste la fenêtre principale et reçoit les fichiers ouverts depuis l'explorateur.
+    let new_window = args.iter().any(|a| a == app::NEW_WINDOW_ARG);
+    args.retain(|a| a != app::NEW_WINDOW_ARG);
+    let args_rx = if new_window {
+        std::sync::mpsc::channel().1
+    } else {
+        match instance::start(app::APP_ID, &args) {
+            instance::Instance::Primary(rx) => rx,
+            instance::Instance::Secondary => return Ok(()),
+        }
     };
     update::mark_healthy_later(work_dir.clone());
 

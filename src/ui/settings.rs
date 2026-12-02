@@ -15,6 +15,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let lang = app.lang.clone();
     let (checking, mut check_now) = (app.checking_update(), false);
     let signature = app.signature.clone();
+    let (mut view, mut page) = (app.settings.view, app.settings.page);
     let mut export_log = false;
     ui_kit::dialog(
         ctx,
@@ -28,6 +29,36 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let text = lang.t(if check_updates { "settings.on" } else { "settings.off" });
                 ui_kit::slider2(ui, &mut check_updates, &text);
             });
+            // Vues papier : format, orientation, marges, aperçu d'impression.
+            ui.label(Text::Overline.rich(lang.t("view.title")).color(tk::TEXT_SECONDARY));
+            let views = crate::layout::ViewMode::ALL;
+            let view_labels: Vec<String> = views.iter().map(|v| lang.t(v.key())).collect();
+            let mut vi = views.iter().position(|v| *v == view).unwrap_or(0);
+            ui_kit::setting_row(ui, &lang.t("view.mode"), None, |ui| {
+                if ui_kit::select(ui, "set_view", &mut vi, &view_labels) {
+                    view = views[vi];
+                }
+            });
+            let papers = crate::layout::Paper::ALL;
+            let paper_labels: Vec<String> = papers.iter().map(|p| p.label().to_string()).collect();
+            let mut pi = papers.iter().position(|p| *p == page.paper).unwrap_or(0);
+            ui_kit::setting_row(ui, &lang.t("view.paper"), None, |ui| {
+                if ui_kit::select(ui, "set_paper", &mut pi, &paper_labels) {
+                    page.paper = papers[pi];
+                }
+            });
+            ui_kit::setting_row(ui, &lang.t("view.landscape"), None, |ui| {
+                let text = lang.t(if page.landscape { "settings.on" } else { "settings.off" });
+                ui_kit::slider2(ui, &mut page.landscape, &text);
+            });
+            ui_kit::setting_row(ui, &lang.t("view.margins"), None, |ui| {
+                ui.add(egui::DragValue::new(&mut page.margin_mm).range(0.0..=60.0).speed(0.5).suffix(" mm"));
+            });
+            ui_kit::setting_row(ui, &lang.t("view.print_preview"), Some(&lang.t("view.print_preview_help")), |ui| {
+                let text = lang.t(if page.print_preview { "settings.on" } else { "settings.off" });
+                ui_kit::slider2(ui, &mut page.print_preview, &text);
+            });
+            ui.separator();
             ui.add_enabled_ui(!checking, |ui| {
                 if ui_kit::button_icon(ui, ui_kit::icons::UPDATE, &lang.t("kit.update_check_now"), ui_kit::ButtonKind::Secondary).clicked() {
                     check_now = true;
@@ -53,6 +84,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     );
     if check_updates != app.settings.common.check_updates {
         app.settings.common.check_updates = check_updates;
+        app.save_settings();
+    }
+    if (view, page) != (app.settings.view, app.settings.page) {
+        app.settings.view = view;
+        app.settings.page = page;
         app.save_settings();
     }
     if check_now {

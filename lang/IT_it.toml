@@ -26,6 +26,11 @@ save = "Salva"
 export = "Esporta il rapporto"
 close = "Chiudi"
 reset = "Azzera tutte le caselle"
+new_window = "Nuova finestra"
+
+[window]
+failed = "Impossibile aprire una nuova finestra"
+detach = "Apri in una nuova finestra"
 
 [keys]
 next_tab = "Checklist successiva"
@@ -39,6 +44,7 @@ failed = "Impossibile salvare"
 
 [export]
 markdown = "Markdown"
+pdf = "PDF"
 html = "Rapporto HTML"
 generated = "Generato da {app} il {date}"
 done = "Rapporto esportato"
@@ -79,6 +85,19 @@ markdown = "Checklist Markdown"
 missing = "File non trovato"
 open = "Apri"
 from_template = "Parti da un modello"
+
+[view]
+title = "Visualizzazione e carta"
+mode = "Visualizzazione"
+screen = "Schermo"
+continuous = "Pagina continua"
+paged = "Pagine"
+paper = "Formato carta"
+landscape = "Orizzontale"
+margins = "Margini"
+print_preview = "Anteprima di stampa"
+print_preview_help = "Solo ciò che viene stampato: senza righe noprint né scelte vuote"
+page_of = "Pagina {page} / {total}"
 
 [settings]
 title = "Impostazioni"
