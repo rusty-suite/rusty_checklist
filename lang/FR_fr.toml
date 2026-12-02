@@ -7,6 +7,18 @@ description = "Remplissez des checklists Markdown : statuts, notes, champs, prog
 [nav]
 lists = "Checklists"
 recent = "Récents"
+templates = "Modèles"
+
+[templates]
+title = "Modèles"
+intro = "Des checklists prêtes à l'emploi. Chacune devient votre propre copie, sous le nom que vous choisissez."
+lang_mine = "Ma langue"
+lang_all = "Toutes les langues"
+meta = "{count} éléments · {lang}"
+use = "Créer une checklist"
+created = "Checklist créée"
+failed = "Checklist impossible à créer"
+none = "Aucun modèle disponible."
 
 [toolbar]
 open = "Ouvrir une checklist"
@@ -66,6 +78,7 @@ no_recent = "Aucune checklist ouverte pour l'instant."
 markdown = "Checklist Markdown"
 missing = "Fichier introuvable"
 open = "Ouvrir"
+from_template = "Partir d'un modèle"
 
 [settings]
 title = "Paramètres"

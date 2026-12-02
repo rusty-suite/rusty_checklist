@@ -32,6 +32,14 @@ pub enum SaveOutcome {
     Failed(String),
 }
 
+/// Écrit un fichier dans un fichier voisin puis le remplace : jamais de fichier à moitié écrit.
+pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp-rcl");
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -71,10 +79,7 @@ impl OpenDoc {
         if !force && self.mtime.is_some() && modified(&self.path) != self.mtime {
             return SaveOutcome::Conflict;
         }
-        // Écriture dans un fichier voisin puis remplacement : jamais de fichier à moitié écrit.
-        let tmp = self.path.with_extension("md.tmp");
-        let result = std::fs::write(&tmp, markdown::write(&self.doc)).and_then(|_| std::fs::rename(&tmp, &self.path));
-        match result {
+        match write_atomic(&self.path, &markdown::write(&self.doc)) {
             Ok(()) => {
                 self.mtime = modified(&self.path);
                 self.dirty_since = None;
@@ -83,10 +88,7 @@ impl OpenDoc {
                 self.doc = markdown::parse(&text);
                 SaveOutcome::Saved
             }
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                SaveOutcome::Failed(e.to_string())
-            }
+            Err(e) => SaveOutcome::Failed(e.to_string()),
         }
     }
 

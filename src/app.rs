@@ -41,12 +41,16 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Lists,
+    Templates,
     Recent,
 }
 
 /// Sections du menu : (section, clé de langue, icône).
-pub const SECTIONS: [(Section, &str, &str); 2] =
-    [(Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS), (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE)];
+pub const SECTIONS: [(Section, &str, &str); 3] = [
+    (Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS),
+    (Section::Templates, "nav.templates", ui_kit::icons::phosphor::CLIPBOARD_TEXT),
+    (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE),
+];
 
 /// Question en attente.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +88,11 @@ pub struct App {
     pub active: usize,
     /// Filtre d'affichage des cases (`None` : tout).
     pub filter: Option<State>,
+    /// Modèles d'exemple (copie intégrée ou relue depuis le dépôt).
+    pub templates: Vec<crate::templates::Template>,
+    templates_rx: Option<Receiver<Result<usize, String>>>,
+    /// Page des modèles : toutes les langues, ou seulement celle de l'interface.
+    pub templates_all_languages: bool,
     pub confirm: Option<Confirm>,
 }
 
@@ -128,7 +137,11 @@ impl App {
             active: 0,
             filter: None,
             confirm: None,
+            templates: Vec::new(),
+            templates_rx: None,
+            templates_all_languages: false,
         };
+        app.templates = crate::templates::load(&app.work_dir);
         if let Some(v) = rolled_back {
             let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
             app.toasts.push(Tone::Warning, app.lang.t("kit.update_restored"), text);
@@ -229,6 +242,27 @@ impl App {
         }
     }
 
+    /// Nouvelle checklist depuis un modèle : copie nommée par l'utilisateur, puis ouverte.
+    /// Le modèle lui-même n'est jamais modifié.
+    pub fn create_from_template(&mut self, id: &str, lang: &str) {
+        let Some(text) = crate::templates::content(&self.work_dir, id, lang) else { return };
+        let title = self.templates.iter().find(|t| t.id == id).map(|t| t.title_in(lang).to_string()).unwrap_or_else(|| id.to_string());
+        let mut dialog = rfd::FileDialog::new().set_file_name(crate::templates::suggested_file_name(&title)).add_filter(self.lang.t("open.filter"), &["md"]);
+        if let Some(dir) = self.settings.recent.first().and_then(|p| p.parent()) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(dest) = dialog.save_file() else { return };
+        match crate::document::write_atomic(&dest, &text) {
+            Ok(()) => {
+                self.open(&dest);
+                self.toasts.push(Tone::Success, self.lang.t("templates.created"), dest.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("templates.failed"), e.to_string());
+            }
+        }
+    }
+
     /// Export de l'onglet actif dans le format choisi.
     pub fn export(&mut self, format: Format) {
         let Some(doc) = self.current() else { return };
@@ -296,6 +330,13 @@ impl App {
                     let _ = tx.send(rusty_core::lang::refresh_remote(APP_ID, lang::PACKS, &dir, &ua));
                 });
                 self.lang_rx = Some(rx);
+                // Modèles d'exemple : nouvelle version depuis le dépôt (copie intégrée sinon).
+                let (dir, ua) = (self.work_dir.clone(), user_agent());
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::templates::refresh_remote(&dir, &ua));
+                });
+                self.templates_rx = Some(rx);
                 if self.settings.common.check_updates {
                     self.start_update_check(false);
                 }
@@ -305,6 +346,13 @@ impl App {
             self.lang_rx = None;
             if n > 0 {
                 self.reload_language(ctx);
+            }
+        }
+        if let Some(r) = self.templates_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.templates_rx = None;
+            match r {
+                Ok(_) => self.templates = crate::templates::load(&self.work_dir),
+                Err(e) => log::info!("Modèles d'exemple non relus : {e}"),
             }
         }
         if let Some(sig) = self.signature_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -522,6 +570,7 @@ impl eframe::App for App {
 
         match self.section {
             Section::Lists => crate::ui::list::show(self, ctx, now),
+            Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
         }
 

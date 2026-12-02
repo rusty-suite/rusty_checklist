@@ -7,6 +7,18 @@ description = "Markdown-Checklisten ausfüllen: Status, Notizen, Felder, Fortsch
 [nav]
 lists = "Checklisten"
 recent = "Zuletzt geöffnet"
+templates = "Vorlagen"
+
+[templates]
+title = "Vorlagen"
+intro = "Fertige Checklisten als Ausgangspunkt. Jede wird zu Ihrer eigenen Kopie, unter dem Namen Ihrer Wahl."
+lang_mine = "Meine Sprache"
+lang_all = "Alle Sprachen"
+meta = "{count} Einträge · {lang}"
+use = "Checkliste erstellen"
+created = "Checkliste erstellt"
+failed = "Checkliste kann nicht erstellt werden"
+none = "Keine Vorlage verfügbar."
 
 [toolbar]
 open = "Checkliste öffnen"
@@ -66,6 +78,7 @@ no_recent = "Noch keine Checkliste geöffnet."
 markdown = "Markdown-Checkliste"
 missing = "Datei nicht gefunden"
 open = "Öffnen"
+from_template = "Mit einer Vorlage beginnen"
 
 [settings]
 title = "Einstellungen"
