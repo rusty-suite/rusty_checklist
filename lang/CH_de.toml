@@ -1,0 +1,80 @@
+# Rusty Checklist - Deutsch (Schweiz)
+lang_name = "Deutsch (Schweiz)"
+
+[app]
+description = "Markdown-Checklisten ausfüllen: Status, Notizen, Felder, Fortschritt und Berichte"
+
+[nav]
+lists = "Checklisten"
+recent = "Zuletzt geöffnet"
+
+[toolbar]
+open = "Checkliste öffnen"
+save = "Speichern"
+export = "Bericht exportieren"
+close = "Schliessen"
+reset = "Alle Kästchen zurücksetzen"
+
+[keys]
+next_tab = "Nächste Checkliste"
+
+[open]
+failed = "Checkliste kann nicht geöffnet werden"
+filter = "Checklisten (Markdown)"
+
+[save]
+failed = "Speichern nicht möglich"
+
+[export]
+markdown = "Markdown"
+html = "HTML-Bericht"
+generated = "Erstellt mit {app} am {date}"
+done = "Bericht exportiert"
+failed = "Export nicht möglich"
+
+[confirm]
+conflict_title = "Datei anderswo geändert"
+conflict_text = "Diese Checkliste wurde seit dem Öffnen von einem anderen Programm geändert. Mit Ihren Änderungen überschreiben oder neu laden und sie verwerfen?"
+overwrite = "Überschreiben"
+reload = "Neu laden"
+reset_title = "Alle Kästchen zurücksetzen?"
+reset_text = "Alle Kästchen werden geleert und die Notizen gelöscht. Textfelder bleiben erhalten."
+reset = "Zurücksetzen"
+cancel = "Abbrechen"
+
+[state]
+todo = "Leer"
+progress = "In Arbeit"
+done = "Bestätigt"
+cancel = "Abgebrochen"
+ok = "OK"
+nok = "Nicht OK"
+
+[summary]
+progress = "{pct} % erledigt · {total} Einträge"
+all = "Alle"
+
+[list]
+note_hint = "Notiz"
+field_hint = "Auszufüllen"
+
+[home]
+title = "Ihre Checklisten"
+intro = "Öffnen Sie eine Markdown-Checkliste: Kästchen, Auswahlen, Notizen und Felder werden direkt in der Datei gespeichert."
+recent = "Zuletzt geöffnete Checklisten"
+no_recent = "Noch keine Checkliste geöffnet."
+markdown = "Markdown-Checkliste"
+missing = "Datei nicht gefunden"
+open = "Öffnen"
+
+[settings]
+title = "Einstellungen"
+check_updates = "Nach Updates suchen"
+check_updates_help = "Höchstens einmal am Tag, wenn der Computer online ist"
+on = "Ein"
+off = "Aus"
+about = "Über"
+version = "Version"
+license = "Lizenz"
+repository = "Quellcode"
+authors = "Autoren"

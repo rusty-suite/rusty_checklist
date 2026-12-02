@@ -1,0 +1,80 @@
+# Rusty Checklist - Italiano (Italia)
+lang_name = "Italiano (Italia)"
+
+[app]
+description = "Compila checklist Markdown: stati, note, campi, avanzamento e rapporti"
+
+[nav]
+lists = "Checklist"
+recent = "Recenti"
+
+[toolbar]
+open = "Apri una checklist"
+save = "Salva"
+export = "Esporta il rapporto"
+close = "Chiudi"
+reset = "Azzera tutte le caselle"
+
+[keys]
+next_tab = "Checklist successiva"
+
+[open]
+failed = "Impossibile aprire la checklist"
+filter = "Checklist (Markdown)"
+
+[save]
+failed = "Impossibile salvare"
+
+[export]
+markdown = "Markdown"
+html = "Rapporto HTML"
+generated = "Generato da {app} il {date}"
+done = "Rapporto esportato"
+failed = "Esportazione non riuscita"
+
+[confirm]
+conflict_title = "File modificato altrove"
+conflict_text = "Questa checklist è stata modificata da un altro programma dopo l'apertura. Sovrascriverla con le tue modifiche, o ricaricarla e perderle?"
+overwrite = "Sovrascrivi"
+reload = "Ricarica"
+reset_title = "Azzerare tutte le caselle?"
+reset_text = "Tutte le caselle tornano vuote e le note vengono cancellate. I campi di testo restano."
+reset = "Azzera"
+cancel = "Annulla"
+
+[state]
+todo = "Vuoto"
+progress = "In corso"
+done = "Convalidato"
+cancel = "Annullato"
+ok = "OK"
+nok = "Non OK"
+
+[summary]
+progress = "{pct} % fatto · {total} elementi"
+all = "Tutto"
+
+[list]
+note_hint = "Nota"
+field_hint = "Da compilare"
+
+[home]
+title = "Le tue checklist"
+intro = "Apri una checklist Markdown: caselle, scelte, note e campi vengono salvati direttamente nel file."
+recent = "Checklist recenti"
+no_recent = "Nessuna checklist ancora aperta."
+markdown = "Checklist Markdown"
+missing = "File non trovato"
+open = "Apri"
+
+[settings]
+title = "Impostazioni"
+check_updates = "Verifica aggiornamenti"
+check_updates_help = "Al massimo una volta al giorno, quando il computer è online"
+on = "Attivo"
+off = "Disattivo"
+about = "Informazioni"
+version = "Versione"
+license = "Licenza"
+repository = "Codice sorgente"
+authors = "Autori"

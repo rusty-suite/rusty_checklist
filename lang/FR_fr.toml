@@ -1,0 +1,80 @@
+# Rusty Checklist - Français (France)
+lang_name = "Français (France)"
+
+[app]
+description = "Remplissez des checklists Markdown : statuts, notes, champs, progression et rapports"
+
+[nav]
+lists = "Checklists"
+recent = "Récents"
+
+[toolbar]
+open = "Ouvrir une checklist"
+save = "Enregistrer"
+export = "Exporter le rapport"
+close = "Fermer"
+reset = "Tout remettre à vide"
+
+[keys]
+next_tab = "Checklist suivante"
+
+[open]
+failed = "Checklist impossible à ouvrir"
+filter = "Checklists (Markdown)"
+
+[save]
+failed = "Enregistrement impossible"
+
+[export]
+markdown = "Markdown"
+html = "Rapport HTML"
+generated = "Généré par {app} le {date}"
+done = "Rapport exporté"
+failed = "Export impossible"
+
+[confirm]
+conflict_title = "Fichier modifié ailleurs"
+conflict_text = "Cette checklist a été modifiée par un autre programme depuis son ouverture. L'écraser avec vos modifications, ou la relire et les abandonner ?"
+overwrite = "Écraser"
+reload = "Relire"
+reset_title = "Tout remettre à vide ?"
+reset_text = "Toutes les cases reviennent à vide et les notes sont effacées. Les champs de texte sont gardés."
+reset = "Remettre à vide"
+cancel = "Annuler"
+
+[state]
+todo = "Vide"
+progress = "En cours"
+done = "Validé"
+cancel = "Annulé"
+ok = "OK"
+nok = "Pas OK"
+
+[summary]
+progress = "{pct} % traité · {total} éléments"
+all = "Tout"
+
+[list]
+note_hint = "Note"
+field_hint = "À remplir"
+
+[home]
+title = "Vos checklists"
+intro = "Ouvrez une checklist Markdown : cases, choix, notes et champs sont enregistrés directement dans le fichier."
+recent = "Checklists récentes"
+no_recent = "Aucune checklist ouverte pour l'instant."
+markdown = "Checklist Markdown"
+missing = "Fichier introuvable"
+open = "Ouvrir"
+
+[settings]
+title = "Paramètres"
+check_updates = "Vérifier les mises à jour"
+check_updates_help = "Au plus une fois par jour, quand l'ordinateur est en ligne"
+on = "Activé"
+off = "Désactivé"
+about = "À propos"
+version = "Version"
+license = "Licence"
+repository = "Code source"
+authors = "Auteurs"

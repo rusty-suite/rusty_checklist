@@ -1,0 +1,537 @@
+//! État de Rusty Checklist : onglets ouverts, enregistrement automatique, tâches du kit
+//! (réseau, langues, mise à jour vérifiée, signature) et châssis de la charte (menu
+//! latéral, barre d'outils, barre d'état, fenêtres communes).
+
+use crate::document::{OpenDoc, SaveOutcome};
+use crate::export::{self, Format};
+use crate::lang::{self, Lang};
+use crate::model::State;
+use rusty_core::settings::CommonSettings;
+use rusty_core::update::{self, Release, UpdateStatus};
+use rusty_ui::rusty_logo::{Logo, LogoAnim};
+use rusty_ui::{self as ui_kit, Tone};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Identifiant (dossier portable, journal, dépôt, mises à jour).
+pub const APP_ID: &str = "rusty_checklist";
+pub const APP_NAME: &str = "Rusty Checklist";
+pub const LICENSE: &str = env!("CARGO_PKG_LICENSE");
+pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+pub const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
+
+/// Fichiers récents gardés.
+const RECENT_MAX: usize = 12;
+
+/// Agent HTTP générique (jamais d'information personnelle).
+pub fn user_agent() -> String {
+    format!("{APP_ID}/{VERSION}")
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub common: CommonSettings,
+    /// Dernières checklists ouvertes (la plus récente d'abord).
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Lists,
+    Recent,
+}
+
+/// Sections du menu : (section, clé de langue, icône).
+pub const SECTIONS: [(Section, &str, &str); 2] =
+    [(Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS), (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE)];
+
+/// Question en attente.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Confirm {
+    /// Le fichier de l'onglet a changé sur le disque : relire ou écraser.
+    Conflict(usize),
+    /// Remettre toutes les cases à vide.
+    Reset(usize),
+}
+
+pub struct App {
+    pub lang: Lang,
+    pub work_dir: PathBuf,
+    pub settings: Settings,
+    pub logo: Logo,
+    pub toasts: ui_kit::Toasts,
+    pub zones: ui_kit::Zones,
+    pub key_help: ui_kit::KeyHelp,
+    pub signature: ui_kit::SignatureBadge,
+    signature_rx: Option<Receiver<ui_kit::SignatureBadge>>,
+    pub show_language: bool,
+    pub show_settings: bool,
+    pub show_update: bool,
+    pub online: Option<bool>,
+    net_rx: Option<Receiver<bool>>,
+    lang_rx: Option<Receiver<Result<usize, String>>>,
+    pub update: Option<Release>,
+    update_rx: Option<Receiver<UpdateStatus>>,
+    update_manual: bool,
+    pub install_rx: Option<Receiver<Result<(), String>>>,
+    args_rx: Receiver<Vec<String>>,
+
+    pub section: Section,
+    pub docs: Vec<OpenDoc>,
+    pub active: usize,
+    /// Filtre d'affichage des cases (`None` : tout).
+    pub filter: Option<State>,
+    pub confirm: Option<Confirm>,
+}
+
+impl App {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        lang: Lang,
+        work_dir: PathBuf,
+        settings: Settings,
+        args_rx: Receiver<Vec<String>>,
+        rolled_back: Option<String>,
+        args: Vec<String>,
+    ) -> Self {
+        ui_kit::install(&cc.egui_ctx);
+        let tr = lang.clone();
+        ui_kit::set_texts(&cc.egui_ctx, ui_kit::KitTexts::from_lookup(|k| tr.t(k)));
+        let mut logo = Logo::new(LogoAnim::Scan);
+        logo.play_launch(0.0);
+        let mut app = Self {
+            lang,
+            work_dir,
+            settings,
+            logo,
+            toasts: ui_kit::Toasts::default(),
+            zones: ui_kit::Zones::default(),
+            key_help: ui_kit::KeyHelp::default(),
+            signature: ui_kit::SignatureBadge::Checking,
+            signature_rx: Some(spawn_signature_check()),
+            show_language: false,
+            show_settings: false,
+            show_update: false,
+            online: None,
+            net_rx: Some(rusty_core::net::check_in_background(user_agent())),
+            lang_rx: None,
+            update: None,
+            update_rx: None,
+            update_manual: false,
+            install_rx: None,
+            args_rx,
+            section: Section::Lists,
+            docs: Vec::new(),
+            active: 0,
+            filter: None,
+            confirm: None,
+        };
+        if let Some(v) = rolled_back {
+            let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
+            app.toasts.push(Tone::Warning, app.lang.t("kit.update_restored"), text);
+        }
+        for a in args {
+            app.open(Path::new(&a));
+        }
+        app
+    }
+
+    // ── Checklists ─────────────────────────────────────────────────────────────
+
+    /// Ouvre une checklist (ou affiche son onglet si elle est déjà ouverte).
+    pub fn open(&mut self, path: &Path) {
+        if let Some(i) = self.docs.iter().position(|d| d.path == path) {
+            self.active = i;
+            self.section = Section::Lists;
+            return;
+        }
+        match OpenDoc::open(path) {
+            Ok(doc) => {
+                self.docs.push(doc);
+                self.active = self.docs.len() - 1;
+                self.section = Section::Lists;
+                self.remember(path);
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("open.failed"), format!("{} : {e}", path.display()));
+            }
+        }
+    }
+
+    fn remember(&mut self, path: &Path) {
+        self.settings.recent.retain(|p| p != path);
+        self.settings.recent.insert(0, path.to_path_buf());
+        self.settings.recent.truncate(RECENT_MAX);
+        self.save_settings();
+    }
+
+    pub fn browse_open(&mut self) {
+        let dialog = rfd::FileDialog::new().add_filter(self.lang.t("open.filter"), &["md", "markdown", "txt"]);
+        if let Some(files) = dialog.pick_files() {
+            for f in files {
+                self.open(&f);
+            }
+        }
+    }
+
+    pub fn current(&self) -> Option<&OpenDoc> {
+        self.docs.get(self.active)
+    }
+
+    /// Enregistre l'onglet `i` ; un conflit ouvre la question « relire ou écraser ».
+    pub fn save(&mut self, i: usize, force: bool) {
+        let Some(doc) = self.docs.get_mut(i) else { return };
+        match doc.save(force) {
+            SaveOutcome::Saved => {}
+            SaveOutcome::Conflict => self.confirm = Some(Confirm::Conflict(i)),
+            SaveOutcome::Failed(e) => {
+                // Pas de nouvel essai immédiat : la modification reste marquée, nouvel essai plus tard.
+                doc.dirty_since = Some(f64::MAX / 2.0);
+                self.toasts.push(Tone::Error, self.lang.t("save.failed"), e);
+            }
+        }
+    }
+
+    /// Enregistrement automatique des onglets modifiés depuis plus d'une seconde.
+    fn autosave(&mut self, now: f64) {
+        if self.confirm.is_some() {
+            return;
+        }
+        for i in 0..self.docs.len() {
+            if self.docs[i].autosave_due(now) {
+                self.save(i, false);
+            }
+        }
+    }
+
+    /// Ferme l'onglet `i` (enregistré d'abord s'il a des modifications).
+    pub fn close(&mut self, i: usize) {
+        if self.docs.get(i).is_some_and(|d| d.is_dirty()) {
+            self.save(i, false);
+            if self.confirm.is_some() || self.docs[i].is_dirty() {
+                return;
+            }
+        }
+        if i < self.docs.len() {
+            self.docs.remove(i);
+        }
+        self.active = self.active.min(self.docs.len().saturating_sub(1));
+    }
+
+    pub fn reload(&mut self, i: usize) {
+        if let Some(doc) = self.docs.get_mut(i) {
+            if let Err(e) = doc.reload() {
+                self.toasts.push(Tone::Error, self.lang.t("open.failed"), e);
+            }
+        }
+    }
+
+    /// Export de l'onglet actif dans le format choisi.
+    pub fn export(&mut self, format: Format) {
+        let Some(doc) = self.current() else { return };
+        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
+        let name = format!("{stem}-rapport.{}", format.extension());
+        let dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(self.lang.t(format.key()), &[format.extension()]);
+        let dialog = match doc.path.parent() {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        };
+        let Some(dest) = dialog.save_file() else { return };
+        let lang = self.lang.clone();
+        let state = |s: State| lang.t(s.key());
+        let generated = lang.tf("export.generated", &[("app", APP_NAME), ("date", &chrono::Local::now().format("%d.%m.%Y %H:%M").to_string())]);
+        let content = export::render(&doc.doc, format, &export::Labels { state: &state, generated });
+        match std::fs::write(&dest, content) {
+            Ok(()) => {
+                self.toasts.push(Tone::Success, self.lang.t("export.done"), dest.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("export.failed"), e.to_string());
+            }
+        }
+    }
+
+    // ── Kit ───────────────────────────────────────────────────────────────────
+
+    pub fn save_settings(&self) {
+        if let Err(e) = rusty_core::settings::save(&self.work_dir, &self.settings) {
+            log::warn!("Réglages non enregistrés : {e}");
+        }
+    }
+
+    pub fn reload_language(&mut self, ctx: &egui::Context) {
+        self.lang = lang::load(&self.work_dir, &self.settings.common.language);
+        let tr = self.lang.clone();
+        ui_kit::set_texts(ctx, ui_kit::KitTexts::from_lookup(|k| tr.t(k)));
+    }
+
+    /// « Exporter le journal » (À propos) : dossier personnel et nom du compte masqués.
+    pub fn export_log(&mut self) {
+        let Some(dest) = rfd::FileDialog::new().set_file_name(format!("{APP_ID}-journal.log")).add_filter("Log", &["log", "txt"]).save_file() else {
+            return;
+        };
+        let log = self.work_dir.join(format!("{APP_ID}.log"));
+        match rusty_core::journal::export(&log, &dest) {
+            Ok(()) => {
+                self.toasts.push(Tone::Success, self.lang.t("kit.log_exported"), dest.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("kit.log_exported"), e.to_string());
+            }
+        }
+    }
+
+    /// Réseau, langues distantes, mise à jour, signature, second lancement.
+    fn poll_kit(&mut self, ctx: &egui::Context) {
+        if let Some(online) = self.net_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.net_rx = None;
+            self.online = Some(online);
+            if online {
+                let (dir, ua) = (self.work_dir.clone(), user_agent());
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(rusty_core::lang::refresh_remote(APP_ID, lang::PACKS, &dir, &ua));
+                });
+                self.lang_rx = Some(rx);
+                if self.settings.common.check_updates {
+                    self.start_update_check(false);
+                }
+            }
+        }
+        if let Some(Ok(n)) = self.lang_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.lang_rx = None;
+            if n > 0 {
+                self.reload_language(ctx);
+            }
+        }
+        if let Some(sig) = self.signature_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.signature = sig;
+            self.signature_rx = None;
+        }
+        if let Some(status) = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.update_rx = None;
+            let manual = std::mem::take(&mut self.update_manual);
+            match status {
+                UpdateStatus::Available(release) => {
+                    self.update = Some(release);
+                    if manual {
+                        self.show_update = true;
+                    }
+                }
+                UpdateStatus::UpToDate => {
+                    if manual {
+                        self.toasts.push(Tone::Success, self.lang.t("kit.update_up_to_date"), String::new());
+                    }
+                }
+                UpdateStatus::RateLimited => {
+                    self.toasts.push(Tone::Warning, self.lang.t("kit.update_rate_limited"), String::new());
+                }
+                UpdateStatus::Failed(e) => {
+                    log::warn!("Vérification des mises à jour impossible : {e}");
+                    if manual {
+                        self.toasts.push(Tone::Error, self.lang.t("kit.update_failed"), e);
+                    }
+                }
+            }
+        }
+        if let Some(result) = self.install_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.install_rx = None;
+            match result {
+                Ok(()) => {
+                    // Modifications enregistrées avant le redémarrage.
+                    for i in 0..self.docs.len() {
+                        if self.docs[i].is_dirty() {
+                            self.save(i, false);
+                        }
+                    }
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).spawn();
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(e) => {
+                    self.show_update = false;
+                    self.toasts.push(Tone::Error, self.lang.t("kit.update_failed"), e);
+                }
+            }
+        }
+        // Second lancement (« Ouvrir avec ») : ses fichiers s'ouvrent ici.
+        for args in self.args_rx.try_iter().collect::<Vec<_>>() {
+            for a in args {
+                self.open(Path::new(&a));
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    pub fn start_update_check(&mut self, manual: bool) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (dir, ua) = (self.work_dir.clone(), user_agent());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let f = if manual { update::check_now } else { update::check_throttled };
+            let _ = tx.send(f(&dir, APP_ID, APP_ID, VERSION, &ua));
+        });
+        self.update_rx = Some(rx);
+        self.update_manual = manual;
+    }
+
+    pub fn checking_update(&self) -> bool {
+        self.update_rx.is_some()
+    }
+
+    fn start_install(&mut self) {
+        let Some(release) = self.update.clone() else { return };
+        let (dir, ua) = (self.work_dir.clone(), user_agent());
+        let (checksum_text, unsigned_text) = (self.lang.t("kit.update_checksum"), self.lang.t("kit.update_unsigned"));
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let r = update::install(&release, VERSION, &dir, &ua).map_err(|e| match e {
+                update::UpdateError::Checksum => checksum_text,
+                update::UpdateError::Unsigned => unsigned_text,
+                other => other.to_string(),
+            });
+            let _ = tx.send(r);
+        });
+        self.install_rx = Some(rx);
+    }
+
+    pub fn app_info(&self) -> ui_kit::AppInfo {
+        ui_kit::AppInfo { name: APP_NAME.into(), description: self.lang.t("app.description"), version: VERSION.into() }
+    }
+
+    fn kit_windows(&mut self, ctx: &egui::Context) {
+        let lang = self.lang.clone();
+        let tr = |k: &str| lang.t(k);
+        let langs: Vec<(String, String)> = rusty_core::lang::STEMS.iter().map(|s| (s.to_string(), rusty_core::lang::language_name(lang::PACKS, s))).collect();
+        let folder = self.work_dir.join("lang").display().to_string();
+        if let Some(stem) = ui_kit::language_window(ctx, &mut self.show_language, &tr, &lang.stem, &langs, &folder) {
+            self.settings.common.language = stem;
+            self.save_settings();
+            self.reload_language(ctx);
+        }
+        crate::ui::settings::show(self, ctx);
+        let rows = crate::keys::help_rows(&lang);
+        ui_kit::help_window(ctx, &mut self.key_help, &tr, &rows);
+        if let Some(v) = self.update.as_ref().map(|r| r.version.clone()) {
+            let installing = self.install_rx.is_some();
+            if ui_kit::update_window(ctx, &mut self.show_update, &tr, &v, installing) == ui_kit::UpdateChoice::Install && !installing {
+                self.start_install();
+            }
+        }
+    }
+
+    /// Raccourcis valables partout.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        if pressed(Modifiers::COMMAND, Key::O) {
+            self.browse_open();
+        }
+        if pressed(Modifiers::COMMAND, Key::S) {
+            self.save(self.active, false);
+        }
+        if pressed(Modifiers::COMMAND, Key::E) {
+            self.export(Format::Html);
+        }
+        if pressed(Modifiers::COMMAND, Key::W) {
+            self.close(self.active);
+        }
+        if pressed(Modifiers::COMMAND, Key::Tab) && !self.docs.is_empty() {
+            self.active = (self.active + 1) % self.docs.len();
+        }
+    }
+}
+
+/// Signature de l'exécutable, lue en arrière-plan au démarrage.
+fn spawn_signature_check() -> Receiver<ui_kit::SignatureBadge> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        use rusty_core::signature::{check_self, Signature};
+        let badge = match check_self() {
+            Signature::Trusted { signer, timestamped } => ui_kit::SignatureBadge::Signed { signer, timestamped },
+            Signature::Unknown(_) if !cfg!(windows) => ui_kit::SignatureBadge::Unsupported,
+            _ => ui_kit::SignatureBadge::NotSigned,
+        };
+        let _ = tx.send(badge);
+    });
+    rx
+}
+
+impl eframe::App for App {
+    /// Fermeture : les modifications en attente sont enregistrées (sauf conflit).
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        for d in self.docs.iter_mut().filter(|d| d.is_dirty()) {
+            let _ = d.save(false);
+        }
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = ctx.input(|i| i.time);
+        self.zones.begin_frame(ctx);
+        self.key_help.begin_frame(ctx);
+        self.poll_kit(ctx);
+        self.shortcuts(ctx);
+        self.autosave(now);
+
+        // Fichiers déposés sur la fenêtre.
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        for f in dropped {
+            self.open(&f);
+        }
+
+        // ── Châssis : barre d'état, menu latéral, barre d'outils ─────────────────
+        let languages = self.lang.tf("kit.languages_count", &[("count", &rusty_core::lang::STEMS.len().to_string())]);
+        let update_version = self.update.as_ref().map(|r| r.version.clone());
+        let mut action = ui_kit::status_bar(ctx, &ui_kit::StatusInfo { online: self.online, languages: &languages, update: update_version.as_deref(), version: VERSION });
+        let info = self.app_info();
+        let labels: Vec<String> = SECTIONS.iter().map(|(_, key, _)| self.lang.t(key)).collect();
+        let items: Vec<ui_kit::SidebarItem> = SECTIONS.iter().zip(&labels).map(|((_, _, icon), label)| ui_kit::SidebarItem { icon, label }).collect();
+        let mut selected = SECTIONS.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
+        let collapsed_before = self.settings.common.sidebar_collapsed;
+        let a = ui_kit::sidebar(ctx, &mut self.logo, &info, &items, &mut selected, &mut self.settings.common.sidebar_collapsed);
+        if a != ui_kit::ChromeAction::None {
+            action = a;
+        }
+        self.section = SECTIONS[selected.min(SECTIONS.len() - 1)].0;
+        if self.settings.common.sidebar_collapsed != collapsed_before {
+            self.save_settings();
+        }
+        let title = match (self.section, self.current()) {
+            (Section::Lists, Some(d)) => d.name(),
+            _ => labels[selected.min(labels.len() - 1)].clone(),
+        };
+        let mut toolbar = crate::ui::ToolbarAction::None;
+        let a = ui_kit::toolbar(ctx, &title, |ui| toolbar = crate::ui::toolbar(self, ui));
+        if a != ui_kit::ChromeAction::None {
+            action = a;
+        }
+        crate::ui::run_toolbar(self, toolbar);
+        match action {
+            // « À propos » est dans la fenêtre des paramètres (rouage).
+            ui_kit::ChromeAction::Settings | ui_kit::ChromeAction::About => self.show_settings = true,
+            ui_kit::ChromeAction::Language => self.show_language = true,
+            ui_kit::ChromeAction::Update => self.show_update = true,
+            ui_kit::ChromeAction::None => {}
+        }
+
+        match self.section {
+            Section::Lists => crate::ui::list::show(self, ctx, now),
+            Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
+        }
+
+        crate::ui::confirm(self, ctx);
+        self.kit_windows(ctx);
+        self.toasts.show(ctx);
+        self.zones.end_frame(ctx);
+        // Enregistrement automatique à venir : un redessin le déclenche à temps.
+        if self.docs.iter().any(|d| d.is_dirty()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+    }
+}

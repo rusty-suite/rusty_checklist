@@ -1,0 +1,210 @@
+//! Modèle d'une checklist : une suite de lignes, dans l'ordre du fichier.
+//!
+//! Chaque ligne garde son texte d'origine (`raw`) : ce qui n'est pas une case, une note
+//! ou un champ est réécrit **à l'identique** à l'enregistrement. Seules les lignes de
+//! tâche, de choix et de champ sont régénérées, et seulement si elles ont changé
+//! (voir `markdown::write`). Le fichier reste donc lisible et modifiable à la main.
+
+/// État d'une tâche : `[ ]` → `[En cours]` → `[Validé]` → `[Annulé]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TaskStatus {
+    Todo,
+    Progress,
+    Done,
+    Cancel,
+}
+
+/// État d'un choix : `( )` → `(OK)` → `(Pas OK)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChoiceStatus {
+    Todo,
+    Ok,
+    Nok,
+}
+
+/// Ce que porte une ligne de liste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    Task(TaskStatus),
+    Choice(ChoiceStatus),
+    /// Zone de texte seule (« - Client {} ») : pas de case, seulement la note.
+    Field,
+}
+
+/// Ligne avec une case ou un champ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    /// Début de la ligne gardé tel quel : indentation et puce (`  - `) ou titre (`### `).
+    pub prefix: String,
+    pub kind: ItemKind,
+    /// Texte affiché (Markdown en ligne : gras, italique, liens, code).
+    pub label: String,
+    /// Note entre `{ }` en fin de ligne (texte du champ pour un `Field`).
+    pub note: String,
+    /// `<!-- noprint -->` : la ligne n'est pas imprimée ni exportée dans le rapport.
+    pub noprint: bool,
+}
+
+/// Une ligne du fichier.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LineKind {
+    /// Titre `#` à `######` (niveau 1 à 6).
+    Heading { level: u8, text: String, noprint: bool },
+    Item(Item),
+    /// Ligne de tableau `| a | b |`.
+    TableRow,
+    /// Ligne d'un bloc de code ``` (ou la clôture elle-même) : jamais interprétée.
+    Code,
+    /// Séparateur `---`.
+    Rule,
+    /// Ligne vide.
+    Blank,
+    /// Tout le reste (paragraphe, liste sans case…).
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// Texte d'origine (sans fin de ligne).
+    pub raw: String,
+    pub kind: LineKind,
+    /// La ligne a été modifiée depuis la lecture : elle sera réécrite.
+    pub changed: bool,
+}
+
+/// Une checklist ouverte.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    pub lines: Vec<Line>,
+    /// Fin de ligne du fichier d'origine (`\n` ou `\r\n`), gardée à l'enregistrement.
+    pub newline: String,
+    /// Le fichier se terminait par une fin de ligne.
+    pub trailing_newline: bool,
+}
+
+impl Document {
+    /// Titre : premier titre de niveau 1, sinon `None`.
+    pub fn title(&self) -> Option<&str> {
+        self.lines.iter().find_map(|l| match &l.kind {
+            LineKind::Heading { level: 1, text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Index des lignes de case ou de champ.
+    pub fn item_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.lines.iter().enumerate().filter(|(_, l)| matches!(l.kind, LineKind::Item(_))).map(|(i, _)| i)
+    }
+
+    pub fn item(&self, index: usize) -> Option<&Item> {
+        match self.lines.get(index).map(|l| &l.kind) {
+            Some(LineKind::Item(it)) => Some(it),
+            _ => None,
+        }
+    }
+
+    /// Modifie une case ou un champ ; la ligne sera réécrite.
+    pub fn edit_item(&mut self, index: usize, f: impl FnOnce(&mut Item)) {
+        if let Some(line) = self.lines.get_mut(index) {
+            if let LineKind::Item(it) = &mut line.kind {
+                f(it);
+                line.changed = true;
+            }
+        }
+    }
+
+    /// Remet toutes les cases à vide et efface les notes (pas les champs).
+    pub fn reset(&mut self) {
+        for i in self.item_indices().collect::<Vec<_>>() {
+            self.edit_item(i, |it| match &mut it.kind {
+                ItemKind::Task(s) => {
+                    *s = TaskStatus::Todo;
+                    it.note.clear();
+                }
+                ItemKind::Choice(s) => {
+                    *s = ChoiceStatus::Todo;
+                    it.note.clear();
+                }
+                ItemKind::Field => {}
+            });
+        }
+    }
+}
+
+impl TaskStatus {
+    pub const ALL: [TaskStatus; 4] = [TaskStatus::Todo, TaskStatus::Progress, TaskStatus::Done, TaskStatus::Cancel];
+
+    /// État suivant (clic sur la case).
+    pub fn next(self) -> Self {
+        match self {
+            TaskStatus::Todo => TaskStatus::Progress,
+            TaskStatus::Progress => TaskStatus::Done,
+            TaskStatus::Done => TaskStatus::Cancel,
+            TaskStatus::Cancel => TaskStatus::Todo,
+        }
+    }
+}
+
+impl ChoiceStatus {
+    pub const ALL: [ChoiceStatus; 3] = [ChoiceStatus::Todo, ChoiceStatus::Ok, ChoiceStatus::Nok];
+
+    pub fn next(self) -> Self {
+        match self {
+            ChoiceStatus::Todo => ChoiceStatus::Ok,
+            ChoiceStatus::Ok => ChoiceStatus::Nok,
+            ChoiceStatus::Nok => ChoiceStatus::Todo,
+        }
+    }
+}
+
+/// Filtre d'affichage et compteur : un état, quel que soit le type de case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum State {
+    Todo,
+    Progress,
+    Done,
+    Cancel,
+    Ok,
+    Nok,
+}
+
+impl State {
+    pub const ALL: [State; 6] = [State::Todo, State::Progress, State::Done, State::Cancel, State::Ok, State::Nok];
+
+    /// Clé de texte (`state.<nom>`).
+    pub fn key(self) -> &'static str {
+        match self {
+            State::Todo => "state.todo",
+            State::Progress => "state.progress",
+            State::Done => "state.done",
+            State::Cancel => "state.cancel",
+            State::Ok => "state.ok",
+            State::Nok => "state.nok",
+        }
+    }
+}
+
+impl ItemKind {
+    /// État affiché (un champ compte comme « vide » tant qu'il n'est pas rempli).
+    pub fn state(self, note: &str) -> State {
+        match self {
+            ItemKind::Task(TaskStatus::Todo) | ItemKind::Choice(ChoiceStatus::Todo) => State::Todo,
+            ItemKind::Task(TaskStatus::Progress) => State::Progress,
+            ItemKind::Task(TaskStatus::Done) => State::Done,
+            ItemKind::Task(TaskStatus::Cancel) => State::Cancel,
+            ItemKind::Choice(ChoiceStatus::Ok) => State::Ok,
+            ItemKind::Choice(ChoiceStatus::Nok) => State::Nok,
+            ItemKind::Field if note.trim().is_empty() => State::Todo,
+            ItemKind::Field => State::Done,
+        }
+    }
+
+    /// État suivant après un clic (un champ n'a pas de case).
+    pub fn cycled(self) -> Self {
+        match self {
+            ItemKind::Task(s) => ItemKind::Task(s.next()),
+            ItemKind::Choice(s) => ItemKind::Choice(s.next()),
+            ItemKind::Field => ItemKind::Field,
+        }
+    }
+}
