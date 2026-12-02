@@ -111,6 +111,8 @@ pub struct App {
     pub server: Option<crate::server::Server>,
     pub accounts: std::sync::Arc<std::sync::RwLock<crate::server::accounts::Accounts>>,
     pub server_form: crate::ui::server::ServerForm,
+    /// Recherche des serveurs du réseau (page « Serveur »).
+    pub discovery: crate::server::discovery::Discovery,
     pub confirm: Option<Confirm>,
 }
 
@@ -161,6 +163,7 @@ impl App {
             server: None,
             accounts: Default::default(),
             server_form: Default::default(),
+            discovery: Default::default(),
         };
         app.accounts = std::sync::Arc::new(std::sync::RwLock::new(crate::server::accounts::Accounts::load(&app.work_dir)));
         app.templates = crate::templates::load(&app.work_dir);

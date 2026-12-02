@@ -2,6 +2,7 @@
 //! droits par dossier, vue détaillée modifiable, vue résumé et travail à plusieurs.
 //!
 //! - [`accounts`] : comptes, groupes, droits par dossier ;
+//! - [`discovery`] : recherche des serveurs du réseau (côté client) ;
 //! - [`store`] : dossier des listes, chemins vérifiés, modifications sous verrou ;
 //! - [`web`] : routes, pages et événements en direct ;
 //! - [`Server`] : démarrage dans un fil séparé (environnement tokio), arrêt, adresses.
@@ -10,6 +11,7 @@
 //! vient de `rusty_server` (kit de la suite).
 
 pub mod accounts;
+pub mod discovery;
 pub mod store;
 pub mod web;
 
@@ -126,7 +128,9 @@ impl Server {
                 rusty_server::mdns::Service { service_type: SERVICE_TYPE, properties: vec![("fingerprint", tls.fingerprint.clone()), ("path", "/".into())] },
                 rusty_server::mdns::Service { service_type: "_https._tcp.local.", properties: vec![("path", "/".into())] },
             ];
-            rusty_server::mdns::Announcer::start("Rusty Checklist", &settings.machine_name, &ips, port, &services).map_err(|e| log::warn!("Annonce mDNS impossible : {e}")).ok()
+            // Le nom d'instance doit être unique sur le réseau : on y met le nom de la machine.
+            let instance = format!("Rusty Checklist ({})", settings.machine_name);
+            rusty_server::mdns::Announcer::start(&instance, &settings.machine_name, &ips, port, &services).map_err(|e| log::warn!("Annonce mDNS impossible : {e}")).ok()
         } else {
             None
         };

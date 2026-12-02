@@ -165,3 +165,22 @@ fn live_https_server() {
     assert!(text.to_lowercase().contains("content-security-policy") && text.contains("Rusty Checklist"));
     assert_eq!(fp.len(), 95);
 }
+
+/// Annonce mDNS réelle puis recherche comme le client lourd (lancé à la main :
+/// `cargo test live_discovery -- --ignored`).
+#[test]
+#[ignore]
+fn live_discovery() {
+    let dir = std::env::temp_dir().join(format!("rcl_disc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("listes")).unwrap();
+    let settings = super::ServerSettings { root: dir.join("listes"), port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true };
+    let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
+    let found = rusty_server::mdns::browse(super::SERVICE_TYPE, std::time::Duration::from_secs(4)).unwrap();
+    let fp = server.info.fingerprint.clone();
+    server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    let mine = found.iter().find(|f| f.port == 18446).expect("serveur non trouvé");
+    assert!(mine.instance.starts_with("Rusty Checklist (rcl-disc-test)"), "{}", mine.instance);
+    assert!(mine.properties.iter().any(|(k, v)| k == "fingerprint" && *v == fp));
+}

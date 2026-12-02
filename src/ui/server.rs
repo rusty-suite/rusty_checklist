@@ -26,6 +26,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.label(Text::Body.rich(lang.t("server.intro")).color(tk::TEXT_SECONDARY));
     ui.add_space(tk::SPACE_3);
 
+    network(app, ui);
+
     // ── État ──────────────────────────────────────────────────────────────────
     ui.label(Text::Overline.rich(lang.t("server.status")).color(tk::TEXT_SECONDARY));
     ui_kit::card(ui, |ui| {
@@ -105,6 +107,60 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     accounts(app, ui);
+}
+
+/// Serveurs Rusty Checklist trouvés sur le réseau local : ouverture dans le navigateur, avec
+/// l'empreinte annoncée pour vérifier le certificat présenté.
+fn network(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    app.discovery.poll();
+    if !app.discovery.done && !app.discovery.searching() {
+        app.discovery.start(ui.ctx());
+    }
+    let own = app.server.as_ref().map(|s| s.info.fingerprint.clone());
+    ui.label(Text::Overline.rich(lang.t("server.network")).color(tk::TEXT_SECONDARY));
+    ui_kit::card(ui, |ui| {
+        ui.label(Text::Body.rich(lang.t("server.network_help")).color(tk::TEXT_SECONDARY));
+        ui.add_space(tk::SPACE_2);
+        if let Some(e) = &app.discovery.error {
+            ui_kit::banner(ui, Tone::Warning, &lang.t("server.network_failed"), Some(e));
+        } else if app.discovery.found.is_empty() && app.discovery.done {
+            ui.label(Text::Body.rich(lang.t("server.network_none")).color(tk::TEXT_SECONDARY));
+        }
+        for (i, remote) in app.discovery.found.iter().enumerate() {
+            ui.add_space(tk::SPACE_1);
+            ui.horizontal(|ui| {
+                ui.label(Text::Label.rich(&remote.name).color(tk::TEXT_PRIMARY));
+                if own.as_deref() == Some(remote.fingerprint.as_str()) {
+                    ui.label(Text::Caption.rich(lang.t("server.network_self")).color(tk::ACCENT_TEAL_TEXT));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(url) = remote.urls.first() {
+                        if ui_kit::button(ui, &lang.t("server.network_open"), ButtonKind::Secondary).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    }
+                });
+            });
+            for (j, url) in remote.urls.iter().enumerate() {
+                ui_kit::copy_value(ui, ("net_url", i * 100 + j), url);
+            }
+            if !remote.fingerprint.is_empty() {
+                ui.label(Text::Caption.rich(lang.t("server.fingerprint")).color(tk::TEXT_SECONDARY));
+                ui_kit::copy_value(ui, ("net_fp", i), &remote.fingerprint);
+            }
+        }
+        ui.add_space(tk::SPACE_2);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if app.discovery.searching() {
+                ui.spinner();
+                ui.label(Text::Body.rich(lang.t("server.network_searching")).color(tk::TEXT_SECONDARY));
+            } else if ui_kit::button(ui, &lang.t("server.network_refresh"), ButtonKind::Secondary).clicked() {
+                app.discovery.start(ui.ctx());
+            }
+        });
+    });
+    ui.add_space(tk::SPACE_3);
 }
 
 /// Comptes, groupes et droits par dossier.
