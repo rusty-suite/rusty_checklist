@@ -8,6 +8,16 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Vue « papier » : **page continue**, ou **pages** au format choisi (A4, A5, A3, Letter, Legal ; portrait ou paysage ; marges réglables). Tailles en points, retours à la ligne et sauts de page fidèles à l'impression ; un titre n'est jamais laissé seul en bas de page. Cases et notes modifiables directement sur la page.
+- **Export PDF** identique à la vue « Pages » (mêmes positions, mêmes polices intégrées), texte cherchable et copiable, numéros de page.
+- Aperçu d'impression (option) : seulement les lignes imprimées.
+- Plusieurs fenêtres : « Nouvelle fenêtre » (Ctrl+Shift+N), et clic droit sur un onglet « Ouvrir dans une nouvelle fenêtre ».
+- Paramètres : affichage, format du papier, orientation, marges, aperçu d'impression.
+
+### Corrigé
+- Nom de fichier saisi sans extension (création depuis un modèle, export) : l'extension est ajoutée.
+
 ## [0.2.0] - 2026-12-02
 
 ### Ajouté

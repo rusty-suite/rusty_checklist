@@ -44,6 +44,7 @@ failed = "Impossibile salvare"
 
 [export]
 markdown = "Markdown"
+pdf = "PDF"
 html = "Rapporto HTML"
 generated = "Generato da {app} il {date}"
 done = "Rapporto esportato"

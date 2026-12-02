@@ -300,7 +300,7 @@ impl App {
     }
 
     /// Export de l'onglet actif dans le format choisi.
-    pub fn export(&mut self, format: Format) {
+    pub fn export(&mut self, ctx: &egui::Context, format: Format) {
         let Some(doc) = self.current() else { return };
         let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
         let name = format!("{stem}-rapport.{}", format.extension());
@@ -314,8 +314,14 @@ impl App {
         let lang = self.lang.clone();
         let state = |s: State| lang.t(s.key());
         let generated = lang.tf("export.generated", &[("app", APP_NAME), ("date", &chrono::Local::now().format("%d.%m.%Y %H:%M").to_string())]);
-        let content = export::render(&doc.doc, format, &export::Labels { state: &state, generated });
-        match std::fs::write(&dest, content) {
+        let bytes = match format {
+            Format::Pdf => {
+                let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
+                crate::pdf::render(ctx, &doc.doc, &self.settings.page, &doc.name(), &footer)
+            }
+            _ => export::render(&doc.doc, format, &export::Labels { state: &state, generated }).into_bytes(),
+        };
+        match std::fs::write(&dest, bytes) {
             Ok(()) => {
                 self.toasts.push(Tone::Success, self.lang.t("export.done"), dest.display().to_string());
             }
@@ -522,7 +528,7 @@ impl App {
             self.save(self.active, false);
         }
         if pressed(Modifiers::COMMAND, Key::E) {
-            self.export(Format::Html);
+            self.export(ctx, Format::Pdf);
         }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::N) {
             self.new_window(None);
@@ -599,7 +605,7 @@ impl eframe::App for App {
         if a != ui_kit::ChromeAction::None {
             action = a;
         }
-        crate::ui::run_toolbar(self, toolbar);
+        crate::ui::run_toolbar(self, ctx, toolbar);
         match action {
             // « À propos » est dans la fenêtre des paramètres (rouage).
             ui_kit::ChromeAction::Settings | ui_kit::ChromeAction::About => self.show_settings = true,

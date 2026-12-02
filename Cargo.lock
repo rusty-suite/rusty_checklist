@@ -2836,11 +2836,13 @@ dependencies = [
  "ico",
  "image",
  "log",
+ "miniz_oxide 0.8.9",
  "rfd",
  "rusty_core",
  "rusty_ui",
  "serde",
  "toml 0.8.23",
+ "ttf-parser",
  "ureq",
  "winresource",
 ]

@@ -44,6 +44,7 @@ failed = "Enregistrement impossible"
 
 [export]
 markdown = "Markdown"
+pdf = "PDF"
 html = "Rapport HTML"
 generated = "Généré par {app} le {date}"
 done = "Rapport exporté"

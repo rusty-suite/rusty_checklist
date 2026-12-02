@@ -17,6 +17,7 @@ mod lang;
 mod layout;
 mod markdown;
 mod model;
+mod pdf;
 mod stats;
 mod templates;
 mod ui;

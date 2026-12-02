@@ -37,7 +37,7 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
         }
         for f in Format::ALL {
             let r = ui_kit::button_icon(ui, ui_kit::icons::phosphor::EXPORT, &l.t(f.key()), ButtonKind::Secondary);
-            let r = if f == Format::Html { ui_kit::shortcut_hint(r, crate::keys::EXPORT) } else { r };
+            let r = if f == Format::Pdf { ui_kit::shortcut_hint(r, crate::keys::EXPORT) } else { r };
             if r.on_hover_text(l.t("toolbar.export")).clicked() {
                 a = ToolbarAction::Export(f);
             }
@@ -58,12 +58,12 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
     a
 }
 
-pub fn run_toolbar(app: &mut App, a: ToolbarAction) {
+pub fn run_toolbar(app: &mut App, ctx: &egui::Context, a: ToolbarAction) {
     match a {
         ToolbarAction::None => {}
         ToolbarAction::Open => app.browse_open(),
         ToolbarAction::Save => app.save(app.active, false),
-        ToolbarAction::Export(f) => app.export(f),
+        ToolbarAction::Export(f) => app.export(ctx, f),
         ToolbarAction::Reset => app.confirm = Some(Confirm::Reset(app.active)),
         ToolbarAction::Close => app.close(app.active),
         ToolbarAction::NewWindow => app.new_window(None),

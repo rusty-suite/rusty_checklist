@@ -26,16 +26,17 @@ fn font(style: Text, size: f32) -> FontId {
     FontId { size, family: style.font().family }
 }
 
-/// Un bloc mis en forme à une échelle donnée.
-struct Laid {
-    line: usize,
+/// Un bloc mis en forme à une échelle donnée (partagé avec l'export PDF : à l'échelle 1,
+/// les positions des caractères sont en points).
+pub struct Laid {
+    pub line: usize,
     /// Hauteur en points (espacements compris).
-    height: f32,
-    keep_with_next: bool,
-    kind: Shape,
+    pub height: f32,
+    pub keep_with_next: bool,
+    pub kind: Shape,
 }
 
-enum Shape {
+pub enum Shape {
     Heading { galley: Arc<egui::Galley>, space_before: f32 },
     Item { item: Item, label: Arc<egui::Galley>, note: Option<Arc<egui::Galley>>, indent: f32 },
     Text(Arc<egui::Galley>),
@@ -44,14 +45,14 @@ enum Shape {
 }
 
 /// Met en forme une ligne à l'échelle `s` (pixels par point) pour une largeur utile `w` (points).
-fn lay(ui: &egui::Ui, kind: &LineKind, raw: &str, line: usize, w: f32, s: f32) -> Option<Laid> {
+pub fn lay(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32, s: f32) -> Option<Laid> {
     let galley = |text: &str, style: Text, size: f32, color: Color32, width: f32| -> Arc<egui::Galley> {
         let mut job = super::inline(text, style, color);
         for section in &mut job.sections {
             section.format.font_id.size = size * s;
         }
         job.wrap.max_width = width * s;
-        ui.fonts(|f| f.layout_job(job))
+        ctx.fonts(|f| f.layout_job(job))
     };
     let px_to_pt = |px: f32| px / s;
     let laid = match kind {
@@ -94,6 +95,20 @@ fn lay(ui: &egui::Ui, kind: &LineKind, raw: &str, line: usize, w: f32, s: f32) -
     Some(laid)
 }
 
+/// Mesure les lignes en points (échelle 1) et les découpe en pages : (blocs, pages).
+/// `printable` : seulement les lignes imprimées ; `paged` : découpage au format du papier.
+pub fn measure(ctx: &egui::Context, doc: &crate::model::Document, setup: &layout::PageSetup, printable: bool, paged: bool) -> (Vec<Block>, Vec<Vec<usize>>) {
+    let (cw, ch) = setup.content_pt();
+    let lines: Vec<usize> = if printable { crate::export::printable(doc) } else { (0..doc.lines.len()).collect() };
+    let blocks: Vec<Block> = lines
+        .iter()
+        .filter_map(|&i| lay(ctx, &doc.lines[i].kind, &doc.lines[i].raw, i, cw, 1.0))
+        .map(|l| Block { line: l.line, height: l.height, keep_with_next: l.keep_with_next })
+        .collect();
+    let pages = if paged { layout::paginate(&blocks, ch) } else { vec![(0..blocks.len()).collect()] };
+    (blocks, pages)
+}
+
 /// Affiche la checklist active en pages (ou en feuille continue).
 pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
     let setup = app.settings.page;
@@ -102,18 +117,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
     let Some(open) = app.docs.get_mut(app.active) else { return };
     let (pw, ph) = setup.page_pt();
     let margin = setup.margin_pt();
-    let (cw, ch) = setup.content_pt();
+    let (cw, _) = setup.content_pt();
     // Échelle : la feuille tient dans la largeur disponible (au plus 1,6 × la taille réelle).
     let s = ((ui.available_width() - 2.0 * PAGE_GAP) / pw).clamp(0.35, 1.6);
-    let lines: Vec<usize> = if setup.print_preview { crate::export::printable(&open.doc) } else { (0..open.doc.lines.len()).collect() };
-
-    // Mesure en points (échelle 1), puis découpage en pages.
-    let measured: Vec<Laid> = lines.iter().filter_map(|&i| lay(ui, &open.doc.lines[i].kind, &open.doc.lines[i].raw, i, cw, 1.0)).collect();
-    let blocks: Vec<Block> = measured.iter().map(|l| Block { line: l.line, height: l.height, keep_with_next: l.keep_with_next }).collect();
-    let pages = match mode {
-        ViewMode::Paged => layout::paginate(&blocks, ch),
-        _ => vec![(0..blocks.len()).collect()],
-    };
+    let (blocks, pages) = measure(ui.ctx(), &open.doc, &setup, setup.print_preview, mode == ViewMode::Paged);
     let total_pages = pages.len();
     let mut edited = false;
     for (page_no, page) in pages.iter().enumerate() {
@@ -131,7 +138,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
         for &b in page {
             let line = blocks[b].line;
             // Mise en forme à l'échelle de l'écran pour le dessin (mêmes largeurs en points).
-            let Some(laid) = lay(ui, &open.doc.lines[line].kind, &open.doc.lines[line].raw, line, cw, s) else { continue };
+            let Some(laid) = lay(ui.ctx(), &open.doc.lines[line].kind, &open.doc.lines[line].raw, line, cw, s) else { continue };
             let top = origin + Vec2::new(0.0, y * s);
             if draw(ui, &painter, top, s, cw, &laid, &lang, &mut open.doc) {
                 edited = true;
