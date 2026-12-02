@@ -21,6 +21,9 @@ pub const LICENSE: &str = env!("CARGO_PKG_LICENSE");
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
 
+/// Argument de ligne de commande : fenêtre supplémentaire (voir `main`).
+pub const NEW_WINDOW_ARG: &str = "--new-window";
+
 /// Fichiers récents gardés.
 const RECENT_MAX: usize = 12;
 
@@ -36,6 +39,12 @@ pub struct Settings {
     /// Dernières checklists ouvertes (la plus récente d'abord).
     #[serde(default)]
     pub recent: Vec<PathBuf>,
+    /// Affichage : liste à l'écran, feuille continue ou pages.
+    #[serde(default)]
+    pub view: crate::layout::ViewMode,
+    /// Format du papier, orientation, marges (vues papier et futur export PDF).
+    #[serde(default)]
+    pub page: crate::layout::PageSetup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +229,31 @@ impl App {
         }
     }
 
+    /// Nouvelle fenêtre du programme, vide ou avec une checklist (processus séparé).
+    pub fn new_window(&mut self, file: Option<&Path>) {
+        let spawned = std::env::current_exe().and_then(|exe| {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg(NEW_WINDOW_ARG);
+            if let Some(f) = file {
+                cmd.arg(f);
+            }
+            cmd.spawn().map(|_| ())
+        });
+        if let Err(e) = spawned {
+            self.toasts.push(Tone::Error, self.lang.t("window.failed"), e.to_string());
+        }
+    }
+
+    /// Déplace l'onglet `i` dans une nouvelle fenêtre (enregistré d'abord).
+    pub fn detach(&mut self, i: usize) {
+        let Some(path) = self.docs.get(i).map(|d| d.path.clone()) else { return };
+        self.close(i);
+        // Fermé seulement s'il a pu être enregistré : sinon il reste ici (question en cours).
+        if !self.docs.iter().any(|d| d.path == path) {
+            self.new_window(Some(&path));
+        }
+    }
+
     /// Ferme l'onglet `i` (enregistré d'abord s'il a des modifications).
     pub fn close(&mut self, i: usize) {
         if self.docs.get(i).is_some_and(|d| d.is_dirty()) {
@@ -252,6 +286,8 @@ impl App {
             dialog = dialog.set_directory(dir);
         }
         let Some(dest) = dialog.save_file() else { return };
+        // Nom tapé sans « .md » : extension ajoutée (sinon le fichier ne s'ouvrirait plus d'un double-clic).
+        let dest = crate::document::with_extension(dest, "md");
         match crate::document::write_atomic(&dest, &text) {
             Ok(()) => {
                 self.open(&dest);
@@ -274,6 +310,7 @@ impl App {
             None => dialog,
         };
         let Some(dest) = dialog.save_file() else { return };
+        let dest = crate::document::with_extension(dest, format.extension());
         let lang = self.lang.clone();
         let state = |s: State| lang.t(s.key());
         let generated = lang.tf("export.generated", &[("app", APP_NAME), ("date", &chrono::Local::now().format("%d.%m.%Y %H:%M").to_string())]);
@@ -486,6 +523,9 @@ impl App {
         }
         if pressed(Modifiers::COMMAND, Key::E) {
             self.export(Format::Html);
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::N) {
+            self.new_window(None);
         }
         if pressed(Modifiers::COMMAND, Key::W) {
             self.close(self.active);

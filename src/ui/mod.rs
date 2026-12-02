@@ -3,6 +3,7 @@
 
 pub mod home;
 pub mod list;
+pub mod page;
 pub mod settings;
 pub mod templates;
 
@@ -19,6 +20,7 @@ pub enum ToolbarAction {
     Export(Format),
     Reset,
     Close,
+    NewWindow,
 }
 
 /// Boutons de la barre d'outils (ordre de droite à gauche, mise en page du kit).
@@ -50,6 +52,9 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
     if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::phosphor::FOLDER_OPEN, &l.t("toolbar.open")), crate::keys::OPEN).clicked() {
         a = ToolbarAction::Open;
     }
+    if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::phosphor::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
+        a = ToolbarAction::NewWindow;
+    }
     a
 }
 
@@ -61,6 +66,7 @@ pub fn run_toolbar(app: &mut App, a: ToolbarAction) {
         ToolbarAction::Export(f) => app.export(f),
         ToolbarAction::Reset => app.confirm = Some(Confirm::Reset(app.active)),
         ToolbarAction::Close => app.close(app.active),
+        ToolbarAction::NewWindow => app.new_window(None),
     }
 }
 

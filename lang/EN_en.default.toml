@@ -26,6 +26,11 @@ save = "Save"
 export = "Export the report"
 close = "Close"
 reset = "Reset every box"
+new_window = "New window"
+
+[window]
+failed = "Could not open a new window"
+detach = "Open in a new window"
 
 [keys]
 next_tab = "Next checklist"
@@ -79,6 +84,19 @@ markdown = "Markdown checklist"
 missing = "File not found"
 open = "Open"
 from_template = "Start from a template"
+
+[view]
+title = "Display and paper"
+mode = "Display"
+screen = "Screen"
+continuous = "Continuous page"
+paged = "Pages"
+paper = "Paper size"
+landscape = "Landscape"
+margins = "Margins"
+print_preview = "Print preview"
+print_preview_help = "Only what is printed: no noprint lines, no empty choices"
+page_of = "Page {page} / {total}"
 
 [settings]
 title = "Settings"

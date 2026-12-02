@@ -26,6 +26,11 @@ save = "Speichern"
 export = "Bericht exportieren"
 close = "Schliessen"
 reset = "Alle Kästchen zurücksetzen"
+new_window = "Neues Fenster"
+
+[window]
+failed = "Neues Fenster nicht möglich"
+detach = "In neuem Fenster öffnen"
 
 [keys]
 next_tab = "Nächste Checkliste"
@@ -79,6 +84,19 @@ markdown = "Markdown-Checkliste"
 missing = "Datei nicht gefunden"
 open = "Öffnen"
 from_template = "Mit einer Vorlage beginnen"
+
+[view]
+title = "Anzeige und Papier"
+mode = "Anzeige"
+screen = "Bildschirm"
+continuous = "Fortlaufende Seite"
+paged = "Seiten"
+paper = "Papierformat"
+landscape = "Querformat"
+margins = "Ränder"
+print_preview = "Druckvorschau"
+print_preview_help = "Nur was gedruckt wird: ohne noprint-Zeilen und leere Auswahlen"
+page_of = "Seite {page} / {total}"
 
 [settings]
 title = "Einstellungen"

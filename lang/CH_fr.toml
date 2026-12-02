@@ -26,6 +26,11 @@ save = "Enregistrer"
 export = "Exporter le rapport"
 close = "Fermer"
 reset = "Tout remettre à vide"
+new_window = "Nouvelle fenêtre"
+
+[window]
+failed = "Nouvelle fenêtre impossible"
+detach = "Ouvrir dans une nouvelle fenêtre"
 
 [keys]
 next_tab = "Checklist suivante"
@@ -79,6 +84,19 @@ markdown = "Checklist Markdown"
 missing = "Fichier introuvable"
 open = "Ouvrir"
 from_template = "Partir d'un modèle"
+
+[view]
+title = "Affichage et papier"
+mode = "Affichage"
+screen = "Écran"
+continuous = "Page continue"
+paged = "Pages"
+paper = "Format du papier"
+landscape = "Paysage"
+margins = "Marges"
+print_preview = "Aperçu d'impression"
+print_preview_help = "Seulement ce qui est imprimé : sans lignes noprint ni choix vides"
+page_of = "Page {page} / {total}"
 
 [settings]
 title = "Paramètres"
