@@ -17,6 +17,7 @@ mod lang;
 mod markdown;
 mod model;
 mod stats;
+mod templates;
 mod ui;
 
 use rusty_core::{instance, journal, settings, update};

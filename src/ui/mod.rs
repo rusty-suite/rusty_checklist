@@ -4,6 +4,7 @@
 pub mod home;
 pub mod list;
 pub mod settings;
+pub mod templates;
 
 use crate::app::{App, Confirm, Section};
 use crate::export::Format;
