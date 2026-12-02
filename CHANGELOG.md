@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.1.0] - 2026-12-02
+
 ### Ajouté
 - Première version : lecture et écriture des checklists Markdown (format de `checklist.html`), fichier réécrit à l'identique hors des lignes modifiées.
 - Cases à 4 états, choix OK / Pas OK, notes, champs ; clic pour changer d'état, clic droit pour en choisir un.
