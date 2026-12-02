@@ -144,3 +144,24 @@ async fn creation_needs_edit_right() {
     assert!(!f.root.join("Clients/Visite.md").exists());
     let _ = std::fs::remove_dir_all(&f.root);
 }
+
+/// Vrai serveur HTTPS sur ce poste, interrogé avec curl (lancé à la main :
+/// `cargo test live_https_server -- --ignored`).
+#[test]
+#[ignore]
+fn live_https_server() {
+    let dir = std::env::temp_dir().join(format!("rcl_live_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("listes")).unwrap();
+    let settings = super::ServerSettings { root: dir.join("listes"), port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false };
+    let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let out = std::process::Command::new("curl").args(["-sk", "-D", "-", "https://127.0.0.1:18445/login"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let fp = server.info.fingerprint.clone();
+    server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(text.starts_with("HTTP/1.1 200") || text.starts_with("HTTP/2 200"), "{text}");
+    assert!(text.to_lowercase().contains("content-security-policy") && text.contains("Rusty Checklist"));
+    assert_eq!(fp.len(), 95);
+}

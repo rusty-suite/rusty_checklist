@@ -10,7 +10,7 @@ use crate::document;
 use crate::markdown;
 use crate::model::{Document, ItemKind};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// Segment de chemin sûr (nom de dossier ou de fichier).
@@ -62,7 +62,9 @@ impl Store {
         Self { root, versions: Mutex::new(HashMap::new()) }
     }
 
-    pub fn root(&self) -> &Path {
+    /// Racine du dossier (utilisée par les tests pour nettoyer).
+    #[cfg(test)]
+    pub fn root(&self) -> &std::path::Path {
         &self.root
     }
 

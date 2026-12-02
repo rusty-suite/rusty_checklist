@@ -99,6 +99,11 @@ fn right(st: &AppState, who: &str, path: &str) -> Option<Right> {
     st.accounts.read().ok()?.right(who, path)
 }
 
+/// Le compte a-t-il au moins `need` sur `path` ? (refus si les comptes sont illisibles)
+fn allows(st: &AppState, who: &str, path: &str, need: Right) -> bool {
+    st.accounts.read().is_ok_and(|a| a.allows(who, path, need))
+}
+
 // ─── Gabarit ──────────────────────────────────────────────────────────────────
 
 /// Page complète. `csrf` : jeton placé dans une balise meta lue par le script.
@@ -278,7 +283,7 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
     }
     let t = &st.t;
     let mut body = folder_html(&st, &who, &path);
-    if right(&st, &who, &path) >= Some(Right::Edit) {
+    if allows(&st, &who, &path, Right::Edit) {
         body.push_str(&format!(
             "<div class=\"actions\"><form method=\"post\" action=\"/api/mkdir\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{c}\"><input type=\"hidden\" name=\"parent\" value=\"{p}\">\
              <input name=\"name\" required maxlength=\"120\" placeholder=\"{dir_ph}\"><button>{dir}</button></form>\
@@ -439,7 +444,7 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
     if !csrf_ok(&csrf, given) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if right(&st, &who, &req.path) < Some(Right::Fill) {
+    if !allows(&st, &who, &req.path, Right::Fill) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some((doc, _)) = st.store.read(&req.path) else { return StatusCode::NOT_FOUND.into_response() };
@@ -484,7 +489,7 @@ async fn api_mklist(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
 
 fn create(st: &AppState, headers: &HeaderMap, f: CreateForm, dir: bool) -> Response {
     let Some((who, csrf)) = session(st, headers) else { return to_login() };
-    if !csrf_ok(&csrf, &f.csrf) || right(st, &who, &f.parent) < Some(Right::Edit) {
+    if !csrf_ok(&csrf, &f.csrf) || !allows(st, &who, &f.parent, Right::Edit) {
         return forbidden(st);
     }
     let name = f.name.trim();

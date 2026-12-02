@@ -42,9 +42,12 @@ pub struct Settings {
     /// Affichage : liste à l'écran, feuille continue ou pages.
     #[serde(default)]
     pub view: crate::layout::ViewMode,
-    /// Format du papier, orientation, marges (vues papier et futur export PDF).
+    /// Format du papier, orientation, marges (vues papier et export PDF).
     #[serde(default)]
     pub page: crate::layout::PageSetup,
+    /// Mode serveur (vue web).
+    #[serde(default)]
+    pub server: crate::server::ServerSettings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,13 +55,15 @@ pub enum Section {
     Lists,
     Templates,
     Recent,
+    Server,
 }
 
 /// Sections du menu : (section, clé de langue, icône).
-pub const SECTIONS: [(Section, &str, &str); 3] = [
+pub const SECTIONS: [(Section, &str, &str); 4] = [
     (Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS),
     (Section::Templates, "nav.templates", ui_kit::icons::phosphor::CLIPBOARD_TEXT),
     (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE),
+    (Section::Server, "nav.server", ui_kit::icons::phosphor::GLOBE_HEMISPHERE_WEST),
 ];
 
 /// Question en attente.
@@ -102,6 +107,10 @@ pub struct App {
     templates_rx: Option<Receiver<Result<usize, String>>>,
     /// Page des modèles : toutes les langues, ou seulement celle de l'interface.
     pub templates_all_languages: bool,
+    /// Serveur en marche (vue web), comptes partagés avec lui, saisies de la page.
+    pub server: Option<crate::server::Server>,
+    pub accounts: std::sync::Arc<std::sync::RwLock<crate::server::accounts::Accounts>>,
+    pub server_form: crate::ui::server::ServerForm,
     pub confirm: Option<Confirm>,
 }
 
@@ -149,7 +158,11 @@ impl App {
             templates: Vec::new(),
             templates_rx: None,
             templates_all_languages: false,
+            server: None,
+            accounts: Default::default(),
+            server_form: Default::default(),
         };
+        app.accounts = std::sync::Arc::new(std::sync::RwLock::new(crate::server::accounts::Accounts::load(&app.work_dir)));
         app.templates = crate::templates::load(&app.work_dir);
         if let Some(v) = rolled_back {
             let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
@@ -273,6 +286,34 @@ impl App {
             if let Err(e) = doc.reload() {
                 self.toasts.push(Tone::Error, self.lang.t("open.failed"), e);
             }
+        }
+    }
+
+    /// Démarre la vue web (dossier des listes, comptes, HTTPS).
+    pub fn start_server(&mut self) {
+        if self.server.is_some() {
+            return;
+        }
+        let lang = self.lang.clone();
+        let texts: crate::server::web::Texts = std::sync::Arc::new(move |k: &str| lang.t(k));
+        match crate::server::Server::start(&self.settings.server, &self.work_dir, self.accounts.clone(), texts) {
+            Ok(s) => {
+                self.toasts.push(Tone::Success, self.lang.t("server.started"), s.info.urls.first().cloned().unwrap_or_default());
+                self.server = Some(s);
+            }
+            Err(e) => {
+                let text = match e.as_str() {
+                    "root" => self.lang.t("server.error_root"),
+                    other => other.to_string(),
+                };
+                self.toasts.push(Tone::Error, self.lang.t("server.error"), text);
+            }
+        }
+    }
+
+    pub fn stop_server(&mut self) {
+        if let Some(s) = self.server.take() {
+            s.stop();
         }
     }
 
@@ -563,6 +604,7 @@ impl eframe::App for App {
         for d in self.docs.iter_mut().filter(|d| d.is_dirty()) {
             let _ = d.save(false);
         }
+        self.stop_server();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -618,6 +660,7 @@ impl eframe::App for App {
             Section::Lists => crate::ui::list::show(self, ctx, now),
             Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
+            Section::Server => ui_kit::content(ctx, false, |ui| crate::ui::server::show(self, ui)),
         }
 
         crate::ui::confirm(self, ctx);
