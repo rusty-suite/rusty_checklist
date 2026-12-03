@@ -114,3 +114,21 @@ summary.button.primary { background: var(--rust); border: 1px solid var(--rust);
 details.rename > summary { list-style: none; display: inline-block; cursor: pointer; }
 details.rename > summary::-webkit-details-marker { display: none; }
 details.rename[open] form { margin-top: 6px; }
+/* Liste des personnes et groupes à inviter. */
+.picker { flex-basis: 100%; margin: 8px 0; }
+.picker-filter { width: 100%; margin-bottom: 6px; }
+.picker-list { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.picker-list li label { display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.picker-list li:last-child label { border-bottom: 0; }
+.picker-list li label:hover { background: var(--raised); }
+.picker-list li label:has(input:checked) { background: rgba(249, 115, 22, .14); }
+.picker-list input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--rust); }
+.avatar { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; flex: 0 0 28px; }
+.avatar.user { background: var(--teal); color: #062a26; }
+.avatar.group { background: var(--rust); border-radius: 8px; }
+.pname { flex: 1; } .ptype { color: var(--muted); font-size: .85em; }
+/* Suppression en deux temps. */
+details.danger-zone > summary { list-style: none; display: inline-block; cursor: pointer; }
+details.danger-zone > summary::-webkit-details-marker { display: none; }
+details.danger-zone form { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--bad); border-radius: 10px; background: #2a1416; }
+summary.button.danger { border: 1px solid var(--bad); color: var(--bad); border-radius: 8px; padding: 6px 12px; }

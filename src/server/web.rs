@@ -101,6 +101,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/unshare", post(api_unshare))
         .route("/api/revoke", post(api_revoke))
         .route("/api/rename", post(api_rename))
+        .route("/api/remove", post(api_remove))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
         .route("/api/session", get(api_session))
@@ -410,23 +411,33 @@ fn audience_from(st: &AppState, who: &str, form: &[(String, String)]) -> super::
 fn audience_picker(st: &AppState, who: &str, current: &super::shares::Audience) -> String {
     let t = &st.t;
     let Ok(acc) = st.accounts.read() else { return String::new() };
-    let boxes = |field: &str, names: Vec<String>, chosen: &[String]| -> String {
-        names
-            .iter()
-            .map(|n| {
-                let on = if chosen.iter().any(|c| c.eq_ignore_ascii_case(n)) { " checked" } else { "" };
-                format!("<label class=\"pick\"><input type=\"checkbox\" name=\"{field}\" value=\"{v}\"{on}> {v}</label>", v = esc(n))
-            })
-            .collect()
+    // Une rangée par groupe puis par personne : initiale, nom, « groupe » ; recherche au-dessus
+    // (filtrée par app.js) ; les rangées cochées ressortent (CSS).
+    let row = |field: &str, n: &str, chosen: &[String], kind: &str| -> String {
+        let on = if chosen.iter().any(|c| c.eq_ignore_ascii_case(n)) { " checked" } else { "" };
+        let initial: String = n.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        format!(
+            "<li data-name=\"{lower}\"><label><input type=\"checkbox\" name=\"{field}\" value=\"{v}\"{on}><span class=\"avatar {cls}\">{i}</span><span class=\"pname\">{v}</span><span class=\"ptype\">{kind}</span></label></li>",
+            lower = esc(&n.to_lowercase()),
+            v = esc(n),
+            i = esc(&initial),
+            cls = if field == "group" { "group" } else { "user" },
+            kind = esc(kind),
+        )
     };
-    let accounts: Vec<String> = acc.accounts.iter().map(|a| a.name.clone()).filter(|n| !n.eq_ignore_ascii_case(who)).collect();
-    let groups: Vec<String> = acc.groups.iter().map(|g| g.name.clone()).collect();
+    let mut rows = String::new();
+    for g in &acc.groups {
+        rows.push_str(&row("group", &g.name, &current.groups, &t("web.group_word")));
+    }
+    for a in acc.accounts.iter().filter(|a| !a.name.eq_ignore_ascii_case(who)) {
+        rows.push_str(&row("account", &a.name, &current.accounts, ""));
+    }
+    if rows.is_empty() {
+        return format!("<p class=\"muted\">{}</p>", esc(&t("web.nobody_to_invite")));
+    }
     format!(
-        "<div class=\"audience\">{gl}{g}{al}{a}</div>",
-        gl = if groups.is_empty() { String::new() } else { format!("<div class=\"muted\">{}</div>", esc(&t("web.groups"))) },
-        g = boxes("group", groups, &current.groups),
-        al = if accounts.is_empty() { String::new() } else { format!("<div class=\"muted\">{}</div>", esc(&t("web.accounts"))) },
-        a = boxes("account", accounts, &current.accounts),
+        "<div class=\"picker\"><input type=\"search\" class=\"picker-filter\" placeholder=\"{ph}\" aria-label=\"{ph}\"><ul class=\"picker-list\">{rows}</ul></div>",
+        ph = esc(&t("web.search_people")),
     )
 }
 
@@ -722,7 +733,17 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
     }
     let t = &st.t;
     let mut body = breadcrumb(&st, &tg.rel, tg.mine);
-    if tg.mine {
+    if tg.mine && tg.rel.is_empty() {
+        // « Mes listes » : les miennes, en cours ou que j'ai partagées (elles restent les miennes),
+        // puis celles où l'on m'a invité.
+        let lists = my_lists(&st, &who);
+        let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, c)).collect::<String>()) };
+        let own: Vec<Card> = lists.progress.into_iter().chain(lists.by_me).collect();
+        body.push_str(&if own.is_empty() { format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))) } else { grid(&own) });
+        if !lists.invited.is_empty() {
+            body.push_str(&format!("<h2>{}</h2>{}", esc(&t("web.invited_me")), grid(&lists.invited)));
+        }
+    } else if tg.mine {
         let entries = tg.store.list_dir(&tg.rel).unwrap_or_default();
         let copies = copies_of(&st, &who);
         let cards: String = entries
@@ -738,6 +759,9 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
         body.push_str(&if cards.is_empty() { format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))) } else { format!("<div class=\"grid\">{cards}</div>") });
     } else {
         body.push_str(&folder_html(&st, &who, &tg.rel));
+    }
+    if !tg.mine && !tg.rel.is_empty() && !tg.store.is_mount_point(&tg.rel) && right(&st, &who, &tg.rel) >= Some(Right::Manage) {
+        body.push_str(&format!("<div class=\"actions\">{}</div>", danger_form(&st, "/api/remove", &csrf, &tg.rel, &t("web.remove_folder"))));
     }
     // Création seulement dans un vrai dossier (pas un dossier virtuel de montage).
     if a.create && tg.store.resolve(&tg.rel).is_some_and(|d| d.is_dir()) {
@@ -905,8 +929,12 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         let field = format!("<input name=\"name\" required maxlength=\"120\" value=\"{}\" aria-label=\"{}\">", esc(&display), esc(&t("web.rename")));
         actions.push_str(&format!("<details class=\"rename\"><summary class=\"button\">{}</summary>{}</details>", esc(&t("web.rename")), action_form("/api/rename", &csrf, &url, &field, &t("web.rename_save"), "")));
     }
-    if tg.mine {
-        actions.push_str(&action_form("/api/delete", &csrf, &url, "", &t("web.delete"), "danger"));
+    // Supprimer : sa liste ; une liste partagée (propriétaire ou « Gérer ») ; un modèle (« Gérer »).
+    let manage = !tg.mine && right(&st, &who, &tg.rel) >= Some(Right::Manage);
+    let can_remove = tg.mine || (a.shared && (owner.eq_ignore_ascii_case(&who) || manage)) || (!a.shared && manage);
+    if can_remove {
+        let warn = if tg.mine { "web.remove_mine" } else if a.shared { "web.remove_shared" } else { "web.remove_template" };
+        actions.push_str(&danger_form(&st, "/api/remove", &csrf, &url, &t(warn)));
     }
     let owner_line = if owner.is_empty() { String::new() } else { format!("<p class=\"muted\">{}</p>", esc(&t("web.owner").replace("{name}", &owner))) };
     let name_line = if tg.mine || a.shared { format!("<p class=\"list-name\"><strong>{}</strong></p>", esc(&display)) } else { String::new() };
@@ -1509,6 +1537,60 @@ async fn api_invite(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
     }
 }
 
+/// « Supprimer… » en deux temps : le bouton déplie une confirmation qui dit ce qui part.
+fn danger_form(st: &AppState, action: &str, csrf: &str, path: &str, warning: &str) -> String {
+    let t = &st.t;
+    format!(
+        "<details class=\"danger-zone\"><summary class=\"button danger\">{open}</summary><form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"path\" value=\"{path}\"><p>{warning}</p><button class=\"danger\" type=\"submit\">{confirm}</button></form></details>",
+        open = esc(&t("web.remove")),
+        csrf = esc(csrf),
+        path = esc(path),
+        warning = esc(warning),
+        confirm = esc(&t("web.remove_confirm")),
+    )
+}
+
+/// Supprimer une liste ou un dossier : à la corbeille du serveur (un administrateur peut le
+/// récupérer). Sa liste : toujours ; liste partagée : propriétaire ou « Gérer » ; modèle et
+/// dossier : « Gérer ». Les dossiers montés ne se suppriment pas depuis le web.
+async fn api_remove(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) {
+        return forbidden(&st);
+    }
+    let trash = st.data_dir.join("server").join("trash");
+    if tg.mine {
+        let trash = trash.join(format!("u_{}", who.to_lowercase()));
+        if tg.store.move_to_trash(&tg.rel, &trash).is_err() {
+            return forbidden(&st);
+        }
+        forget_copy(&st, &who, &tg.rel);
+        log::info!("{who} a supprimé une de ses listes");
+        return Redirect::to("/f/~").into_response();
+    }
+    let a = access(&st, &who, &tg);
+    let manage = right(&st, &who, &tg.rel) >= Some(Right::Manage);
+    let is_dir = tg.store.resolve(&tg.rel).is_some_and(|p| p.is_dir());
+    let owner = st.shares.read().map(|s| s.audience(&tg.rel).owner).unwrap_or_default();
+    let allowed = if is_dir { manage } else if a.shared { owner.eq_ignore_ascii_case(&who) || manage } else { manage };
+    if !allowed || tg.store.move_to_trash(&tg.rel, &trash).is_err() {
+        return forbidden(&st);
+    }
+    // Les partages de ce qui part sont oubliés (la liste, ou tout ce que contenait le dossier).
+    let prefix = format!("{}/", tg.rel);
+    let saved = st.shares.write().map_err(|e| e.to_string()).and_then(|mut s| {
+        s.retain_existing(|p| p != tg.rel && !p.starts_with(&prefix));
+        s.save(&st.data_dir)
+    });
+    if let Err(e) = saved {
+        log::warn!("Partages non enregistrés : {e}");
+    }
+    log::info!("{who} a mis à la corbeille {}", tg.rel);
+    let parent = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    Redirect::to(&format!("/f/{}", path_url(parent))).into_response()
+}
+
 /// Renommer une liste : sa liste (nom affiché, le modèle ne change pas) ou une liste partagée
 /// (sa personne propriétaire ou un gestionnaire). Le nom est échappé à l'affichage.
 async fn api_rename(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
@@ -1563,7 +1645,8 @@ fn mark_shared(st: &AppState, path: &str, shared: bool) {
 async fn api_delete(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let Some(tg) = target(&st, &who, &f.path).filter(|tg| tg.mine) else { return forbidden(&st) };
-    if !csrf_ok(&csrf, &f.csrf) || tg.store.delete_list(&tg.rel).is_err() {
+    let trash = st.data_dir.join("server").join("trash").join(format!("u_{}", who.to_lowercase()));
+    if !csrf_ok(&csrf, &f.csrf) || tg.store.move_to_trash(&tg.rel, &trash).is_err() {
         return forbidden(&st);
     }
     forget_copy(&st, &who, &tg.rel);

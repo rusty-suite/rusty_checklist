@@ -1,3 +1,22 @@
+// Liste des personnes à inviter : la recherche masque les rangées qui ne correspondent pas.
+(function () {
+  "use strict";
+  document.querySelectorAll(".picker").forEach(function (picker) {
+    var filter = picker.querySelector(".picker-filter");
+    if (!filter) return;
+    filter.addEventListener("input", function () {
+      var q = filter.value.trim().toLowerCase();
+      picker.querySelectorAll(".picker-list li").forEach(function (li) {
+        li.hidden = q !== "" && (li.getAttribute("data-name") || "").indexOf(q) < 0;
+      });
+    });
+    // Entrée dans la recherche : ne pas envoyer le formulaire par erreur.
+    filter.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") e.preventDefault();
+    });
+  });
+})();
+
 // Éditeur de modèle : le Markdown est coloré dans un calque <pre> derrière la zone de texte
 // (même défilement, même police). Rien n'est inséré comme HTML : des nœuds texte seulement.
 (function () {

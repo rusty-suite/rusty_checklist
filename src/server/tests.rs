@@ -699,3 +699,42 @@ async fn owner_is_shown_admins_only_by_role_are_hidden_and_lists_can_be_renamed(
     let tpl = form("/api/rename", &chef, &format!("csrf={ccsrf}&path=Clients%2Fvisite.md&name=x"));
     assert_eq!(call(&f.app, tpl).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn my_lists_page_people_list_and_deletion_to_trash() {
+    let f = fixture("remove");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    // Liste des personnes : une rangée par groupe ou personne, recherche, pas soi-même.
+    let (_, _, page) = call(&f.app, get(&format!("/l/~/{copy}"), &chef)).await;
+    assert!(page.contains("class=\"picker-filter\"") && page.contains("data-name=\"bob\"") && !page.contains("data-name=\"chef\""), "{page}");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    // « Mes listes » montre aussi la liste que j'ai partagée.
+    let (_, _, mine) = call(&f.app, get("/f/~", &chef)).await;
+    assert!(mine.contains(&url), "{mine}");
+    // Bob (invité, pas propriétaire) ne peut pas la supprimer ; Chef oui (corbeille).
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let del = |c: &str, csrf: &str, p: &str| form("/api/remove", c, &format!("csrf={csrf}&path={}", p.replace('/', "%2F")));
+    assert_eq!(call(&f.app, del(&bob, &bcsrf, &rel)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, &rel)).await.0, StatusCode::SEE_OTHER);
+    assert!(!f.root.join(&rel).exists());
+    let trash: Vec<_> = std::fs::read_dir(f.data.join("server/trash")).unwrap().flatten().collect();
+    assert!(trash.iter().any(|e| e.file_name().to_string_lossy().contains("Clients__s-")), "dans la corbeille");
+    assert!(!call(&f.app, get("/", &bob)).await.2.contains(&url));
+    // Modèle et dossier : « Gérer » seulement (Chef a « Modifier les modèles » : refusé).
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients/visite.md")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients")).await.0, StatusCode::FORBIDDEN);
+    {
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Right::Manage);
+    }
+    let (_, _, folder) = call(&f.app, get("/f/Clients", &chef)).await;
+    assert!(folder.contains("danger-zone"));
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients")).await.0, StatusCode::SEE_OTHER);
+    assert!(!f.root.join("Clients").exists());
+    // Un dossier monté ne se supprime pas.
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Technique")).await.0, StatusCode::FORBIDDEN);
+}
