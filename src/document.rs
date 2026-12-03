@@ -32,12 +32,72 @@ pub enum SaveOutcome {
     Failed(String),
 }
 
+/// Pourquoi un enregistrement a échoué (montré en clair à l'utilisateur).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveFailure {
+    /// Fichier ouvert et verrouillé par un autre programme (synchronisation OneDrive,
+    /// antivirus, éditeur…), même après plusieurs essais.
+    Locked,
+    /// Écriture refusée : fichier en lecture seule ou dossier sans droit d'écriture.
+    Denied,
+    /// La liste n'existe plus (supprimée ou déplacée).
+    Missing,
+    /// Disque plein.
+    Full,
+    Other,
+}
+
+impl SaveFailure {
+    pub fn of(e: &std::io::Error) -> Self {
+        // Windows : 32 = fichier utilisé par un autre processus, 33 = partie verrouillée
+        // (sous Linux, ces numéros veulent dire autre chose).
+        if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
+            return SaveFailure::Locked;
+        }
+        match e.kind() {
+            std::io::ErrorKind::NotFound => SaveFailure::Missing,
+            std::io::ErrorKind::PermissionDenied => SaveFailure::Denied,
+            std::io::ErrorKind::StorageFull => SaveFailure::Full,
+            _ => SaveFailure::Other,
+        }
+    }
+
+    /// Clé courte envoyée à la page web (texte traduit côté page).
+    pub fn key(self) -> &'static str {
+        match self {
+            SaveFailure::Locked => "locked",
+            SaveFailure::Denied => "denied",
+            SaveFailure::Missing => "missing",
+            SaveFailure::Full => "full",
+            SaveFailure::Other => "error",
+        }
+    }
+}
+
+/// Essais d'écriture : un fichier peut être verrouillé un instant (synchronisation,
+/// antivirus) ; on réessaie avant d'abandonner.
+const WRITE_ATTEMPTS: u32 = 5;
+
 /// Écrit un fichier dans un fichier voisin puis le remplace : jamais de fichier à moitié écrit.
+/// Un verrou passager (refus d'accès, fichier utilisé) est réessayé plusieurs fois.
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp-rcl");
-    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let mut attempt = 0;
+    loop {
+        let result = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path));
+        match result {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                attempt += 1;
+                let passing = matches!(SaveFailure::of(&e), SaveFailure::Locked | SaveFailure::Denied);
+                if !passing || attempt >= WRITE_ATTEMPTS {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(60 * u64::from(attempt)));
+            }
+        }
+    }
 }
 
 /// Ajoute l'extension attendue si le nom choisi ne l'a pas (« Audit » → « Audit.md »).
@@ -114,6 +174,33 @@ impl OpenDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_are_named() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(SaveFailure::of(&Error::from_raw_os_error(32)) == SaveFailure::Locked, cfg!(windows));
+        assert_eq!(SaveFailure::of(&Error::from(ErrorKind::NotFound)), SaveFailure::Missing);
+        assert_eq!(SaveFailure::of(&Error::from(ErrorKind::PermissionDenied)), SaveFailure::Denied);
+        assert_eq!(SaveFailure::of(&Error::other("x")), SaveFailure::Other);
+    }
+
+    /// Fichier verrouillé un instant (comme par une synchronisation) : l'écriture attend et
+    /// réussit au lieu d'échouer tout de suite.
+    #[cfg(windows)]
+    #[test]
+    fn a_briefly_locked_file_is_written_after_retrying() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = temp("verrou", "# Avant\n");
+        // Ouvert sans partage : remplacer le fichier est refusé tant qu'il reste ouvert.
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(lock);
+        });
+        write_atomic(&path, "# Après\n").unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Après\n");
+    }
 
     fn temp(name: &str, text: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rcl_doc_{}_{name}", std::process::id()));

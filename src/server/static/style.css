@@ -66,3 +66,10 @@ button.danger { border-color: var(--bad); color: var(--bad); }
 .status { position: sticky; bottom: 12px; margin: 12px 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--warn); background: #2a2410; color: var(--text); }
 .status.refused, .status.error { border-color: var(--bad); background: #2a1416; }
 select { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+/* Indicateur d'enregistrement sous la progression. */
+.save-state { margin: 4px 0 0; font-size: .85em; color: var(--muted); min-height: 1.2em; }
+.save-state.saved { color: var(--ok); }
+.save-state.retry { color: var(--warn); }
+.save-state.unsaved { color: var(--bad); font-weight: 600; }
+.status.locked, .status.offline { border-color: var(--warn); }
+.status.denied, .status.missing, .status.full, .status.changed, .status.session { border-color: var(--bad); background: #2a1416; }

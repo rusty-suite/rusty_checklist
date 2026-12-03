@@ -657,12 +657,23 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     let dir = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let mut body = format!(
         "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\" \
-         data-msg-offline=\"{m_off}\" data-msg-session=\"{m_session}\" data-msg-refused=\"{m_refused}\" data-msg-error=\"{m_error}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<div class=\"actions\">{actions}</div></div>\
+         data-msg-offline=\"{m_off}\" data-msg-session=\"{m_session}\" data-msg-refused=\"{m_refused}\" data-msg-error=\"{m_error}\" \
+         data-msg-locked=\"{m_locked}\" data-msg-denied=\"{m_denied}\" data-msg-missing=\"{m_missing}\" data-msg-full=\"{m_full}\" data-msg-changed=\"{m_changed}\" \
+         data-msg-saving=\"{m_saving}\" data-msg-saved=\"{m_saved}\" data-msg-unsaved=\"{m_unsaved}\" data-msg-retry=\"{m_retry}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
          <div id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\" hidden></div><div class=\"doc\">",
         m_off = esc(&t("web.msg_offline")),
         m_session = esc(&t("web.msg_session")),
         m_refused = esc(&t("web.msg_refused")),
         m_error = esc(&t("web.msg_error")),
+        m_locked = esc(&t("web.msg_locked")),
+        m_denied = esc(&t("web.msg_denied")),
+        m_missing = esc(&t("web.msg_missing")),
+        m_full = esc(&t("web.msg_full")),
+        m_changed = esc(&t("web.msg_changed")),
+        m_saving = esc(&t("web.msg_saving")),
+        m_saved = esc(&t("web.msg_saved")),
+        m_unsaved = esc(&t("web.msg_unsaved")),
+        m_retry = esc(&t("web.msg_retry")),
         crumbs = breadcrumb(&st, dir, tg.mine),
         p = esc(&url),
         fill = editable,
@@ -745,8 +756,8 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
     } else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let Some((doc, _)) = tg.store.read(&tg.rel) else { return StatusCode::NOT_FOUND.into_response() };
-    let Some(item) = doc.item(req.line) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some((doc, _)) = tg.store.read(&tg.rel) else { return save_error(StatusCode::NOT_FOUND, "missing") };
+    let Some(item) = doc.item(req.line) else { return save_error(StatusCode::CONFLICT, "changed") };
     let kind = match req.state.as_deref() {
         Some(s) => match parse_state(item.kind, s) {
             Some(k) => Some(k),
@@ -762,12 +773,24 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
             let _ = st.changes.send(change.clone());
             Json(change).into_response()
         }
-        EditOutcome::NotAnItem => StatusCode::BAD_REQUEST.into_response(),
-        EditOutcome::Failed(e) => {
-            log::warn!("Modification refusée : {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        EditOutcome::NotAnItem => save_error(StatusCode::CONFLICT, "changed"),
+        EditOutcome::Failed(why, e) => {
+            log::warn!("Modification non enregistrée ({}) : {e}", why.key());
+            let status = match why {
+                crate::document::SaveFailure::Missing => StatusCode::NOT_FOUND,
+                crate::document::SaveFailure::Locked => StatusCode::LOCKED,
+                crate::document::SaveFailure::Full => StatusCode::INSUFFICIENT_STORAGE,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            save_error(status, why.key())
         }
     }
+}
+
+/// Réponse d'échec d'un enregistrement : la raison (clé courte) est lue par la page, qui
+/// l'affiche en clair.
+fn save_error(status: StatusCode, reason: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": reason }))).into_response()
 }
 
 #[derive(Deserialize)]

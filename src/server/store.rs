@@ -77,9 +77,9 @@ pub struct Store {
 pub enum EditOutcome {
     /// Nouvelle version de la liste.
     Saved(u64),
-    /// La ligne n'est pas une case ou un champ.
+    /// La ligne n'est pas une case ou un champ (liste changée entre-temps).
     NotAnItem,
-    Failed(String),
+    Failed(document::SaveFailure, String),
 }
 
 impl Store {
@@ -229,11 +229,11 @@ impl Store {
 
     /// Modifie une case ou un champ (état et/ou note), sous verrou ; écriture atomique.
     pub fn edit(&self, rel: &str, line: usize, kind: Option<ItemKind>, note: Option<String>) -> EditOutcome {
-        let Some(path) = self.resolve(rel).filter(|_| rel.to_ascii_lowercase().ends_with(".md")) else { return EditOutcome::Failed("path".into()) };
-        let Ok(mut versions) = self.versions.lock() else { return EditOutcome::Failed("lock".into()) };
+        let Some(path) = self.resolve(rel).filter(|_| rel.to_ascii_lowercase().ends_with(".md")) else { return EditOutcome::Failed(document::SaveFailure::Missing, "path".into()) };
+        let Ok(mut versions) = self.versions.lock() else { return EditOutcome::Failed(document::SaveFailure::Other, "lock".into()) };
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
-            Err(e) => return EditOutcome::Failed(e.to_string()),
+            Err(e) => return EditOutcome::Failed(document::SaveFailure::of(&e), e.to_string()),
         };
         let mut doc = markdown::parse(&text);
         let Some(item) = doc.item(line).cloned() else { return EditOutcome::NotAnItem };
@@ -249,7 +249,7 @@ impl Store {
             }
         });
         if let Err(e) = document::write_atomic(&path, &markdown::write(&doc)) {
-            return EditOutcome::Failed(e.to_string());
+            return EditOutcome::Failed(document::SaveFailure::of(&e), e.to_string());
         }
         let v = versions.entry(rel.to_string()).or_insert(0);
         *v += 1;

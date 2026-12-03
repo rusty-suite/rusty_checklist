@@ -165,6 +165,9 @@ async fn edits_need_csrf_and_fill_right() {
     assert!(json.contains("\"state\":\"done\""));
     let text = std::fs::read_to_string(f.root.join("Clients/audit.md")).unwrap();
     assert!(text.contains("- [Validé] Vérifier <b>tout</b> {fait <i>ok</i>}"), "{text}");
+    // Ligne qui n'est pas une case : raison claire (liste changée).
+    let (status, _, json) = call(&f.app, edit(&cookie, Some(&csrf), r#"{"path":"Clients/audit.md","line":0,"state":"done"}"#)).await;
+    assert_eq!((status, json.as_str()), (StatusCode::CONFLICT, r#"{"error":"changed"}"#));
     // Un état d'un autre type de case est refusé.
     let wrong = r#"{"path":"Clients/audit.md","line":1,"state":"nok"}"#;
     assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), wrong)).await.0, StatusCode::BAD_REQUEST);
