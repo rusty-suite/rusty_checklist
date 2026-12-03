@@ -3,7 +3,7 @@
 //! Les comptes et les droits s'appliquent tout de suite au serveur en marche.
 
 use crate::app::App;
-use crate::server::accounts::{valid_name, Group, Right, Source};
+use crate::server::accounts::{valid_name, Group, Right, Rules, Source};
 use crate::server::store::Mount;
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 
@@ -21,6 +21,8 @@ pub struct ServerForm {
     pub renames: std::collections::HashMap<String, String>,
     /// Ajout d'un droit, par éditeur : (dossier choisi, droit choisi).
     pub rule_inputs: std::collections::HashMap<String, (usize, usize)>,
+    /// Chemin tapé (« Autre dossier… »), par éditeur.
+    pub rule_paths: std::collections::HashMap<String, String>,
     /// Dossiers de l'arborescence du serveur proposés dans les listes, et quand ils ont été lus.
     pub folders: Vec<String>,
     pub folders_at: f64,
@@ -655,29 +657,33 @@ fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// Droits effectifs d'un compte : dossier, droit, et d'où il vient.
-fn effective_rights(ui: &mut egui::Ui, effective: &[(String, Right, Source)], lang: &crate::lang::Lang) {
+/// Droits effectifs d'un compte : par dossier, chaque droit et d'où il vient.
+fn effective_rights(ui: &mut egui::Ui, effective: &[(String, Vec<(Right, Source)>)], lang: &crate::lang::Lang) {
     ui.label(Text::LabelStrong.rich(lang.t("server.effective")).color(tk::TEXT_PRIMARY));
     if effective.is_empty() {
         ui.label(Text::Caption.rich(lang.t("server.effective_none")).color(tk::TEXT_MUTED));
         return;
     }
-    egui::Grid::new(ui.next_auto_id()).num_columns(3).spacing([tk::SPACE_3, tk::SPACE_1]).show(ui, |ui| {
-        for (folder, right, source) in effective {
+    egui::Grid::new(ui.next_auto_id()).num_columns(2).spacing([tk::SPACE_3, tk::SPACE_1]).show(ui, |ui| {
+        for (folder, rights) in effective {
             ui.label(Text::Mono.rich(if folder.is_empty() { "/".to_string() } else { folder.clone() }).color(tk::TEXT_PRIMARY));
-            ui.label(Text::Label.rich(lang.t(right.key())).color(tk::ACCENT_TEAL_TEXT));
-            let from = match source {
-                Source::Admin => lang.t("server.from_admin"),
-                Source::Account => lang.t("server.from_account"),
-                Source::Group(g) => lang.tf("server.from_group", &[("group", g)]),
-            };
-            ui.label(Text::Caption.rich(from).color(tk::TEXT_SECONDARY));
+            ui.horizontal_wrapped(|ui| {
+                for (right, source) in rights {
+                    let from = match source {
+                        Source::Admin => lang.t("server.from_admin"),
+                        Source::Account => lang.t("server.from_account"),
+                        Source::Group(g) => lang.tf("server.from_group", &[("group", g)]),
+                    };
+                    ui.label(Text::Label.rich(lang.t(right.key())).color(tk::ACCENT_TEAL_TEXT));
+                    ui.label(Text::Caption.rich(format!("({from})")).color(tk::TEXT_SECONDARY));
+                }
+            });
             ui.end_row();
         }
     });
 }
 
-/// Ce que permet chaque droit (chaque niveau comprend les précédents).
+/// Ce que permet chaque droit (les droits s'additionnent ; « Gérer » comprend tout).
 fn rights_legend(ui: &mut egui::Ui, lang: &crate::lang::Lang) {
     egui::CollapsingHeader::new(Text::Label.rich(lang.t("server.rights_legend")).color(tk::TEXT_SECONDARY)).id_salt("rights_legend").show(ui, |ui| {
         egui::Grid::new("rights_legend_grid").num_columns(2).spacing([tk::SPACE_3, tk::SPACE_1]).show(ui, |ui| {
@@ -691,49 +697,84 @@ fn rights_legend(ui: &mut egui::Ui, lang: &crate::lang::Lang) {
     });
 }
 
-/// Liste « dossier → droit » avec ajout (dossier choisi dans la liste des dossiers
-/// disponibles) et suppression. `key` sépare les saisies de chaque éditeur.
+/// Droits par dossier : chaque dossier montre ses droits (une pastille par droit, retirable),
+/// puis une ligne d'ajout toujours présente, sans limite. Ajouter un droit à un dossier qui
+/// en a déjà l'ajoute aux siens. Le dossier choisi reste sélectionné pour l'ajout suivant
+/// (plusieurs droits d'affilée sur le même dossier). `key` sépare les saisies de chaque éditeur.
 #[allow(clippy::too_many_arguments)]
-fn rules_editor(ui: &mut egui::Ui, key: &str, rights: &mut std::collections::BTreeMap<String, Right>, form: &mut ServerForm, folders: &[String], labels: &[String], lang: &crate::lang::Lang, save: &mut bool) {
-    let mut remove = None;
+fn rules_editor(ui: &mut egui::Ui, key: &str, rights: &mut Rules, form: &mut ServerForm, folders: &[String], labels: &[String], lang: &crate::lang::Lang, save: &mut bool) {
+    let mut remove_folder = None;
+    let mut remove_right = None;
     if rights.is_empty() {
         ui.label(Text::Caption.rich(lang.t("server.no_rule")).color(tk::TEXT_MUTED));
     }
-    for (folder, r) in rights.iter_mut() {
-        ui.horizontal(|ui| {
+    for (folder, perms) in rights.iter() {
+        ui.horizontal_wrapped(|ui| {
             ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::FOLDER, 15.0).color(tk::ACCENT_RUST));
             ui.label(Text::Mono.rich(if folder.is_empty() { "/".to_string() } else { folder.clone() }).color(tk::TEXT_PRIMARY));
-            let mut idx = Right::ALL.iter().position(|x| x == r).unwrap_or(0);
-            if ui_kit::select(ui, ("rule", key, folder.as_str()), &mut idx, labels) {
-                *r = Right::ALL[idx];
-                *save = true;
+            for r in perms.iter() {
+                // Pastille : le nom du droit et une croix pour le retirer de ce dossier.
+                let chip = egui::Button::new(Text::Label.rich(format!("{}  {}", lang.t(r.key()), ui_kit::icons::CLOSE)).color(tk::ACCENT_TEAL_TEXT))
+                    .fill(tk::INFO_BG)
+                    .stroke(egui::Stroke::new(1.0, tk::INFO_BORDER))
+                    .corner_radius(ui_kit::theme::radius(tk::RADIUS_LG));
+                if ui.add(chip).on_hover_text(lang.t("server.remove_right")).clicked() {
+                    remove_right = Some((folder.clone(), r));
+                }
             }
-            if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &lang.t("server.delete")).clicked() {
-                remove = Some(folder.clone());
+            if ui_kit::icon_button(ui, ui_kit::icons::phosphor::TRASH, &lang.t("server.delete")).clicked() {
+                remove_folder = Some(folder.clone());
             }
         });
     }
-    if let Some(f) = remove {
+    if let Some((f, r)) = remove_right {
+        if let Some(p) = rights.get_mut(&f) {
+            p.remove(r);
+            if p.is_empty() {
+                rights.remove(&f);
+            }
+        }
+        *save = true;
+    }
+    if let Some(f) = remove_folder {
         rights.remove(&f);
         *save = true;
     }
-    // Nouveau droit : dossier pris dans la liste des dossiers disponibles (pas encore cités).
-    let free: Vec<&String> = folders.iter().filter(|f| !rights.contains_key(*f)).collect();
-    if free.is_empty() {
-        return;
-    }
+    // Ligne d'ajout : tous les dossiers de l'arborescence, plus « Autre dossier… » pour taper
+    // n'importe quel chemin (dossier pas encore créé, hors de la liste).
+    let other = folders.len();
     let (sel, right) = form.rule_inputs.entry(key.to_string()).or_insert((0, 0));
-    *sel = (*sel).min(free.len() - 1);
-    ui.horizontal(|ui| {
+    *sel = (*sel).min(other);
+    *right = (*right).min(Right::ALL.len() - 1);
+    let typed = form.rule_paths.entry(key.to_string()).or_default();
+    ui.horizontal_wrapped(|ui| {
         let shown = |f: &str| if f.is_empty() { format!("/ ({})", lang.t("server.mount_root")) } else { f.to_string() };
-        egui::ComboBox::from_id_salt(("rule_folder", key)).width(220.0).selected_text(shown(free[*sel])).show_ui(ui, |ui| {
-            for (i, f) in free.iter().enumerate() {
+        let current = if *sel < other { shown(&folders[*sel]) } else { lang.t("server.other_folder") };
+        egui::ComboBox::from_id_salt(("rule_folder", key)).width(220.0).selected_text(current).show_ui(ui, |ui| {
+            for (i, f) in folders.iter().enumerate() {
                 ui.selectable_value(sel, i, shown(f));
             }
+            ui.selectable_value(sel, other, lang.t("server.other_folder"));
         });
+        if *sel == other {
+            ui.add(egui::TextEdit::singleline(typed).desired_width(200.0).hint_text(lang.t("server.folder_hint")).char_limit(240));
+        }
         ui_kit::select(ui, ("rule_new", key), right, labels);
-        if ui_kit::button(ui, &lang.t("server.add_rule"), ButtonKind::Secondary).clicked() {
-            rights.insert(free[*sel].clone(), Right::ALL[(*right).min(Right::ALL.len() - 1)]);
+        let folder = if *sel < other { folders[*sel].clone() } else { crate::server::accounts::norm_folder(typed) };
+        // Chemin sûr (ou racine) : le même contrôle que pour le navigateur.
+        let valid = folder.is_empty() || crate::server::store::segments(&folder).is_some();
+        let have = rights.get(&folder).copied().unwrap_or_default();
+        let exists = have.contains(Right::ALL[*right]);
+        let add = ui.add_enabled(valid && !exists, egui::Button::new(lang.t("server.add_rule")));
+        let add = if exists { add.on_disabled_hover_text(lang.t("server.rule_exists")) } else { add };
+        if add.clicked() {
+            let mut p = have;
+            p.insert(Right::ALL[*right]);
+            rights.insert(folder, p);
+            // Le dossier reste choisi ; le droit proposé passe au suivant qu'il n'a pas encore.
+            if let Some(next) = (1..Right::ALL.len()).map(|k| (*right + k) % Right::ALL.len()).find(|i| !p.contains(Right::ALL[*i])) {
+                *right = next;
+            }
             *save = true;
         }
     });

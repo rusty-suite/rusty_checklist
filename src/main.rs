@@ -22,6 +22,7 @@ mod model;
 mod pdf;
 mod protocol;
 mod remote;
+mod search;
 mod server;
 mod stats;
 mod templates;
