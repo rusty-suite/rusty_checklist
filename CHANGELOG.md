@@ -8,6 +8,20 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Plusieurs droits sur un même dossier** (ex. Utiliser + Collaborer) ; les droits **s'additionnent** : ceux du compte, de ses groupes et des dossiers parents. N'importe quel droit permet de voir le dossier ; Gérer comprend tous les autres.
+- **Recherche** de checklists par mots, tolérante aux fautes de frappe (majuscules et accents ignorés) : champ dans l'en-tête du site, page de résultats, et sur la page Serveurs du programme. Seules les listes visibles par le compte sont trouvées.
+- Page Serveurs du programme : bouton **Ouvrir le site** (le même serveur dans le navigateur).
+
+### Modifié
+- Éditeur des droits : une pastille retirable par droit, ajout toujours possible et sans limite (tous les dossiers, ou « Autre dossier… »), le dossier choisi reste sélectionné pour l'ajout suivant.
+- Les droits existants sont convertis automatiquement : un ancien niveau devient ce droit et ceux en dessous (rien ne change pour les comptes).
+
+### Corrigé
+- Au-delà de quelques droits sur un compte ou un groupe, la ligne d'ajout disparaissait.
+- Un dossier sans accès n'est jamais montré, même si un droit vise un sous-dossier qui n'existe plus.
+- Vue web : boutons « Exporter… » et « Renommer » mal formatés.
+
 ## [0.11.0] - 2026-12-03
 
 ### Ajouté
