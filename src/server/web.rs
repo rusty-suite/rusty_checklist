@@ -72,6 +72,8 @@ pub struct AppState {
     /// Dossier des espaces personnels (un sous-dossier par compte), hors des dossiers partagés.
     pub personal_root: std::path::PathBuf,
     pub personal: Mutex<HashMap<String, Arc<Store>>>,
+    /// Verrou des index de copies personnelles (une copie par modèle et par compte).
+    pub copies_lock: Mutex<()>,
     pub sessions: Sessions<String>,
     pub changes: tokio::sync::broadcast::Sender<Change>,
     pub https: bool,
@@ -285,6 +287,21 @@ fn target(st: &AppState, who: &str, path: &str) -> Option<Target> {
 }
 
 /// Magasin de l'espace personnel d'un compte (créé à la première utilisation).
+/// Dossier de l'espace personnel d'un compte.
+fn personal_dir(st: &AppState, who: &str) -> std::path::PathBuf {
+    st.personal_root.join(format!("u_{}", who.to_lowercase()))
+}
+
+/// Index des copies personnelles d'un compte (modèle d'origine, nom affiché).
+fn copies_of(st: &AppState, who: &str) -> super::copies::Copies {
+    super::copies::Copies::load(&personal_dir(st, who))
+}
+
+/// Nom affiché d'une liste de l'espace personnel (copie : le nom de son modèle).
+fn mine_name(copies: &super::copies::Copies, rel: &str) -> String {
+    copies.display_name(rel)
+}
+
 fn personal_store(st: &AppState, who: &str) -> Option<Arc<Store>> {
     let mut cache = st.personal.lock().ok()?;
     let key = who.to_lowercase();
@@ -479,12 +496,13 @@ async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Respon
     // Mes listes : copies personnelles des modèles utilisés.
     let mut body = format!("<h1>{}</h1>", esc(&t("web.my_lists")));
     let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default();
+    let copies = copies_of(&st, &who);
     if mine.is_empty() {
         body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))));
     } else {
         body.push_str("<div class=\"grid\">");
         for e in &mine {
-            body.push_str(&list_card(&st, &format!("~/{}", e.path), &e.name, "", e.progress, true, false));
+            body.push_str(&list_card(&st, &format!("~/{}", e.path), &mine_name(&copies, &e.path), "", e.progress, true, false));
         }
         body.push_str("</div>");
     }
@@ -593,9 +611,10 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
     let mut body = breadcrumb(&st, &tg.rel, tg.mine);
     if tg.mine {
         let entries = tg.store.list_dir(&tg.rel).unwrap_or_default();
+        let copies = copies_of(&st, &who);
         let cards: String = entries
             .iter()
-            .map(|e| if e.is_dir { folder_card(&format!("~/{}", e.path), &e.name) } else { list_card(&st, &format!("~/{}", e.path), &e.name, "", e.progress, true, false) })
+            .map(|e| if e.is_dir { folder_card(&format!("~/{}", e.path), &e.name) } else { list_card(&st, &format!("~/{}", e.path), &mine_name(&copies, &e.path), "", e.progress, true, false) })
             .collect();
         body.push_str(&if cards.is_empty() { format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))) } else { format!("<div class=\"grid\">{cards}</div>") });
     } else {
@@ -624,11 +643,13 @@ async fn summary(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Res
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
     let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let copies = copies_of(&st, &who);
     let card = |url: &str, e: &super::store::Entry, mine: bool| {
         let when = e.modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| format_date(d.as_secs())).unwrap_or_default();
-        let dir = e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let dir = if mine { "" } else { e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("") };
         let sub = if dir.is_empty() { when } else { format!("{dir} · {when}") };
-        list_card(&st, url, &e.name, &sub, e.progress, mine, !mine && shares.is_shared(&e.path))
+        let name = if mine { mine_name(&copies, &e.path) } else { e.name.clone() };
+        list_card(&st, url, &name, &sub, e.progress, mine, !mine && shares.is_shared(&e.path))
     };
     let mut body = format!("<h1>{}</h1>", esc(&t("web.summary")));
     let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default();
@@ -703,13 +724,28 @@ fn action_form(action: &str, csrf: &str, path: &str, extra: &str, label: &str, c
     )
 }
 
-async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(path): UrlPath<String>) -> Response {
+#[derive(Deserialize, Default)]
+struct ViewQuery {
+    /// `template` : voir le modèle même si l'on a déjà sa liste.
+    #[serde(default)]
+    view: Option<String>,
+}
+
+async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(path): UrlPath<String>, Query(vq): Query<ViewQuery>) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let Some(tg) = target(&st, &who, &path) else { return forbidden(&st) };
     let a = access(&st, &who, &tg);
     if !a.view {
         return forbidden(&st);
     }
+    // Modèle dont on a déjà sa liste : c'est elle qui s'ouvre (le modèle reste visible sur demande).
+    let my_copy = if a.copy { copies_of(&st, &who).of_source(&personal_dir(&st, &who), &tg.rel) } else { None };
+    let viewing_template = vq.view.as_deref() == Some("template");
+    if let (Some(copy), false) = (&my_copy, viewing_template) {
+        return Redirect::to(&format!("/l/{}", path_url(&format!("~/{copy}")))).into_response();
+    }
+    // Ma liste, copie d'un modèle : lien pour revoir le modèle.
+    let copy_info = if tg.mine { copies_of(&st, &who).info(&tg.rel).cloned() } else { None };
     let Some((doc, version)) = tg.store.read(&tg.rel) else { return forbidden(&st) };
     let url = tg.url_path();
     if !tg.mine {
@@ -732,13 +768,23 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     } else {
         "web.explain_template"
     };
-    // Modèle : la première modification crée la copie personnelle (l'original ne change pas).
-    let auto_copy = a.copy;
+    // Modèle : la première modification crée la copie personnelle (l'original ne change pas) ;
+    // si l'on a déjà sa liste, le modèle se regarde sans se remplir.
+    let auto_copy = a.copy && my_copy.is_none();
     let editable = a.fill || auto_copy;
+    let explain = if my_copy.is_some() { "web.explain_template_view" } else if copy_info.is_some() { "web.explain_my_list" } else { explain };
     let stem = tg.rel.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
     let mut actions = String::new();
-    if a.copy {
+    if let Some(copy) = &my_copy {
+        actions.push_str(&format!("<a class=\"button primary\" href=\"/l/{}\">{}</a>", path_url(&format!("~/{copy}")), esc(&t("web.back_to_my_list"))));
+    } else if a.copy {
         actions.push_str(&action_form("/api/use", &csrf, &url, "", &t("web.use"), "primary"));
+    }
+    if let Some(info) = &copy_info {
+        let source = Target { store: st.store.clone(), rel: info.source.clone(), mine: false };
+        if access(&st, &who, &source).view {
+            actions.push_str(&format!("<a class=\"button\" href=\"/l/{}?view=template\">{}</a>", path_url(&info.source), esc(&t("web.view_template"))));
+        }
     }
     if a.share_new {
         // Nouvelle liste partagée, nommée par l'utilisateur ; le modèle reste intact.
@@ -1124,12 +1170,27 @@ async fn api_use(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f
 }
 
 /// Copie d'une liste dans l'espace personnel (nom libre) ; chemin de la copie dans cet espace.
+///
+/// **Une seule copie par modèle et par compte** : si elle existe déjà, c'est elle qui est
+/// rendue. Une nouvelle copie est rangée sous un identifiant unique jamais affiché.
 fn make_copy(st: &AppState, who: &str, tg: &Target) -> Option<String> {
-    let text = tg.store.read_text(&tg.rel)?;
     let mine = personal_store(st, who)?;
-    let stem = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
-    match mine.create_list_unique("", &stem, &text) {
+    let dir = personal_dir(st, who);
+    // Un seul écrivain de l'index à la fois (deux onglets qui copient le même modèle).
+    let _guard = st.copies_lock.lock().ok()?;
+    let mut copies = super::copies::Copies::load(&dir);
+    if let Some(existing) = copies.of_source(&dir, &tg.rel) {
+        return Some(existing);
+    }
+    let text = tg.store.read_text(&tg.rel)?;
+    let file = super::copies::new_copy_file();
+    match mine.create_list("", &file, &text) {
         Ok(path) => {
+            let name = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
+            copies.add(&path, super::copies::CopyInfo { source: tg.rel.clone(), name });
+            if let Err(e) = copies.save(&dir) {
+                log::warn!("Index des copies non enregistré : {e}");
+            }
             log::info!("{who} utilise le modèle {}", tg.rel);
             Some(path)
         }
@@ -1188,7 +1249,8 @@ async fn api_publish(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Fo
         return forbidden(&st);
     }
     let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
-    let stem = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
+    // Nom affiché (celui du modèle), jamais l'identifiant caché de la copie.
+    let stem = copies_of(&st, &who).display_name(&tg.rel);
     let audience = audience_from(&st, &who, &form);
     match st.store.create_list_unique(folder, &stem, &text) {
         Ok(path) => {
@@ -1198,6 +1260,7 @@ async fn api_publish(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Fo
             if let Err(e) = tg.store.delete_list(&tg.rel) {
                 log::warn!("Copie personnelle gardée : {e}");
             }
+            forget_copy(&st, &who, &tg.rel);
             log::info!("{who} a partagé sa liste sous {path}");
             Redirect::to(&format!("/l/{}", path_url(&path))).into_response()
         }
@@ -1362,7 +1425,19 @@ async fn api_delete(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
     if !csrf_ok(&csrf, &f.csrf) || tg.store.delete_list(&tg.rel).is_err() {
         return forbidden(&st);
     }
+    forget_copy(&st, &who, &tg.rel);
     Redirect::to("/").into_response()
+}
+
+/// Retire une copie de l'index (supprimée, ou partagée et donc déplacée).
+fn forget_copy(st: &AppState, who: &str, rel: &str) {
+    let Ok(_guard) = st.copies_lock.lock() else { return };
+    let dir = personal_dir(st, who);
+    let mut copies = super::copies::Copies::load(&dir);
+    copies.remove(rel);
+    if let Err(e) = copies.save(&dir) {
+        log::warn!("Index des copies non enregistré : {e}");
+    }
 }
 
 #[derive(Deserialize)]
@@ -1409,6 +1484,7 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
         return StatusCode::FORBIDDEN.into_response();
     }
     let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let copies = copies_of(&st, &who);
     let mut entries = Vec::new();
     for e in tg.store.list_dir(&tg.rel).unwrap_or_default() {
         let url = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
@@ -1420,7 +1496,11 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
             visible(&st, &who, &e.path)
         };
         if shown {
-            entries.push(entry_of(&url, &e, tg.mine, &shares));
+            let mut entry = entry_of(&url, &e, tg.mine, &shares);
+            if tg.mine && !e.is_dir {
+                entry.name = mine_name(&copies, &e.path);
+            }
+            entries.push(entry);
         }
     }
     Json(crate::protocol::Browse { path: tg.url_path(), entries }).into_response()
@@ -1430,7 +1510,13 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
 async fn api_home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
     let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
-    let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default().iter().map(|e| entry_of(&format!("~/{}", e.path), e, true, &shares)).collect();
+    let copies = copies_of(&st, &who);
+    let mine = personal_store(&st, &who)
+        .map(|s| s.all_lists(&|_| true))
+        .unwrap_or_default()
+        .iter()
+        .map(|e| crate::protocol::RemoteEntry { name: mine_name(&copies, &e.path), ..entry_of(&format!("~/{}", e.path), e, true, &shares) })
+        .collect();
     let groups = st.accounts.read().map(|a| a.group_names_of(&who)).unwrap_or_default();
     let card = |p: &str| -> Option<crate::protocol::RemoteEntry> {
         if !visible(&st, &who, p) {
