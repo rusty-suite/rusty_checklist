@@ -2,7 +2,7 @@
 //! droits, jeton anti-CSRF, échappement, chemins, modifications, création, modèles et
 //! copies personnelles, listes partagées, dossiers montés.
 
-use super::accounts::{Accounts, Right};
+use super::accounts::{Accounts, Perms, Right};
 use super::store::{Mount, Store};
 use super::web::{router, AppState};
 use axum::body::Body;
@@ -39,11 +39,11 @@ fn fixture(name: &str) -> Fixture {
     acc.set_password("lecteur", "mot-de-passe-long").unwrap();
     acc.set_password("chef", "mot-de-passe-long").unwrap();
     acc.set_password("bob", "mot-de-passe-long").unwrap();
-    acc.accounts[0].rights.insert("Clients".into(), Right::Collaborate);
-    acc.accounts[0].rights.insert("Technique".into(), Right::Use);
-    acc.accounts[1].rights.insert("Clients".into(), Right::Read);
-    acc.accounts[2].rights.insert("Clients".into(), Right::EditTemplates);
-    acc.accounts[3].rights.insert("".into(), Right::Use);
+    acc.accounts[0].rights.insert("Clients".into(), Perms::up_to(Right::Collaborate));
+    acc.accounts[0].rights.insert("Technique".into(), Perms::up_to(Right::Use));
+    acc.accounts[1].rights.insert("Clients".into(), Perms::up_to(Right::Read));
+    acc.accounts[2].rights.insert("Clients".into(), Perms::up_to(Right::EditTemplates));
+    acc.accounts[3].rights.insert("".into(), Perms::up_to(Right::Use));
     // « audit » est une liste partagée ; « visite » reste un modèle.
     let mut shares = super::shares::Shares::default();
     shares.set("Clients/audit.md", true);
@@ -564,7 +564,7 @@ fn heavy_client_talks_to_a_real_server() {
     std::fs::write(dir.join("listes/Equipe/tour.md"), "# Tour\n- [ ] Portes\n").unwrap();
     let mut acc = Accounts::default();
     acc.set_password("tech", "mot-de-passe-long").unwrap();
-    acc.accounts[0].rights.insert("Equipe".into(), Right::Collaborate);
+    acc.accounts[0].rights.insert("Equipe".into(), Perms::up_to(Right::Collaborate));
     let mut settings = super::ServerSettings { mounts: vec![Mount { at: String::new(), path: dir.join("listes") }], port: 18447, loopback_only: true, announce: false, ..Default::default() };
     settings.machine_name = "rcl-client-test".into();
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(acc)), Arc::new(|k: &str| k.to_string())).unwrap();
@@ -729,7 +729,7 @@ async fn my_lists_page_people_list_and_deletion_to_trash() {
     assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients")).await.0, StatusCode::FORBIDDEN);
     {
         let mut acc = f.state.accounts.write().unwrap();
-        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Right::Manage);
+        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Perms::up_to(Right::Manage));
     }
     let (_, _, folder) = call(&f.app, get("/f/Clients", &chef)).await;
     assert!(folder.contains("danger-zone"));
@@ -799,7 +799,7 @@ async fn new_templates_open_the_editor_and_lists_import_and_export() {
     let (chef, ccsrf) = login(&f.app, "chef").await;
     {
         let mut acc = f.state.accounts.write().unwrap();
-        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Right::Manage);
+        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Perms::up_to(Right::Manage));
     }
     // Nouveau modèle : l'éditeur s'ouvre, avec ses boutons d'insertion.
     let (status, headers, _) = call(&f.app, form("/api/mklist", &chef, &format!("csrf={ccsrf}&parent=Clients&name=Ronde"))).await;
@@ -824,4 +824,33 @@ async fn new_templates_open_the_editor_and_lists_import_and_export() {
     assert!(html.contains("Accueil") && !html.contains("<script"), "{html}");
     assert!(headers.get("content-security-policy").unwrap().to_str().unwrap().contains("default-src 'none'"));
     assert_eq!(call(&f.app, get("/x/Interne/secret.md?format=md", &alice)).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn folders_without_access_are_never_shown() {
+    let f = fixture("nofolder");
+    std::fs::create_dir_all(f.root.join("Clients/ACME")).unwrap();
+    std::fs::write(f.root.join("Clients/ACME/fiche.md"), "# Fiche\n- [ ] x\n").unwrap();
+    {
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.set_password("acme", "mot-de-passe-long").unwrap();
+        let a = acc.accounts.iter_mut().find(|a| a.name == "acme").unwrap();
+        // Droit seulement dans Clients/ACME, plus un droit sur un dossier qui n'existe plus.
+        a.rights.insert("Clients/ACME".into(), Perms::one(Right::Read));
+        a.rights.insert("Interne/Disparu".into(), Perms::one(Right::Read));
+    }
+    let (cookie, _) = login(&f.app, "acme").await;
+    let (_, _, root) = call(&f.app, get("/", &cookie)).await;
+    let (_, _, top) = call(&f.app, get("/f", &cookie)).await;
+    for page in [&root, &top] {
+        assert!(!page.contains("href=\"/f/Interne\"") && !page.contains("href=\"/f/Technique\""), "aucun dossier sans droit : {page}");
+    }
+    assert!(top.contains("href=\"/f/Clients\""), "seulement le chemin vers ACME : {top}");
+    let (_, _, clients) = call(&f.app, get("/f/Clients", &cookie)).await;
+    assert!(clients.contains("href=\"/f/Clients/ACME\""), "{clients}");
+    assert!(!clients.contains("visite") && !clients.contains("audit"), "rien d'autre dans le dossier parent : {clients}");
+    // L'API du programme client applique la même règle.
+    let (_, _, browse) = call(&f.app, get("/api/browse?path=", &cookie)).await;
+    assert!(browse.contains("Clients") && !browse.contains("Interne") && !browse.contains("Technique"), "{browse}");
+    assert_eq!(call(&f.app, get("/f/Interne", &cookie)).await.0, StatusCode::FORBIDDEN);
 }

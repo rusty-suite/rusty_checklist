@@ -13,7 +13,7 @@
 //! - droits vérifiés **côté serveur** à chaque requête (voir `Access`) ;
 //! - chemins vérifiés par `store` (jamais hors du dossier des listes).
 
-use super::accounts::{Accounts, Right};
+use super::accounts::{Accounts, Perms, Right};
 use super::store::{EditOutcome, Expect, Store};
 use crate::model::{ItemKind, LineKind, State};
 use crate::protocol::{parse_state, state_name};
@@ -26,7 +26,7 @@ use axum::{Json, Router};
 use rusty_server::auth::Sessions;
 use rusty_server::web::{enc, esc};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -144,8 +144,9 @@ fn forbidden(st: &AppState) -> Response {
     (StatusCode::FORBIDDEN, Html(page(st, &(st.t)("web.forbidden"), "", &format!("<p class=\"msg\">{}</p>", esc(&(st.t)("web.forbidden_text"))), None))).into_response()
 }
 
-fn right(st: &AppState, who: &str, path: &str) -> Option<Right> {
-    st.accounts.read().ok()?.right(who, path)
+/// Droits effectifs d'un compte sur un chemin (vide : aucun accès).
+fn perms(st: &AppState, who: &str, path: &str) -> Perms {
+    st.accounts.read().map(|a| a.perms(who, path)).unwrap_or_default()
 }
 
 // ─── Gabarit ──────────────────────────────────────────────────────────────────
@@ -367,7 +368,7 @@ fn access(st: &AppState, who: &str, t: &Target) -> Access {
         let is_list = t.rel.to_ascii_lowercase().ends_with(".md");
         return Access { view: true, fill: true, create: true, publish: is_list, ..Default::default() };
     }
-    let r = right(st, who, &t.rel);
+    let r = perms(st, who, &t.rel);
     let (shared, audience) = st.shares.read().map(|s| (s.is_shared(&t.rel), s.audience(&t.rel))).unwrap_or_default();
     // Liste partagée avec des personnes choisies : seules elles (et qui l'a partagée, et les
     // administrateurs) la voient et la remplissent, quel que soit leur droit sur le dossier.
@@ -378,23 +379,25 @@ fn access(st: &AppState, who: &str, t: &Target) -> Access {
         if !(audience.includes(who, &groups) || owner || admin) {
             return Access::default();
         }
-        let manager = r >= Some(Right::EditTemplates);
+        let manager = r.allows(Right::EditTemplates);
         return Access { view: true, fill: true, unshare: manager, edit_audience: owner || manager, shared: true, ..Default::default() };
     }
-    let Some(r) = r else { return Access::default() };
+    if r.is_empty() {
+        return Access::default();
+    }
     // Le dossier de la liste : c'est là que la nouvelle liste partagée serait créée.
     let parent = t.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     Access {
         view: true,
-        fill: shared && r >= Right::Collaborate,
-        copy: !shared && r >= Right::Use,
-        share_new: !shared && right(st, who, parent) >= Some(Right::Create),
-        unshare: shared && r >= Right::EditTemplates,
+        fill: shared && r.allows(Right::Collaborate),
+        copy: !shared && r.allows(Right::Use),
+        share_new: !shared && perms(st, who, parent).allows(Right::Create),
+        unshare: shared && r.allows(Right::EditTemplates),
         publish: false,
-        create: r >= Right::Create,
+        create: r.allows(Right::Create),
         shared,
-        edit_audience: shared && (r >= Right::EditTemplates || audience.owner.eq_ignore_ascii_case(who)),
-        edit_template: !shared && r >= Right::EditTemplates,
+        edit_audience: shared && (r.allows(Right::EditTemplates) || audience.owner.eq_ignore_ascii_case(who)),
+        edit_template: !shared && r.allows(Right::EditTemplates),
     }
 }
 
@@ -470,7 +473,7 @@ fn audience_text(st: &AppState, a: &super::shares::Audience) -> String {
 
 /// Dossiers réels où le compte peut créer une liste (pour « Partager ma liste »).
 fn creatable_folders(st: &AppState, who: &str) -> Vec<String> {
-    st.store.all_dirs().into_iter().filter(|d| right(st, who, d) >= Some(Right::Create)).collect()
+    st.store.all_dirs().into_iter().filter(|d| perms(st, who, d).allows(Right::Create)).collect()
 }
 
 // ─── Accueil, dossiers, résumé ────────────────────────────────────────────────
@@ -701,7 +704,7 @@ fn folder_html(st: &AppState, who: &str, path: &str) -> String {
     for e in entries {
         // Un dossier est montré s'il contient au moins un élément accessible ; une liste, si elle est lisible.
         if e.is_dir {
-            if right(st, who, &e.path).is_some() || subtree_visible(st, who, &e.path) {
+            if !perms(st, who, &e.path).is_empty() || subtree_visible(st, who, &e.path) {
                 dirs.push_str(&folder_card(&e.path, &e.name));
             }
         } else if let Some(c) = shared_tree_card(st, who, &copies, &shares, &e.path, e.progress) {
@@ -716,14 +719,7 @@ fn folder_html(st: &AppState, who: &str, path: &str) -> String {
 
 /// Un compte a-t-il un droit sur un sous-dossier (pour montrer le chemin qui y mène) ?
 fn subtree_visible(st: &AppState, who: &str, path: &str) -> bool {
-    let Ok(acc) = st.accounts.read() else { return false };
-    let Some(a) = acc.find(who) else { return false };
-    if a.admin {
-        return true;
-    }
-    let prefix = format!("{path}/");
-    let has = |rights: &BTreeMap<String, Right>| rights.keys().any(|f| super::accounts::norm_folder(f).starts_with(&prefix));
-    has(&a.rights) || acc.groups.iter().filter(|g| a.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name))).any(|g| has(&g.rights))
+    st.accounts.read().is_ok_and(|a| a.has_rule_below(who, path, |f| st.store.resolve(f).is_some_and(|p| p.is_dir())))
 }
 
 /// Fil d'Ariane d'un dossier : chaque niveau est un lien.
@@ -784,7 +780,7 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
     } else {
         body.push_str(&folder_html(&st, &who, &tg.rel));
     }
-    if !tg.mine && !tg.rel.is_empty() && !tg.store.is_mount_point(&tg.rel) && right(&st, &who, &tg.rel) >= Some(Right::Manage) {
+    if !tg.mine && !tg.rel.is_empty() && !tg.store.is_mount_point(&tg.rel) && perms(&st, &who, &tg.rel).allows(Right::Manage) {
         body.push_str(&format!("<div class=\"actions\">{}</div>", danger_form(&st, "/api/remove", &csrf, &tg.rel, &t("web.remove_folder"))));
     }
     // Importer un fichier .md : modèle dans un dossier (« Créer »), ou liste dans « Mes listes ».
@@ -966,7 +962,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         actions.push_str(&format!("<details class=\"rename\"><summary class=\"button\">{}</summary>{}</details>", esc(&t("web.rename")), action_form("/api/rename", &csrf, &url, &field, &t("web.rename_save"), "")));
     }
     // Supprimer : sa liste ; une liste partagée (propriétaire ou « Gérer ») ; un modèle (« Gérer »).
-    let manage = !tg.mine && right(&st, &who, &tg.rel) >= Some(Right::Manage);
+    let manage = !tg.mine && perms(&st, &who, &tg.rel).allows(Right::Manage);
     let can_remove = tg.mine || (a.shared && (owner.eq_ignore_ascii_case(&who) || manage)) || (!a.shared && manage);
     if can_remove {
         let warn = if tg.mine { "web.remove_mine" } else if a.shared { "web.remove_shared" } else { "web.remove_template" };
@@ -1499,7 +1495,7 @@ fn who_has_access(st: &AppState, rel: &str) -> Vec<(String, bool, Via)> {
             Via::Named
         } else if let Some(g) = audience.groups.iter().find(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g))) {
             Via::Group(g.clone())
-        } else if !audience.restricted() && accounts.explicit_right(&acc.name, rel).is_some() {
+        } else if !audience.restricted() && !accounts.explicit_perms(&acc.name, rel).is_empty() {
             Via::Folder
         } else {
             Via::Admin
@@ -1705,7 +1701,7 @@ async fn api_remove(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
         return Redirect::to("/f/~").into_response();
     }
     let a = access(&st, &who, &tg);
-    let manage = right(&st, &who, &tg.rel) >= Some(Right::Manage);
+    let manage = perms(&st, &who, &tg.rel).allows(Right::Manage);
     let is_dir = tg.store.resolve(&tg.rel).is_some_and(|p| p.is_dir());
     let owner = st.shares.read().map(|s| s.audience(&tg.rel).owner).unwrap_or_default();
     let allowed = if is_dir { manage } else if a.shared { owner.eq_ignore_ascii_case(&who) || manage } else { manage };
@@ -1851,7 +1847,7 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
     let mut entries = Vec::new();
     for e in tg.store.list_dir(&tg.rel).unwrap_or_default() {
         if e.is_dir {
-            let shown = tg.mine || right(&st, &who, &e.path).is_some() || subtree_visible(&st, &who, &e.path);
+            let shown = tg.mine || !perms(&st, &who, &e.path).is_empty() || subtree_visible(&st, &who, &e.path);
             if shown {
                 let path = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
                 entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new(), sub: String::new() });

@@ -102,8 +102,9 @@ form.inline { flex-wrap: wrap; }
 .md-table { color: var(--muted); } .md-rule { color: var(--border); }
 .md-box.s-todo { color: var(--idle); } .md-box.s-progress { color: var(--warn); }
 .md-box.s-done, .md-box.s-ok { color: var(--ok); } .md-box.s-cancel, .md-box.s-nok { color: var(--bad); }
-a.button { display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
-a.button:hover { border-color: var(--rust); }
+/* Liens et menus dépliants (summary) dessinés comme des boutons : même cadre, même hauteur. */
+a.button, summary.button { display: inline-block; box-sizing: border-box; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; line-height: 1.4; white-space: nowrap; cursor: pointer; }
+a.button:hover, summary.button:hover { border-color: var(--rust); }
 /* « Inviter… » : bouton qui déplie le choix des personnes. */
 details.invite { flex-basis: 100%; }
 details.invite > summary { list-style: none; display: inline-block; cursor: pointer; }
