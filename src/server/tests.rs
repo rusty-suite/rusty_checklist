@@ -738,3 +738,21 @@ async fn my_lists_page_people_list_and_deletion_to_trash() {
     // Un dossier monté ne se supprime pas.
     assert_eq!(call(&f.app, del(&chef, &ccsrf, "Technique")).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn logo_and_opening_animation() {
+    let f = fixture("logo");
+    let (status, headers, svg) = call(&f.app, Request::get("/static/logo.svg").body(Body::empty()).unwrap()).await;
+    assert_eq!((status, headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap()), (StatusCode::OK, "image/svg+xml"));
+    assert!(svg.starts_with("<svg"));
+    assert_eq!(call(&f.app, Request::get("/static/favicon.png").body(Body::empty()).unwrap()).await.0, StatusCode::OK);
+    let (_, _, login_page) = call(&f.app, Request::get("/login").body(Body::empty()).unwrap()).await;
+    assert!(login_page.contains("class=\"splash\"") && login_page.contains("login-logo") && login_page.contains("rel=\"icon\""));
+    // Accueil : animation la première fois de la visite seulement.
+    let (cookie, _) = login(&f.app, "alice").await;
+    let (_, headers, home) = call(&f.app, get("/", &cookie)).await;
+    assert!(home.contains("class=\"splash\"") && home.contains("class=\"brand\""));
+    let splash = headers.get_all(header::SET_COOKIE).iter().find_map(|v| v.to_str().ok().filter(|s| s.starts_with("rcl_splash=")).map(|s| s.split(';').next().unwrap().to_string())).expect("cookie");
+    let (_, _, again) = call(&f.app, get("/", &format!("{cookie}; {splash}"))).await;
+    assert!(!again.contains("class=\"splash\"") && again.contains("class=\"brand\""));
+}

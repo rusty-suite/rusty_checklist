@@ -7,6 +7,8 @@
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
 header { display: flex; align-items: center; gap: 24px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 header strong { color: var(--rust); }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+.brand img { display: block; }
 nav { display: flex; gap: 16px; align-items: center; flex: 1; flex-wrap: wrap; }
 nav a { color: var(--text); text-decoration: none; }
 nav a:hover { color: var(--rust); }
@@ -132,3 +134,16 @@ details.danger-zone > summary { list-style: none; display: inline-block; cursor:
 details.danger-zone > summary::-webkit-details-marker { display: none; }
 details.danger-zone form { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--bad); border-radius: 10px; background: #2a1416; }
 summary.button.danger { border: 1px solid var(--bad); color: var(--bad); border-radius: 8px; padding: 6px 12px; }
+/* Page de connexion : grand logo. */
+.login-logo { width: 96px; height: 96px; margin: 0 auto; display: block; filter: drop-shadow(0 6px 24px rgba(232, 121, 249, .25)); }
+.login h1 { text-align: center; }
+/* Animation d'ouverture : le logo apparaît en grand, puis l'écran s'efface (1,6 s). */
+.splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  background: radial-gradient(circle at 50% 45%, #1a2232 0%, var(--bg) 70%); pointer-events: none;
+  animation: splash-out .5s ease-in 1.1s forwards; }
+.splash img { width: 160px; height: 160px; animation: splash-in .9s cubic-bezier(.2, .9, .3, 1.2) both; filter: drop-shadow(0 10px 40px rgba(232, 121, 249, .35)); }
+.splash span { font-size: 1.6em; font-weight: 700; color: var(--text); letter-spacing: .02em; animation: splash-text .9s ease-out .25s both; }
+@keyframes splash-in { from { opacity: 0; transform: scale(.55) rotate(-8deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
+@keyframes splash-text { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .splash { display: none; } }

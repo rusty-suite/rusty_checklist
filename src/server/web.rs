@@ -33,6 +33,11 @@ use std::sync::{Arc, Mutex, RwLock};
 const COOKIE: &str = "rcl_session";
 const APP_JS: &str = include_str!("static/app.js");
 const STYLE_CSS: &str = include_str!("static/style.css");
+/// Logo du programme (vue web : en-tête, page de connexion, animation d'ouverture) et icône d'onglet.
+const LOGO_SVG: &str = include_str!("../../assets/img/logo-app.svg");
+const FAVICON_PNG: &[u8] = include_bytes!("../../assets/img/logo-app-32.png");
+/// Cookie de session du navigateur : l'animation d'ouverture n'est montrée qu'une fois par visite.
+const SPLASH_COOKIE: &str = "rcl_splash";
 /// Listes récentes gardées par compte.
 const RECENT_MAX: usize = 10;
 
@@ -110,6 +115,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/list", get(api_list))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
+        .route("/static/logo.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], LOGO_SVG) }))
+        .route("/static/favicon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], FAVICON_PNG) }))
         .with_state(state)
         .layer(axum::middleware::map_response(rusty_server::web::security_headers))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
@@ -143,6 +150,12 @@ fn right(st: &AppState, who: &str, path: &str) -> Option<Right> {
 
 /// Page complète. `csrf` : jeton placé dans une balise meta lue par le script.
 fn page(st: &AppState, title: &str, user: &str, body: &str, csrf: Option<&str>) -> String {
+    page_full(st, title, user, body, csrf, false)
+}
+
+/// Page complète, avec ou sans l'animation d'ouverture (grand logo qui apparaît puis s'efface ;
+/// CSS seulement, désactivée si le système demande moins d'animations).
+fn page_full(st: &AppState, title: &str, user: &str, body: &str, csrf: Option<&str>, splash: bool) -> String {
     let t = &st.t;
     let meta = csrf.map(|c| format!("<meta name=\"csrf\" content=\"{}\">", esc(c))).unwrap_or_default();
     let nav = if user.is_empty() {
@@ -162,10 +175,11 @@ fn page(st: &AppState, title: &str, user: &str, body: &str, csrf: Option<&str>) 
     };
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{meta}\
-         <title>{title} · Rusty Checklist</title><link rel=\"stylesheet\" href=\"/static/style.css\"></head>\
-         <body><header><strong>Rusty Checklist</strong>{nav}</header><main>{body}</main><script src=\"/static/app.js\"></script></body></html>",
+         <title>{title} · Rusty Checklist</title><link rel=\"icon\" type=\"image/png\" href=\"/static/favicon.png\"><link rel=\"stylesheet\" href=\"/static/style.css\"></head>\
+         <body>{splash}<header><a class=\"brand\" href=\"/\"><img src=\"/static/logo.svg\" alt=\"\" width=\"30\" height=\"30\"><strong>Rusty Checklist</strong></a>{nav}</header><main>{body}</main><script src=\"/static/app.js\"></script></body></html>",
         lang = esc(&t("web.lang")),
         title = esc(title),
+        splash = if splash { "<div class=\"splash\" aria-hidden=\"true\"><img src=\"/static/logo.svg\" alt=\"\"><span>Rusty Checklist</span></div>" } else { "" },
     )
 }
 
@@ -183,7 +197,7 @@ fn login_html(st: &AppState, error: Option<&str>, username: &str) -> String {
     let t = &st.t;
     let err = error.map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", esc(e))).unwrap_or_default();
     let body = format!(
-        "<form id=\"login\" name=\"login\" method=\"post\" action=\"/login\" autocomplete=\"on\" class=\"card login\"><h1>{title}</h1>{err}\
+        "<form id=\"login\" name=\"login\" method=\"post\" action=\"/login\" autocomplete=\"on\" class=\"card login\"><img class=\"login-logo\" src=\"/static/logo.svg\" alt=\"\"><h1>{title}</h1>{err}\
          <label for=\"username\">{user}</label>\
          <input id=\"username\" name=\"username\" type=\"text\" value=\"{name}\" autocomplete=\"username\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" required maxlength=\"64\" autofocus>\
          <label for=\"password\">{pass}</label>\
@@ -195,7 +209,7 @@ fn login_html(st: &AppState, error: Option<&str>, username: &str) -> String {
         pass = esc(&t("web.password")),
         go = esc(&t("web.login_button")),
     );
-    page(st, &t("web.login"), "", &body, None)
+    page_full(st, &t("web.login"), "", &body, None, true)
 }
 
 #[derive(Deserialize)]
@@ -640,6 +654,7 @@ fn folder_card(url: &str, name: &str) -> String {
 async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
+    let first_visit = !headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).is_some_and(|c| rusty_server::web::cookie_value(c, SPLASH_COOKIE).is_some());
     let mut body = format!("<h1>{}</h1>", esc(&t("web.my_checklists")));
     let mine = my_lists(&st, &who);
     let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, c)).collect::<String>()) };
@@ -659,7 +674,14 @@ async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Respon
     }
     body.push_str(&format!("<h2>{}</h2>", esc(&t("web.start_checklist"))));
     body.push_str(&folder_html(&st, &who, ""));
-    Html(page(&st, &t("web.home"), &who, &body, Some(&csrf))).into_response()
+    let mut res = Html(page_full(&st, &t("web.home"), &who, &body, Some(&csrf), first_visit)).into_response();
+    if first_visit {
+        let secure = if st.https { "; Secure" } else { "" };
+        if let Ok(v) = HeaderValue::from_str(&format!("{SPLASH_COOKIE}=1; Path=/; HttpOnly; SameSite=Strict{secure}")) {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    res
 }
 
 /// Chemin relatif → adresse (chaque segment encodé ; `~` gardé tel quel).
