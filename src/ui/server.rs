@@ -4,6 +4,7 @@
 
 use crate::app::App;
 use crate::server::accounts::{valid_name, Group, Right};
+use crate::server::store::Mount;
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 
 /// Saisies de la page (pas enregistrées).
@@ -61,29 +62,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui_kit::card(ui, |ui| {
         ui.add_enabled_ui(!running, |ui| {
             let s = &mut app.settings.server;
-            ui.label(Text::Label.rich(lang.t("server.root")).color(tk::TEXT_SECONDARY));
-            let mut root = s.root.display().to_string();
-            match ui_kit::path_field(ui, "srv_root", &mut root, true) {
-                ui_kit::PathAction::Browse => {
-                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        s.root = dir;
-                        changed = true;
-                    }
-                }
-                _ if root != s.root.display().to_string() => {
-                    s.root = root.into();
-                    changed = true;
-                }
-                _ => {}
-            }
+            changed |= s.migrate();
+            mounts_editor(ui, &mut s.mounts, &lang, &mut changed);
+            ui_kit::row_separator(ui);
             ui_kit::setting_row(ui, &lang.t("server.port"), None, |ui| {
                 changed |= ui.add(egui::DragValue::new(&mut s.port).range(1024..=65535)).changed();
             });
             ui_kit::setting_row(ui, &lang.t("server.machine"), Some(&lang.t("server.machine_help")), |ui| {
                 let mut name = s.machine_name.clone();
-                if ui.add(egui::TextEdit::singleline(&mut name).desired_width(180.0).char_limit(63)).changed() {
-                    s.machine_name = rusty_server::net::dns_label(&name);
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(180.0).char_limit(63));
+                if r.changed() {
+                    s.machine_name = machine_input(&name);
                     changed = true;
+                }
+                // Tirets en bord de nom retirés seulement en quittant le champ (sinon « mon- »
+                // perdrait son tiret avant qu'on tape la suite).
+                if r.lost_focus() {
+                    let clean = rusty_server::net::dns_label(&s.machine_name);
+                    if !clean.is_empty() && clean != s.machine_name {
+                        s.machine_name = clean;
+                        changed = true;
+                    }
                 }
             });
             let domains = app.server_form.domains.get_or_insert_with(|| s.extra_names.join(", "));
@@ -163,11 +162,160 @@ fn network(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(tk::SPACE_3);
 }
 
+/// Dossiers partagés : chacun (ou un lecteur entier) placé dans l'arborescence montrée aux
+/// utilisateurs. Glisser des dossiers de l'Explorateur les ajoute ; la place se règle dans
+/// le champ de gauche (« Technique/Audits » : dossier « Audits » dans un dossier virtuel
+/// « Technique » ; vide : à la racine). Un aperçu montre l'arborescence obtenue.
+fn mounts_editor(ui: &mut egui::Ui, mounts: &mut Vec<Mount>, lang: &crate::lang::Lang, changed: &mut bool) {
+    ui.label(Text::LabelStrong.rich(lang.t("server.mounts")).color(tk::TEXT_PRIMARY));
+    ui.label(Text::Caption.rich(lang.t("server.mounts_help")).color(tk::TEXT_SECONDARY));
+    let mut op: Option<(usize, i8)> = None;
+    let count = mounts.len();
+    for (i, m) in mounts.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let mut at = m.at.clone();
+            let r = ui.add(egui::TextEdit::singleline(&mut at).desired_width(150.0).hint_text(lang.t("server.mount_root")).char_limit(240));
+            if r.changed() {
+                m.at = at;
+                *changed = true;
+            }
+            ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::ARROW_RIGHT, 14.0).color(tk::TEXT_MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui_kit::icon_button(ui, ui_kit::icons::phosphor::TRASH, &lang.t("server.delete")).clicked() {
+                    op = Some((i, 0));
+                }
+                ui.add_enabled_ui(i + 1 < count, |ui| {
+                    if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_DOWN, &lang.t("editor.down")).clicked() {
+                        op = Some((i, 1));
+                    }
+                });
+                ui.add_enabled_ui(i > 0, |ui| {
+                    if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_UP, &lang.t("editor.up")).clicked() {
+                        op = Some((i, -1));
+                    }
+                });
+                let mut path = m.path.display().to_string();
+                match ui_kit::path_field(ui, ("srv_mount", i), &mut path, true) {
+                    ui_kit::PathAction::Browse => {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            m.path = dir;
+                            *changed = true;
+                        }
+                    }
+                    _ if path != m.path.display().to_string() => {
+                        m.path = path.into();
+                        *changed = true;
+                    }
+                    _ => {}
+                }
+            });
+        });
+        if crate::server::store::mount_point(&m.at).is_none() {
+            ui_kit::banner(ui, Tone::Warning, &lang.tf("server.mount_bad_place", &[("place", &m.at)]), None);
+        } else if !m.path.is_dir() {
+            ui_kit::banner(ui, Tone::Warning, &lang.tf("server.mount_missing", &[("path", &m.path.display().to_string())]), None);
+        }
+    }
+    match op {
+        Some((i, 0)) => {
+            mounts.remove(i);
+            *changed = true;
+        }
+        Some((i, d)) => {
+            let j = if d < 0 { i - 1 } else { i + 1 };
+            mounts.swap(i, j);
+            *changed = true;
+        }
+        None => {}
+    }
+    ui.add_space(tk::SPACE_1);
+    ui.label(Text::Caption.rich(lang.t("server.mounts_drop")).color(tk::TEXT_SECONDARY));
+    match ui_kit::drop_zone(ui, 64.0) {
+        ui_kit::DropResult::Dropped(paths) => {
+            for p in paths.into_iter().filter(|p| p.is_dir()) {
+                add_mount(mounts, p);
+                *changed = true;
+            }
+        }
+        ui_kit::DropResult::Browse => {
+            if let Some(dirs) = rfd::FileDialog::new().pick_folders() {
+                for d in dirs {
+                    add_mount(mounts, d);
+                    *changed = true;
+                }
+            }
+        }
+        ui_kit::DropResult::None => {}
+    }
+    if !mounts.is_empty() {
+        ui.add_space(tk::SPACE_2);
+        ui.label(Text::Label.rich(lang.t("server.mounts_preview")).color(tk::TEXT_SECONDARY));
+        for (depth, name, real) in tree_preview(mounts) {
+            ui.horizontal(|ui| {
+                ui.add_space(depth as f32 * 18.0);
+                let icon = if real.is_some() { ui_kit::icons::phosphor::FOLDER } else { ui_kit::icons::phosphor::FOLDER_DASHED };
+                ui.label(ui_kit::icons::rich(icon, 15.0).color(tk::ACCENT_RUST));
+                let label = if name.is_empty() { lang.t("server.mount_root") } else { name };
+                ui.label(Text::Body.rich(label).color(tk::TEXT_PRIMARY));
+                if let Some(path) = real {
+                    ui.label(Text::MonoSmall.rich(path).color(tk::ACCENT_TEAL_TEXT));
+                }
+            });
+        }
+    }
+}
+
+/// Ajoute un dossier déposé, placé sous son nom (lecteur : sa lettre), sans doublon.
+fn add_mount(mounts: &mut Vec<Mount>, path: std::path::PathBuf) {
+    if mounts.iter().any(|m| m.path == path) {
+        return;
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| {
+        // « D:\ » : pas de nom de dossier, on prend la lettre du lecteur.
+        path.to_string_lossy().chars().take_while(|c| c.is_alphanumeric()).collect()
+    });
+    let base = if crate::server::store::safe_segment(&name) { name } else { "Dossier".to_string() };
+    let mut at = base.clone();
+    let mut n = 2;
+    while mounts.iter().any(|m| m.at.eq_ignore_ascii_case(&at)) {
+        at = format!("{base} {n}");
+        n += 1;
+    }
+    mounts.push(Mount { at, path });
+}
+
+/// Aperçu de l'arborescence : (profondeur, nom, dossier réel s'il est monté là), dossiers
+/// virtuels intermédiaires compris, dans l'ordre alphabétique.
+pub fn tree_preview(mounts: &[Mount]) -> Vec<(usize, String, Option<String>)> {
+    use std::collections::BTreeMap;
+    let mut nodes: BTreeMap<Vec<String>, Option<String>> = BTreeMap::new();
+    for m in mounts {
+        let Some(at) = crate::server::store::mount_point(&m.at) else { continue };
+        let segs: Vec<String> = at.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
+        for k in 1..segs.len() {
+            nodes.entry(segs[..k].to_vec()).or_insert(None);
+        }
+        nodes.entry(segs).or_insert_with(|| Some(m.path.display().to_string()));
+    }
+    nodes.into_iter().map(|(segs, real)| (segs.len().saturating_sub(1), segs.last().cloned().unwrap_or_default(), real)).collect()
+}
+
+/// Saisie du nom de machine : minuscules, chiffres et tirets (espace et `_` deviennent `-`),
+/// sans retirer les tirets en bord pendant la frappe.
+fn machine_input(text: &str) -> String {
+    text.to_ascii_lowercase().chars().filter_map(|c| match c {
+        'a'..='z' | '0'..='9' | '-' => Some(c),
+        ' ' | '_' | '.' => Some('-'),
+        _ => None,
+    }).collect()
+}
+
 /// Comptes, groupes et droits par dossier.
 fn accounts(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     ui.add_space(tk::SPACE_3);
     ui.label(Text::Overline.rich(lang.t("server.accounts")).color(tk::TEXT_SECONDARY));
+    rights_legend(ui, &lang);
     let right_labels: Vec<String> = Right::ALL.iter().map(|r| lang.t(r.key())).collect();
     let mut save = false;
     let mut error: Option<String> = None;
@@ -288,6 +436,20 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
     if let Some(e) = error {
         app.toasts.push(Tone::Error, lang.t("server.error"), e);
     }
+}
+
+/// Ce que permet chaque droit (chaque niveau comprend les précédents).
+fn rights_legend(ui: &mut egui::Ui, lang: &crate::lang::Lang) {
+    egui::CollapsingHeader::new(Text::Label.rich(lang.t("server.rights_legend")).color(tk::TEXT_SECONDARY)).id_salt("rights_legend").show(ui, |ui| {
+        egui::Grid::new("rights_legend_grid").num_columns(2).spacing([tk::SPACE_3, tk::SPACE_1]).show(ui, |ui| {
+            for r in Right::ALL {
+                ui.label(Text::LabelStrong.rich(lang.t(r.key())).color(tk::TEXT_PRIMARY));
+                ui.add(egui::Label::new(Text::Caption.rich(lang.t(r.help_key())).color(tk::TEXT_SECONDARY)).wrap());
+                ui.end_row();
+            }
+        });
+        ui.label(Text::Caption.rich(lang.t("server.rights_rule")).color(tk::TEXT_MUTED));
+    });
 }
 
 /// Liste « dossier → droit » avec ajout et suppression.

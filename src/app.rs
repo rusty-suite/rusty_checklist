@@ -57,6 +57,29 @@ pub struct Settings {
 /// Révision actuelle des réglages d'affichage (1 : vue « Pages » par défaut).
 const LAYOUT_REV: u8 = 1;
 
+/// Manière de travailler sur la checklist ouverte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocMode {
+    /// Cocher les cases, écrire les notes.
+    Fill,
+    /// Une rangée par ligne : type, texte, déplacer, ajouter, supprimer.
+    Edit,
+    /// Texte Markdown coloré, écrit directement.
+    Text,
+}
+
+impl DocMode {
+    pub const ALL: [DocMode; 3] = [DocMode::Fill, DocMode::Edit, DocMode::Text];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            DocMode::Fill => "editor.mode_fill",
+            DocMode::Edit => "editor.mode_edit",
+            DocMode::Text => "editor.mode_text",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Lists,
@@ -120,8 +143,8 @@ pub struct App {
     pub server_form: crate::ui::server::ServerForm,
     /// Recherche des serveurs du réseau (page « Serveur »).
     pub discovery: crate::server::discovery::Discovery,
-    /// Édition du contenu (types et textes des lignes) au lieu du remplissage.
-    pub editing: bool,
+    /// Remplir les cases, éditer les lignes, ou écrire le Markdown.
+    pub mode: DocMode,
     pub edit_state: crate::ui::editor::EditState,
     pub confirm: Option<Confirm>,
 }
@@ -174,7 +197,7 @@ impl App {
             accounts: Default::default(),
             server_form: Default::default(),
             discovery: Default::default(),
-            editing: false,
+            mode: DocMode::Fill,
             edit_state: Default::default(),
         };
         app.migrate_settings();
@@ -320,6 +343,12 @@ impl App {
         if self.server.is_some() {
             return;
         }
+        // Nom saisi librement (tirets compris) : mis en forme DNS seulement au démarrage.
+        let name = rusty_server::net::dns_label(&self.settings.server.machine_name);
+        if name != self.settings.server.machine_name {
+            self.settings.server.machine_name = if name.is_empty() { crate::server::ServerSettings::default().machine_name } else { name };
+            self.save_settings();
+        }
         let lang = self.lang.clone();
         let texts: crate::server::web::Texts = std::sync::Arc::new(move |k: &str| lang.t(k));
         match crate::server::Server::start(&self.settings.server, &self.work_dir, self.accounts.clone(), texts) {
@@ -355,7 +384,7 @@ impl App {
     pub fn new_blank(&mut self) {
         let title = self.lang.t("editor.new_title");
         if self.create_file(&title, &crate::editor::blank(&title)) {
-            self.editing = true;
+            self.mode = DocMode::Edit;
         }
     }
 
@@ -701,7 +730,7 @@ impl eframe::App for App {
             Section::Lists => crate::ui::list::show(self, ctx, now),
             Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
-            Section::Server => ui_kit::content(ctx, false, |ui| crate::ui::server::show(self, ui)),
+            Section::Server => ui_kit::content(ctx, true, |ui| crate::ui::server::show(self, ui)),
         }
 
         crate::ui::confirm(self, ctx);
