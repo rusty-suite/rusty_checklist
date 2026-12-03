@@ -23,7 +23,8 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
 
 - Plusieurs checklists ouvertes (onglets façon navigateur), glisser-déposer, « Ouvrir avec », récents.
 - **Éditeur** : mode Éditer pour composer une checklist ligne par ligne (titres, tâches, choix
-  OK / Pas OK, champs, paragraphes, séparateurs), nouvelle checklist vierge.
+  OK / Pas OK, champs, paragraphes, séparateurs), mode Texte pour écrire le Markdown coloré
+  aux couleurs de la charte, nouvelle checklist vierge.
 - Un clic sur une case fait tourner son état ; clic droit pour choisir un état.
 - Progression globale (barre par état) et par section ; filtres par état.
 - Enregistrement automatique ; un fichier modifié par un autre programme n'est jamais
@@ -37,13 +38,29 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
 
 ## Mode serveur
 
-La page **Serveur** partage un dossier de checklists sur le réseau, par une vue web en HTTPS :
+La page **Serveur** partage des dossiers de checklists sur le réseau, par une vue web en HTTPS :
 
+- **Dossiers partagés** : un ou plusieurs dossiers (ou lecteurs entiers), chacun placé où l'on
+  veut dans l'arborescence vue par les utilisateurs (« Technique/Audits » → `E:\`), par
+  glisser-déposer, avec un aperçu.
+- **Modèles et listes partagées** : un fichier est un modèle (l'utiliser en fait une copie
+  personnelle, l'original ne change pas) ou une liste partagée (remplie à plusieurs, en direct).
+- **Espace personnel** par compte : les copies des modèles utilisés (« Mes listes »).
 - **Comptes** (mot de passe Argon2id, 10 caractères au moins) et **groupes** ; **droits par
-  dossier** : lecture, remplissage, modification (créer des dossiers et des listes) ou gestion.
+  dossier**, chacun comprenant les précédents :
+
+  | Droit | Permet |
+  |---|---|
+  | Lire | voir les modèles et les listes |
+  | Utiliser | partir d'un modèle (copie personnelle) |
+  | Collaborer | remplir les listes partagées |
+  | Créer | créer dossiers, listes et modèles |
+  | Modifier les modèles | changer les modèles d'origine, les partager ou en refaire des modèles |
+  | Gérer | tout |
+
   Le dossier le plus précis l'emporte ; un administrateur a tous les droits.
-- Vue web : accueil (récents), arborescence selon les droits, liste détaillée modifiable
-  (états, notes) et vue résumé de l'avancement. Les modifications des autres s'affichent en direct.
+- Vue web : accueil (mes listes, récentes), dossiers et listes en cartes, liste détaillée
+  modifiable selon les droits, vue résumé. Connexion reconnue des gestionnaires de mots de passe.
 - Adresses : `https://<machine>.local:8445/`, adresses IP du poste et noms de domaine internes
   ou publics (couverts par le certificat).
 - Certificat auto-signé créé une fois ; son **empreinte** s'affiche pour la vérifier dans le

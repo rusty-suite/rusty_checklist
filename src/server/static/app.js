@@ -2,6 +2,10 @@
 // Liste : clic sur une case = état suivant, note enregistrée à la frappe (avec un court
 // délai), modifications des autres personnes reçues en direct. Le texte n'est jamais
 // inséré comme HTML (textContent / value uniquement).
+//
+// Modèle rempli sans droit de le changer : la première modification crée la copie
+// personnelle côté serveur (réponse « moved ») ; la page continue alors sur la copie, et
+// toutes les modifications suivantes y sont enregistrées automatiquement.
 (function () {
   "use strict";
   var head = document.querySelector(".listhead");
@@ -11,21 +15,55 @@
   var csrfMeta = document.querySelector('meta[name="csrf"]');
   var csrf = csrfMeta ? csrfMeta.getAttribute("content") : "";
   var ORDER = { task: ["todo", "progress", "done", "cancel"], choice: ["todo", "ok", "nok"] };
+  var events = null;
+  // Les envois partent l'un après l'autre : la première modification d'un modèle crée la
+  // copie, les suivantes doivent attendre son adresse (sinon deux copies).
+  var queue = Promise.resolve();
 
   function send(line, data) {
-    data.path = path;
-    data.line = line;
-    return fetch("/api/edit", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRF": csrf },
-      body: JSON.stringify(data)
-    }).then(function (r) {
-      if (!r.ok) throw new Error(r.status);
-      return r.json();
-    }).then(apply).catch(function () {
-      document.body.classList.add("offline");
+    queue = queue.then(function () {
+      data.path = path;
+      data.line = line;
+      return fetch("/api/edit", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF": csrf },
+        body: JSON.stringify(data)
+      }).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      }).then(function (change) {
+        if (change.moved) moveTo(change.moved);
+        apply(change);
+      }).catch(function () {
+        document.body.classList.add("offline");
+      });
     });
+    return queue;
+  }
+
+  // Adresse d'une liste (chaque segment encodé, « ~ » gardé).
+  function listUrl(p) {
+    return "/l/" + p.split("/").map(function (s) { return s === "~" ? s : encodeURIComponent(s); }).join("/");
+  }
+
+  // La copie personnelle vient d'être créée : la page la suit (adresse, bandeau, direct).
+  function moveTo(copy) {
+    path = copy;
+    head.setAttribute("data-path", copy);
+    head.setAttribute("data-copy", "false");
+    if (window.history && history.replaceState) history.replaceState(null, "", listUrl(copy));
+    var explain = head.querySelector(".explain");
+    if (explain) explain.textContent = head.getAttribute("data-copied");
+    var badge = head.querySelector(".badge");
+    if (badge) {
+      badge.className = "badge mine";
+      badge.textContent = head.getAttribute("data-badge");
+    }
+    // « Utiliser ce modèle » n'a plus d'objet : la copie existe.
+    var use = head.querySelector('form[action="/api/use"]');
+    if (use) use.remove();
+    listen();
   }
 
   function row(line) {
@@ -51,6 +89,9 @@
         var kind = el.classList.contains("choice") ? "choice" : "task";
         var order = ORDER[kind];
         var next = order[(order.indexOf(box.getAttribute("data-state")) + 1) % order.length];
+        // Affiché tout de suite ; la réponse du serveur confirme.
+        box.setAttribute("data-state", next);
+        el.setAttribute("data-state", next);
         send(el.getAttribute("data-line"), { state: next });
       });
     });
@@ -65,13 +106,16 @@
     });
   }
 
-  // Modifications des autres personnes, en direct.
-  if (window.EventSource) {
-    var events = new EventSource("/api/events?path=" + encodeURIComponent(path));
+  // Modifications des autres personnes, en direct (sur la liste affichée).
+  function listen() {
+    if (!window.EventSource) return;
+    if (events) events.close();
+    events = new EventSource("/api/events?path=" + encodeURIComponent(path));
     events.onmessage = function (e) {
       try { apply(JSON.parse(e.data)); } catch (err) { /* message ignoré */ }
     };
     events.onerror = function () { document.body.classList.add("offline"); };
     events.onopen = function () { document.body.classList.remove("offline"); };
   }
+  listen();
 })();

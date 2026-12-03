@@ -8,6 +8,7 @@ pub mod page;
 pub mod server;
 pub mod settings;
 pub mod templates;
+pub mod text_editor;
 
 use crate::app::{App, Confirm, Section};
 use crate::export::Format;

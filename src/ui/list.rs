@@ -3,7 +3,7 @@
 //! Les notes et les champs sont dans des vignettes à droite du texte.
 
 use super::{inline, state_box, state_color};
-use crate::app::App;
+use crate::app::{App, DocMode};
 use crate::model::{ItemKind, LineKind, State};
 use crate::stats;
 use rusty_ui::{self as ui_kit, tokens as tk, Text};
@@ -18,7 +18,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
         summary(app, ui);
         ui.add_space(tk::SPACE_3);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if app.editing {
+            if app.mode == DocMode::Text {
+                centered(ui, tk::CONTENT_MAX + 240.0, |ui| super::text_editor::show(app, ui, now));
+            } else if app.mode == DocMode::Edit {
                 centered(ui, tk::CONTENT_MAX + 240.0, |ui| super::editor::show(app, ui, now));
             } else if app.settings.view == crate::layout::ViewMode::Screen {
                 centered(ui, tk::CONTENT_MAX + 240.0, |ui| lines(app, ui, now));
@@ -147,10 +149,10 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(tk::SPACE_2);
         ui.horizontal_wrapped(|ui| {
             // Remplir les cases, ou éditer le contenu (types et textes des lignes).
-            let modes = [lang.t("editor.mode_fill"), lang.t("editor.mode_edit")];
-            let mut mi = usize::from(app.editing);
+            let modes: Vec<String> = DocMode::ALL.iter().map(|m| lang.t(m.key())).collect();
+            let mut mi = DocMode::ALL.iter().position(|m| *m == app.mode).unwrap_or(0);
             if ui_kit::select(ui, "rcl_mode", &mut mi, &modes) {
-                app.editing = mi == 1;
+                app.mode = DocMode::ALL[mi];
             }
             // Vue : écran, feuille continue, pages (aussi dans les paramètres).
             let views = crate::layout::ViewMode::ALL;

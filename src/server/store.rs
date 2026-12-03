@@ -1,6 +1,11 @@
-//! Listes du serveur : un dossier racine choisi dans le programme, ses sous-dossiers et ses
-//! fichiers `.md`. Les chemins viennent du navigateur : ils sont **toujours** vérifiés
-//! (segments sûrs, jamais `..`, jamais hors de la racine, liens symboliques non suivis).
+//! Listes du serveur : un ou plusieurs dossiers (ou lecteurs entiers) choisis dans le
+//! programme, chacun **monté** à un endroit de l'arborescence montrée aux utilisateurs
+//! (« Clients » → `D:\Partage\Clients`, « Technique/Audits » → `E:\`). Un montage à la
+//! racine (`""`) montre directement le contenu de ce dossier ; les dossiers intermédiaires
+//! d'un montage (« Technique ») sont virtuels.
+//!
+//! Les chemins viennent du navigateur : ils sont **toujours** vérifiés (segments sûrs, jamais
+//! `..`, jamais hors d'un dossier monté, liens symboliques non suivis).
 //!
 //! Les modifications d'une liste passent par un verrou par fichier et un numéro de version :
 //! deux personnes qui modifient la même liste ne s'écrasent pas, et chaque modification est
@@ -9,15 +14,34 @@
 use crate::document;
 use crate::markdown;
 use crate::model::{Document, ItemKind};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+/// Un dossier partagé et sa place dans l'arborescence.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Mount {
+    /// Chemin dans l'arborescence (`""` = racine, « Technique/Audits »…).
+    #[serde(default)]
+    pub at: String,
+    /// Dossier réel (ou lecteur).
+    pub path: PathBuf,
+}
+
+/// Normalise une place de montage ; `None` si un segment n'est pas sûr.
+pub fn mount_point(at: &str) -> Option<String> {
+    let at = at.replace('\\', "/");
+    segments(&at).map(|s| s.join("/"))
+}
 
 /// Segment de chemin sûr (nom de dossier ou de fichier).
 pub fn safe_segment(s: &str) -> bool {
     !s.is_empty()
         && s != "."
         && s != ".."
+        // « ~ » désigne l'espace personnel dans les adresses (voir `web`).
+        && s != "~"
         && s.chars().count() <= 120
         && !s.starts_with('.')
         && !s.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
@@ -42,7 +66,8 @@ pub struct Entry {
 }
 
 pub struct Store {
-    root: PathBuf,
+    /// Montages, le plus précis d'abord (segments de la place, dossier réel).
+    mounts: Vec<(Vec<String>, PathBuf)>,
     /// Verrou par liste et version (incrémentée à chaque modification).
     versions: Mutex<HashMap<String, u64>>,
 }
@@ -58,21 +83,40 @@ pub enum EditOutcome {
 }
 
 impl Store {
+    /// Un seul dossier, à la racine (espace personnel, tests).
     pub fn new(root: PathBuf) -> Self {
-        Self { root, versions: Mutex::new(HashMap::new()) }
+        Self::with_mounts(&[Mount { at: String::new(), path: root }])
     }
 
-    /// Racine du dossier (utilisée par les tests pour nettoyer).
+    /// Plusieurs dossiers montés ; une place invalide est ignorée, et pour une même place,
+    /// le premier montage l'emporte.
+    pub fn with_mounts(mounts: &[Mount]) -> Self {
+        let mut list: Vec<(Vec<String>, PathBuf)> = Vec::new();
+        for m in mounts {
+            let Some(at) = mount_point(&m.at) else { continue };
+            let segs: Vec<String> = at.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
+            if !list.iter().any(|(s, _)| *s == segs) {
+                list.push((segs, m.path.clone()));
+            }
+        }
+        // Le montage le plus précis est trouvé d'abord.
+        list.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        Self { mounts: list, versions: Mutex::new(HashMap::new()) }
+    }
+
+    /// Dossier réel du montage à la racine (utilisé par les tests pour nettoyer).
     #[cfg(test)]
     pub fn root(&self) -> &std::path::Path {
-        &self.root
+        self.mounts.iter().find(|(s, _)| s.is_empty()).map(|(_, p)| p.as_path()).unwrap_or(std::path::Path::new(""))
     }
 
-    /// Chemin absolu d'un chemin relatif vérifié, sans sortir de la racine.
+    /// Chemin réel d'un chemin vérifié de l'arborescence, sans sortir du dossier monté
+    /// (il peut ne pas exister : dossier seulement virtuel, liste à créer).
     pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
         let parts = segments(rel)?;
-        let mut p = self.root.clone();
-        for part in &parts {
+        let (at, base) = self.mounts.iter().find(|(at, _)| parts.starts_with(at))?;
+        let mut p = base.clone();
+        for part in &parts[at.len()..] {
             p.push(part);
             // Lien symbolique refusé : il pourrait mener hors de la racine.
             if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -82,18 +126,41 @@ impl Store {
         Some(p)
     }
 
-    /// Contenu d'un dossier : dossiers puis listes, par nom.
+    /// Dossiers montés plus bas que `parts` : nom du segment suivant (dossiers virtuels).
+    fn virtual_children(&self, parts: &[String]) -> Vec<String> {
+        let mut names: Vec<String> = self.mounts.iter().filter(|(at, _)| at.len() > parts.len() && at.starts_with(parts)).map(|(at, _)| at[parts.len()].clone()).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Contenu d'un dossier : dossiers (réels et montés) puis listes, par nom ; `None` si le
+    /// chemin n'existe pas dans l'arborescence.
     pub fn list_dir(&self, rel: &str) -> Option<Vec<Entry>> {
-        let dir = self.resolve(rel)?;
-        let base = segments(rel)?.join("/");
+        let parts = segments(rel)?;
+        let base = parts.join("/");
+        let real = self.resolve(rel).filter(|d| d.is_dir());
+        let virtuals = self.virtual_children(&parts);
+        if real.is_none() && virtuals.is_empty() {
+            return None;
+        }
         let mut out = Vec::new();
-        for e in std::fs::read_dir(dir).ok()?.flatten() {
+        for name in virtuals {
+            let path = if base.is_empty() { name.clone() } else { format!("{base}/{name}") };
+            out.push(Entry { name, path, is_dir: true, progress: None, modified: None });
+        }
+        let entries = real.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
+        for e in entries {
             let name = e.file_name().to_string_lossy().into_owned();
             let Ok(kind) = e.file_type() else { continue };
             if !safe_segment(&name) || kind.is_symlink() {
                 continue;
             }
             let path = if base.is_empty() { name.clone() } else { format!("{base}/{name}") };
+            // Un dossier monté au même endroit cache le dossier réel du même nom.
+            if out.iter().any(|x: &Entry| x.name == name) {
+                continue;
+            }
             let modified = e.metadata().and_then(|m| m.modified()).ok();
             if kind.is_dir() {
                 out.push(Entry { name, path, is_dir: true, progress: None, modified });
@@ -104,6 +171,11 @@ impl Store {
         }
         out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         Some(out)
+    }
+
+    /// Le chemin est-il un dossier de l'arborescence (réel ou virtuel) ?
+    pub fn is_dir(&self, rel: &str) -> bool {
+        self.list_dir(rel).is_some()
     }
 
     /// Toutes les listes (récursif), pour la vue résumé ; `allowed` filtre par droits.
@@ -169,7 +241,7 @@ impl Store {
         if !safe_segment(name) {
             return Err("name".into());
         }
-        let dir = self.resolve(parent).ok_or("path")?.join(name);
+        let dir = self.resolve(parent).filter(|d| d.is_dir()).ok_or("path")?.join(name);
         std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
         Ok(join(parent, name))
     }
@@ -180,12 +252,40 @@ impl Store {
         if !safe_segment(&name) {
             return Err("name".into());
         }
-        let path = self.resolve(parent).ok_or("path")?.join(&name);
+        let path = self.resolve(parent).filter(|d| d.is_dir()).ok_or("path")?.join(&name);
         if path.exists() {
             return Err("exists".into());
         }
         document::write_atomic(&path, content).map_err(|e| e.to_string())?;
         Ok(join(parent, &name))
+    }
+}
+
+impl Store {
+    /// Texte brut d'une liste (copie d'un modèle : rien n'est réécrit).
+    pub fn read_text(&self, rel: &str) -> Option<String> {
+        if !rel.to_ascii_lowercase().ends_with(".md") {
+            return None;
+        }
+        std::fs::read_to_string(self.resolve(rel)?).ok()
+    }
+
+    /// Crée une liste sous un nom libre : « Audit », sinon « Audit (2) », « Audit (3) »…
+    pub fn create_list_unique(&self, parent: &str, stem: &str, content: &str) -> Result<String, String> {
+        for n in 1..=200 {
+            let name = if n == 1 { stem.to_string() } else { format!("{stem} ({n})") };
+            match self.create_list(parent, &name, content) {
+                Err(e) if e == "exists" => continue,
+                other => return other,
+            }
+        }
+        Err("exists".into())
+    }
+
+    /// Supprime une liste (espace personnel seulement : vérifié par l'appelant).
+    pub fn delete_list(&self, rel: &str) -> Result<(), String> {
+        let path = self.resolve(rel).filter(|p| p.is_file() && rel.to_ascii_lowercase().ends_with(".md")).ok_or("path")?;
+        std::fs::remove_file(path).map_err(|e| e.to_string())
     }
 }
 
@@ -259,6 +359,38 @@ mod tests {
     }
 
     #[test]
+    fn several_folders_mounted_in_one_tree() {
+        let base = std::env::temp_dir().join(format!("rcl_mounts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["racine/Commun", "clients/ACME", "audits", "racine/Clients"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::fs::write(base.join("clients/ACME/visite.md"), "# Visite\n- [ ] a\n").unwrap();
+        std::fs::write(base.join("audits/securite.md"), "# Sécurité\n- [ ] b\n").unwrap();
+        std::fs::write(base.join("racine/Clients/cache.md"), "# Caché\n").unwrap();
+        let s = Store::with_mounts(&[
+            Mount { at: String::new(), path: base.join("racine") },
+            Mount { at: "Clients".into(), path: base.join("clients") },
+            Mount { at: "Technique\\Audits".into(), path: base.join("audits") },
+            Mount { at: "../hors".into(), path: base.clone() },
+        ]);
+        let names = |p: &str| s.list_dir(p).unwrap().into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(names(""), ["Clients", "Commun", "Technique"]);
+        // « Clients » monté cache le dossier réel du même nom.
+        assert_eq!(names("Clients"), ["ACME"]);
+        assert_eq!(names("Technique"), ["Audits"]);
+        assert!(!s.resolve("Technique").is_some_and(|p| p.exists()), "dossier virtuel");
+        assert!(s.read("Technique/Audits/securite.md").is_some());
+        assert!(s.read("Clients/ACME/visite.md").is_some());
+        assert!(s.read("Clients/cache.md").is_none());
+        assert_eq!(s.all_lists(&|_| true).len(), 2);
+        // Rien de créé dans un dossier virtuel ; montage invalide ignoré.
+        assert_eq!(s.create_dir("Technique", "x"), Err("path".into()));
+        assert!(s.list_dir("hors").is_none() && s.list_dir("..").is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn creation_of_folders_and_lists() {
         let s = store("create");
         assert_eq!(s.create_dir("Clients", "Nouveau").unwrap(), "Clients/Nouveau");
@@ -266,6 +398,10 @@ mod tests {
         assert_eq!(s.create_list("Clients/Nouveau", "Visite", "x"), Err("exists".into()));
         assert_eq!(s.create_dir("Clients", ".."), Err("name".into()));
         assert_eq!(s.create_dir("../..", "x"), Err("path".into()));
+        assert_eq!(s.create_list_unique("Clients/Nouveau", "Visite", "x").unwrap(), "Clients/Nouveau/Visite (2).md");
+        s.delete_list("Clients/Nouveau/Visite (2).md").unwrap();
+        assert!(s.read("Clients/Nouveau/Visite (2).md").is_none());
+        assert!(s.delete_list("Clients/Nouveau").is_err(), "pas un dossier");
         let _ = std::fs::remove_dir_all(s.root());
     }
 }

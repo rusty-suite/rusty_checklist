@@ -3,7 +3,8 @@
 //!
 //! - [`accounts`] : comptes, groupes, droits par dossier ;
 //! - [`discovery`] : recherche des serveurs du réseau (côté client) ;
-//! - [`store`] : dossier des listes, chemins vérifiés, modifications sous verrou ;
+//! - [`store`] : dossiers montés dans une arborescence, chemins vérifiés, modifications sous verrou ;
+//! - [`shares`] : listes partagées (les autres fichiers sont des modèles) ;
 //! - [`web`] : routes, pages et événements en direct ;
 //! - [`Server`] : démarrage dans un fil séparé (environnement tokio), arrêt, adresses.
 //!
@@ -12,6 +13,7 @@
 
 pub mod accounts;
 pub mod discovery;
+pub mod shares;
 pub mod store;
 pub mod web;
 
@@ -26,9 +28,12 @@ pub const SERVICE_TYPE: &str = "_rusty-checklist._tcp.local.";
 /// Réglages du serveur (gardés dans les réglages du programme).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServerSettings {
-    /// Dossier des listes partagées.
-    #[serde(default)]
+    /// Ancien réglage (versions 0.3 et 0.4) : un seul dossier, repris comme montage à la racine.
+    #[serde(default, skip_serializing_if = "path_is_empty")]
     pub root: PathBuf,
+    /// Dossiers partagés (ou lecteurs entiers) et leur place dans l'arborescence.
+    #[serde(default)]
+    pub mounts: Vec<store::Mount>,
     #[serde(default = "default_port")]
     pub port: u16,
     /// Nom sur le réseau local (`<nom>.local`).
@@ -40,6 +45,9 @@ pub struct ServerSettings {
     /// Annonce sur le réseau local (découverte par les clients).
     #[serde(default = "yes")]
     pub announce: bool,
+    /// N'écouter que sur ce poste (127.0.0.1) : tests, sans fenêtre du pare-feu.
+    #[serde(skip)]
+    pub loopback_only: bool,
 }
 
 fn default_port() -> u16 {
@@ -54,9 +62,29 @@ fn yes() -> bool {
     true
 }
 
+fn path_is_empty(p: &PathBuf) -> bool {
+    p.as_os_str().is_empty()
+}
+
+impl ServerSettings {
+    /// Reprend l'ancien dossier unique comme montage à la racine (une fois).
+    pub fn migrate(&mut self) -> bool {
+        if self.mounts.is_empty() && !path_is_empty(&self.root) {
+            self.mounts.push(store::Mount { at: String::new(), path: std::mem::take(&mut self.root) });
+            return true;
+        }
+        false
+    }
+
+    /// Montages utilisables : place sûre et dossier existant.
+    pub fn valid_mounts(&self) -> Vec<store::Mount> {
+        self.mounts.iter().filter(|m| store::mount_point(&m.at).is_some() && m.path.is_dir()).cloned().collect()
+    }
+}
+
 impl Default for ServerSettings {
     fn default() -> Self {
-        Self { root: PathBuf::new(), port: default_port(), machine_name: default_machine(), extra_names: Vec::new(), announce: true }
+        Self { root: PathBuf::new(), mounts: Vec::new(), port: default_port(), machine_name: default_machine(), extra_names: Vec::new(), announce: true, loopback_only: false }
     }
 }
 
@@ -77,7 +105,10 @@ pub struct Server {
 impl Server {
     /// Démarre le serveur ; `texts` traduit la vue web (langue de l'interface).
     pub fn start(settings: &ServerSettings, data_dir: &Path, accounts: Arc<RwLock<accounts::Accounts>>, texts: web::Texts) -> Result<Self, String> {
-        if !settings.root.is_dir() {
+        let mut settings = settings.clone();
+        settings.migrate();
+        let mounts = settings.valid_mounts();
+        if mounts.is_empty() {
             return Err("root".into());
         }
         if let Some(bad) = settings.extra_names.iter().find(|n| !rusty_server::net::valid_host_name(n)) {
@@ -89,7 +120,11 @@ impl Server {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let state = Arc::new(web::AppState {
             accounts,
-            store: store::Store::new(settings.root.clone()),
+            store: Arc::new(store::Store::with_mounts(&mounts)),
+            shares: RwLock::new(shares::Shares::load(data_dir)),
+            data_dir: data_dir.to_path_buf(),
+            personal_root: data_dir.join("server").join("personal"),
+            personal: Default::default(),
             sessions: Default::default(),
             changes: tokio::sync::broadcast::channel(256).0,
             https: true,
@@ -98,7 +133,8 @@ impl Server {
         });
         let app = web::router(state);
         let handle = axum_server::Handle::new();
-        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), settings.port);
+        let ip = if settings.loopback_only { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+        let addr = SocketAddr::new(IpAddr::V4(ip), settings.port);
         let (cert, key) = (tls.cert_pem.clone().into_bytes(), tls.key_pem.clone().into_bytes());
         let h = handle.clone();
         let thread = std::thread::Builder::new()
