@@ -101,6 +101,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     });
+    // Démarrage à l'ouverture : réglable à tout moment (n'agit pas sur le serveur en marche).
+    ui_kit::card(ui, |ui| {
+        let s = &mut app.settings.server;
+        ui_kit::setting_row(ui, &lang.t("server.auto_start"), Some(&lang.t("server.auto_start_help")), |ui| {
+            let text = lang.t(if s.auto_start { "settings.on" } else { "settings.off" });
+            changed |= ui_kit::slider2(ui, &mut s.auto_start, &text).changed();
+        });
+    });
     if changed {
         app.save_settings();
     }
