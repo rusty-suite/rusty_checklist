@@ -21,12 +21,15 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
 
 ## Fonctionnalités
 
-- Plusieurs checklists ouvertes (onglets), glisser-déposer, « Ouvrir avec », récents.
+- Plusieurs checklists ouvertes (onglets façon navigateur), glisser-déposer, « Ouvrir avec », récents.
+- **Éditeur** : mode Éditer pour composer une checklist ligne par ligne (titres, tâches, choix
+  OK / Pas OK, champs, paragraphes, séparateurs), nouvelle checklist vierge.
 - Un clic sur une case fait tourner son état ; clic droit pour choisir un état.
 - Progression globale (barre par état) et par section ; filtres par état.
 - Enregistrement automatique ; un fichier modifié par un autre programme n'est jamais
   écrasé sans question (relire ou écraser).
-- Vue écran, page continue ou pages au format du papier (A4, Letter…), fidèles à l'impression.
+- Pages centrées au format du papier (A4, Letter…) par défaut, page continue ou vue écran ;
+  fidèles à l'impression.
 - Export PDF identique à la vue « Pages », rapport HTML et export Markdown.
 - Plusieurs fenêtres.
 - Touche F1 (aide clavier), signature du programme et export du journal dans À propos.
@@ -51,7 +54,7 @@ La page **Serveur** partage un dossier de checklists sur le réseau, par une vue
   contenu stricte (aucun script en ligne), texte toujours échappé, chemins vérifiés (pas de
   sortie du dossier, pas de liens symboliques), blocage après des essais de connexion ratés.
 
-Suite prévue (cahier des charges) : éditeur de modèles, types de champs (date avec
+Suite prévue (cahier des charges) : types de champs (date avec
 calendrier, heure, nombre…), variables, exports DOCX / CSV, édition à distance dans le client.
 
 ## Données

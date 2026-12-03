@@ -8,6 +8,15 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Mode Éditer** (sélecteur Remplir / Éditer en haut de chaque liste) : une rangée par ligne pour choisir son type (titre, section, sous-section, tâche, OK / Pas OK, champ de texte, paragraphe, séparateur, ligne vide), taper son texte, la déplacer, ajouter une ligne dessous, la supprimer ou la retirer du rapport. Les cases déjà remplies gardent leur état ; tableaux et blocs de code restent modifiables en Markdown.
+- **Nouvelle checklist** vierge (accueil et bouton + des onglets), ouverte directement en mode Éditer.
+
+### Modifié
+- Onglets façon navigateur, comme dans Rusty PDF : toujours visibles, onglet actif bordé, × ou clic du milieu pour fermer, clic droit pour une nouvelle fenêtre, bouton + (nouvelle checklist, ouvrir, modèle).
+- La vue **Pages** (feuilles centrées au format du papier) devient la vue par défaut, aussi pour les réglages existants.
+- Récents : un clic sur le nom du fichier (ou son dossier) l'ouvre.
+
 ## [0.3.0] - 2026-12-02
 
 ### Ajouté
