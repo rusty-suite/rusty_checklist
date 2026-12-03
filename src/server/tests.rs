@@ -631,3 +631,30 @@ async fn deleted_or_withdrawn_lists_disappear_everywhere() {
     let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &chef)).await;
     assert!(json.contains("\"path\":\"Clients/visite.md\"") && json.contains("\"state\":\"start\""), "{json}");
 }
+
+#[tokio::test]
+async fn my_shares_show_who_invited_me_and_whom_i_invited() {
+    let f = fixture("myshares");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    // Chef : « J'ai invité », avec qui.
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    let by_me = home.split("web.invited_by_me").nth(1).unwrap_or_default().to_string();
+    assert!(home.contains("web.my_shares") && by_me.contains(&url) && by_me.contains("web.shared_with_list"), "{home}");
+    // Bob : « On m'a invité », par qui.
+    let (bob, _) = login(&f.app, "bob").await;
+    let (_, _, home) = call(&f.app, get("/", &bob)).await;
+    let invited = home.split("web.invited_me").nth(1).unwrap_or_default().split("web.invited_by_me").next().unwrap_or_default().to_string();
+    assert!(invited.contains(&url) && invited.contains("web.invited_by"), "{home}");
+    // Client : mêmes catégories.
+    let (_, _, json) = call(&f.app, get("/api/home", &chef)).await;
+    let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
+    assert_eq!((h.shared_by_me.len(), h.shared_with_me.len()), (1, 0));
+    let (_, _, json) = call(&f.app, get("/api/home", &bob)).await;
+    let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
+    assert_eq!((h.shared_by_me.len(), h.shared_with_me.len()), (0, 1));
+    assert_eq!(h.shared_with_me[0].sub, "web.invited_by".to_string(), "texte traduit côté serveur (clé dans les tests)");
+}
