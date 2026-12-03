@@ -88,6 +88,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/mklist", post(api_mklist))
         .route("/api/use", post(api_use))
         .route("/api/share", post(api_share))
+        .route("/api/unshare", post(api_unshare))
+        .route("/api/publish", post(api_publish))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
@@ -285,15 +287,22 @@ fn personal_store(st: &AppState, who: &str) -> Option<Arc<Store>> {
 }
 
 /// Ce qu'un compte peut faire sur une liste ou un dossier.
+///
+/// Un **modèle n'est jamais modifié** depuis le web : le remplir crée la copie personnelle,
+/// le partager crée une nouvelle liste partagée à côté.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Access {
     view: bool,
-    /// Changer les cases et les notes.
+    /// Changer les cases et les notes (liste partagée, ou sa propre copie).
     fill: bool,
-    /// En faire une copie personnelle.
+    /// En faire une copie personnelle (automatique au premier changement d'un modèle).
     copy: bool,
-    /// Partager un modèle, ou en refaire un modèle.
-    share: bool,
+    /// Créer une nouvelle liste partagée à partir de ce modèle (droit « Créer » sur son dossier).
+    share_new: bool,
+    /// Refaire un modèle d'une liste partagée.
+    unshare: bool,
+    /// Sa propre copie : la partager dans un dossier (déplacée).
+    publish: bool,
     /// Créer des dossiers et des listes ici.
     create: bool,
     /// Liste partagée (sinon modèle).
@@ -302,21 +311,29 @@ struct Access {
 
 fn access(st: &AppState, who: &str, t: &Target) -> Access {
     if t.mine {
-        // Son propre espace : tout, sauf partager (c'est une copie personnelle).
-        return Access { view: true, fill: true, copy: false, share: false, create: true, shared: false };
+        // Son propre espace : tout ; partager déplace la liste dans un dossier commun.
+        let is_list = t.rel.to_ascii_lowercase().ends_with(".md");
+        return Access { view: true, fill: true, create: true, publish: is_list, ..Default::default() };
     }
     let Some(r) = right(st, who, &t.rel) else { return Access::default() };
     let shared = st.shares.read().is_ok_and(|s| s.is_shared(&t.rel));
+    // Le dossier de la liste : c'est là que la nouvelle liste partagée serait créée.
+    let parent = t.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     Access {
         view: true,
-        // Une liste partagée se remplit avec « Collaborer » ; un modèle ne change qu'avec
-        // « Modifier les modèles » (les autres en font une copie).
-        fill: if shared { r >= Right::Collaborate } else { r >= Right::EditTemplates },
-        copy: r >= Right::Use,
-        share: r >= Right::EditTemplates,
+        fill: shared && r >= Right::Collaborate,
+        copy: !shared && r >= Right::Use,
+        share_new: !shared && right(st, who, parent) >= Some(Right::Create),
+        unshare: shared && r >= Right::EditTemplates,
+        publish: false,
         create: r >= Right::Create,
         shared,
     }
+}
+
+/// Dossiers réels où le compte peut créer une liste (pour « Partager ma liste »).
+fn creatable_folders(st: &AppState, who: &str) -> Vec<String> {
+    st.store.all_dirs().into_iter().filter(|d| right(st, who, d) >= Some(Right::Create)).collect()
 }
 
 // ─── Accueil, dossiers, résumé ────────────────────────────────────────────────
@@ -605,30 +622,58 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         "web.explain_mine"
     } else if a.shared {
         if a.fill { "web.explain_shared" } else { "web.explain_shared_ro" }
-    } else if a.fill {
-        "web.explain_template_edit"
     } else if a.copy {
         "web.explain_template_auto"
     } else {
         "web.explain_template"
     };
-    // Modèle rempli sans droit de le changer : la première modification crée la copie.
-    let auto_copy = !a.fill && a.copy && !a.shared;
+    // Modèle : la première modification crée la copie personnelle (l'original ne change pas).
+    let auto_copy = a.copy;
     let editable = a.fill || auto_copy;
+    let stem = tg.rel.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
     let mut actions = String::new();
     if a.copy {
         actions.push_str(&action_form("/api/use", &csrf, &url, "", &t("web.use"), "primary"));
     }
-    if a.share {
-        let (value, label) = if a.shared { ("0", "web.unshare") } else { ("1", "web.share") };
-        actions.push_str(&action_form("/api/share", &csrf, &url, &format!("<input type=\"hidden\" name=\"shared\" value=\"{value}\">"), &t(label), ""));
+    if a.share_new {
+        // Nouvelle liste partagée, nommée par l'utilisateur ; le modèle reste intact.
+        let name = format!("<input name=\"name\" required maxlength=\"120\" value=\"{}\" aria-label=\"{}\">", esc(&stem), esc(&t("web.list_name")));
+        actions.push_str(&action_form("/api/share", &csrf, &url, &name, &t("web.share"), ""));
+    }
+    if a.unshare {
+        actions.push_str(&action_form("/api/unshare", &csrf, &url, "", &t("web.unshare"), ""));
+    }
+    if a.publish {
+        let folders = creatable_folders(&st, &who);
+        if !folders.is_empty() {
+            let options: String = folders.iter().map(|d| format!("<option value=\"{}\">{}</option>", esc(d), esc(if d.is_empty() { "/" } else { d }))).collect();
+            let select = format!("<select name=\"folder\" aria-label=\"{}\">{options}</select>", esc(&t("web.share_folder")));
+            actions.push_str(&action_form("/api/publish", &csrf, &url, &select, &t("web.publish"), ""));
+        }
     }
     if tg.mine {
         actions.push_str(&action_form("/api/delete", &csrf, &url, "", &t("web.delete"), "danger"));
     }
     let dir = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let mut body = format!(
-        "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<div class=\"actions\">{actions}</div></div><div class=\"doc\">",
+        "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\" \
+         data-msg-offline=\"{m_off}\" data-msg-session=\"{m_session}\" data-msg-refused=\"{m_refused}\" data-msg-error=\"{m_error}\" \
+         data-msg-locked=\"{m_locked}\" data-msg-denied=\"{m_denied}\" data-msg-missing=\"{m_missing}\" data-msg-full=\"{m_full}\" data-msg-changed=\"{m_changed}\" \
+         data-msg-saving=\"{m_saving}\" data-msg-saved=\"{m_saved}\" data-msg-unsaved=\"{m_unsaved}\" data-msg-retry=\"{m_retry}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
+         <div id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\" hidden></div><div class=\"doc\">",
+        m_off = esc(&t("web.msg_offline")),
+        m_session = esc(&t("web.msg_session")),
+        m_refused = esc(&t("web.msg_refused")),
+        m_error = esc(&t("web.msg_error")),
+        m_locked = esc(&t("web.msg_locked")),
+        m_denied = esc(&t("web.msg_denied")),
+        m_missing = esc(&t("web.msg_missing")),
+        m_full = esc(&t("web.msg_full")),
+        m_changed = esc(&t("web.msg_changed")),
+        m_saving = esc(&t("web.msg_saving")),
+        m_saved = esc(&t("web.msg_saved")),
+        m_unsaved = esc(&t("web.msg_unsaved")),
+        m_retry = esc(&t("web.msg_retry")),
         crumbs = breadcrumb(&st, dir, tg.mine),
         p = esc(&url),
         fill = editable,
@@ -703,7 +748,7 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
     // personnelle créée à l'instant (l'original reste intact).
     let (tg, moved) = if a.fill {
         (tg, None)
-    } else if a.copy && !a.shared && tg.store.read(&tg.rel).is_some_and(|(d, _)| d.item(req.line).is_some()) {
+    } else if a.copy && tg.store.read(&tg.rel).is_some_and(|(d, _)| d.item(req.line).is_some()) {
         let Some(path) = make_copy(&st, &who, &tg) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
         let url = format!("~/{path}");
         let Some(copy) = target(&st, &who, &url) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
@@ -711,8 +756,8 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
     } else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let Some((doc, _)) = tg.store.read(&tg.rel) else { return StatusCode::NOT_FOUND.into_response() };
-    let Some(item) = doc.item(req.line) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some((doc, _)) = tg.store.read(&tg.rel) else { return save_error(StatusCode::NOT_FOUND, "missing") };
+    let Some(item) = doc.item(req.line) else { return save_error(StatusCode::CONFLICT, "changed") };
     let kind = match req.state.as_deref() {
         Some(s) => match parse_state(item.kind, s) {
             Some(k) => Some(k),
@@ -728,12 +773,24 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
             let _ = st.changes.send(change.clone());
             Json(change).into_response()
         }
-        EditOutcome::NotAnItem => StatusCode::BAD_REQUEST.into_response(),
-        EditOutcome::Failed(e) => {
-            log::warn!("Modification refusée : {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        EditOutcome::NotAnItem => save_error(StatusCode::CONFLICT, "changed"),
+        EditOutcome::Failed(why, e) => {
+            log::warn!("Modification non enregistrée ({}) : {e}", why.key());
+            let status = match why {
+                crate::document::SaveFailure::Missing => StatusCode::NOT_FOUND,
+                crate::document::SaveFailure::Locked => StatusCode::LOCKED,
+                crate::document::SaveFailure::Full => StatusCode::INSUFFICIENT_STORAGE,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            save_error(status, why.key())
         }
     }
+}
+
+/// Réponse d'échec d'un enregistrement : la raison (clé courte) est lue par la page, qui
+/// l'affiche en clair.
+fn save_error(status: StatusCode, reason: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": reason }))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -781,8 +838,12 @@ fn create(st: &AppState, headers: &HeaderMap, f: CreateForm, dir: bool) -> Respo
 struct PathForm {
     csrf: String,
     path: String,
+    /// Nom de la nouvelle liste partagée (« Partager » un modèle).
     #[serde(default)]
-    shared: Option<String>,
+    name: Option<String>,
+    /// Dossier de destination (« Partager ma liste »).
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 /// Utiliser un modèle (ou une liste partagée) : copie dans l'espace personnel, original intact.
@@ -815,23 +876,79 @@ fn make_copy(st: &AppState, who: &str, tg: &Target) -> Option<String> {
     }
 }
 
-/// Partager un modèle (liste commune) ou en refaire un modèle.
+/// Partager un modèle : **nouvelle** liste partagée créée dans le même dossier, sous le nom
+/// choisi ; le modèle reste intact.
 async fn api_share(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let Some(tg) = target(&st, &who, &f.path).filter(|tg| !tg.mine) else { return forbidden(&st) };
-    if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).share || tg.store.read(&tg.rel).is_none() {
+    if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).share_new {
         return forbidden(&st);
     }
-    let shared = f.shared.as_deref() == Some("1");
+    let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
+    let parent = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("").to_string();
+    let name = f.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("liste").to_string();
+    match tg.store.create_list_unique(&parent, name.trim_end_matches(".md"), &text) {
+        Ok(path) => {
+            mark_shared(&st, &path, true);
+            log::info!("{who} a partagé {} sous {path}", tg.rel);
+            Redirect::to(&format!("/l/{}", path_url(&path))).into_response()
+        }
+        Err(e) => {
+            log::info!("Partage refusé ({e})");
+            forbidden(&st)
+        }
+    }
+}
+
+/// Refaire un modèle d'une liste partagée (droit « Modifier les modèles »).
+async fn api_unshare(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &f.path).filter(|tg| !tg.mine) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).unshare {
+        return forbidden(&st);
+    }
+    mark_shared(&st, &tg.rel, false);
+    log::info!("{who} : {} redevenue modèle", tg.rel);
+    Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
+}
+
+/// Partager sa propre liste : elle est **déplacée** de l'espace personnel vers le dossier
+/// choisi (droit « Créer »), comme liste partagée ; une seule version, remplie à plusieurs.
+async fn api_publish(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &f.path).filter(|tg| tg.mine) else { return forbidden(&st) };
+    let folder = f.folder.as_deref().unwrap_or("");
+    if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).publish || !creatable_folders(&st, &who).iter().any(|d| d == folder) {
+        return forbidden(&st);
+    }
+    let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
+    let stem = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
+    match st.store.create_list_unique(folder, &stem, &text) {
+        Ok(path) => {
+            mark_shared(&st, &path, true);
+            // Copie personnelle retirée seulement une fois la liste partagée écrite.
+            if let Err(e) = tg.store.delete_list(&tg.rel) {
+                log::warn!("Copie personnelle gardée : {e}");
+            }
+            log::info!("{who} a partagé sa liste sous {path}");
+            Redirect::to(&format!("/l/{}", path_url(&path))).into_response()
+        }
+        Err(e) => {
+            log::info!("Partage refusé ({e})");
+            forbidden(&st)
+        }
+    }
+}
+
+/// Marque (ou démarque) une liste partagée et l'enregistre.
+fn mark_shared(st: &AppState, path: &str, shared: bool) {
     let saved = st.shares.write().map_err(|e| e.to_string()).and_then(|mut s| {
-        s.set(&tg.rel, shared);
+        s.set(path, shared);
         s.save(&st.data_dir)
     });
     if let Err(e) = saved {
         log::warn!("Partage non enregistré : {e}");
     }
-    log::info!("{who} : {} {}", tg.rel, if shared { "partagée" } else { "redevenue modèle" });
-    Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
 }
 
 /// Supprimer une liste de son espace personnel (jamais de l'arborescence partagée).
