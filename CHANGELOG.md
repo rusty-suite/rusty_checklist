@@ -8,6 +8,14 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Mes partages** (accueil web et page Serveurs du programme) : « On m'a invité » (avec qui m'a invité) et « J'ai invité » (avec qui).
+
+### Corrigé
+- Une liste supprimée, ou dont l'accès a été retiré, n'apparaît plus nulle part (accueil, dossiers, résumé, programme) ; les partages de fichiers supprimés hors du programme sont oubliés au démarrage du serveur.
+- Programme : un onglet d'une liste du serveur se ferme avec un message si l'accès est retiré ou la liste supprimée ; la page Serveurs se relit seule.
+- Récents : les fichiers supprimés ou déplacés sont retirés de la liste.
+
 ## [0.9.0] - 2026-12-03
 
 ### Ajouté
