@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.5.0] - 2026-12-03
+
 ### Ajouté
 - **Mode Texte** (sélecteur Remplir / Éditer / Texte) : le Markdown de la checklist écrit directement, coloré aux couleurs de la charte (titres, cases à la couleur de leur état, notes, lignes non imprimées, code), avec des boutons pour insérer titre, section, tâche, OK / Pas OK, champ, note ou « non imprimée » au curseur.
 - Serveur : **droits** Lire, Utiliser, Collaborer, Créer, Modifier les modèles, Gérer (chacun comprend les précédents), avec une légende dans la page Serveur.
