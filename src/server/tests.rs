@@ -14,6 +14,7 @@ use tower::ServiceExt;
 
 struct Fixture {
     app: axum::Router,
+    state: Arc<AppState>,
     root: std::path::PathBuf,
     data: std::path::PathBuf,
 }
@@ -62,7 +63,7 @@ fn fixture(name: &str) -> Fixture {
         recent: Default::default(),
         t: Arc::new(|k: &str| k.to_string()),
     });
-    Fixture { app: router(state), root, data }
+    Fixture { app: router(state.clone()), state, root, data }
 }
 
 impl Drop for Fixture {
@@ -657,4 +658,170 @@ async fn my_shares_show_who_invited_me_and_whom_i_invited() {
     let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
     assert_eq!((h.shared_by_me.len(), h.shared_with_me.len()), (0, 1));
     assert_eq!(h.shared_with_me[0].sub, "web.invited_by".to_string(), "texte traduit côté serveur (clé dans les tests)");
+}
+
+#[tokio::test]
+async fn owner_is_shown_admins_only_by_role_are_hidden_and_lists_can_be_renamed() {
+    let f = fixture("rename");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    // Renommer sa liste : nom affiché changé, le modèle ne bouge pas.
+    let (status, _, _) = call(&f.app, form("/api/rename", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&name=Visite+ACME"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    assert!(home.contains("<strong>Visite ACME</strong>"), "{home}");
+    assert!(f.root.join("Clients/visite.md").exists());
+    let (_, _, page) = call(&f.app, get(&format!("/l/~/{copy}"), &chef)).await;
+    assert!(page.contains("web.owner") && page.contains("action=\"/api/rename\""), "{page}");
+    // Partagée avec Bob : Chef propriétaire ; l'administrateur (rôle seul) n'apparaît pas.
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    {
+        // Un administrateur sans droit explicite.
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.set_password("adm", "mot-de-passe-long").unwrap();
+        acc.accounts.iter_mut().find(|a| a.name == "adm").unwrap().admin = true;
+    }
+    let (_, _, page) = call(&f.app, get(&url, &chef)).await;
+    let panel = page.split("id=\"access\"").nth(1).unwrap_or_default().split("</details>").next().unwrap_or_default().to_string();
+    assert!(panel.contains("<strong>chef</strong>") && panel.contains("web.via_owner_role") && panel.contains("<strong>bob</strong>"), "{panel}");
+    assert!(!panel.contains("<strong>adm</strong>"), "administrateur par son rôle seulement : caché");
+    // Le nom suit la liste partagée ; Bob ne peut pas la renommer, Chef oui.
+    assert!(page.contains("<strong>Visite ACME</strong>"));
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let rename = |c: &str, csrf: &str| form("/api/rename", c, &format!("csrf={csrf}&path={}&name=Autre", rel.replace('/', "%2F")));
+    assert_eq!(call(&f.app, rename(&bob, &bcsrf)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, rename(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
+    assert!(call(&f.app, get("/", &bob)).await.2.contains("<strong>Autre</strong>"));
+    // Un modèle ne se renomme pas depuis le web.
+    let tpl = form("/api/rename", &chef, &format!("csrf={ccsrf}&path=Clients%2Fvisite.md&name=x"));
+    assert_eq!(call(&f.app, tpl).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn my_lists_page_people_list_and_deletion_to_trash() {
+    let f = fixture("remove");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    // Liste des personnes : une rangée par groupe ou personne, recherche, pas soi-même.
+    let (_, _, page) = call(&f.app, get(&format!("/l/~/{copy}"), &chef)).await;
+    assert!(page.contains("class=\"picker-filter\"") && page.contains("data-name=\"bob\"") && !page.contains("data-name=\"chef\""), "{page}");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    // « Mes listes » montre aussi la liste que j'ai partagée.
+    let (_, _, mine) = call(&f.app, get("/f/~", &chef)).await;
+    assert!(mine.contains(&url), "{mine}");
+    // Bob (invité, pas propriétaire) ne peut pas la supprimer ; Chef oui (corbeille).
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let del = |c: &str, csrf: &str, p: &str| form("/api/remove", c, &format!("csrf={csrf}&path={}", p.replace('/', "%2F")));
+    assert_eq!(call(&f.app, del(&bob, &bcsrf, &rel)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, &rel)).await.0, StatusCode::SEE_OTHER);
+    assert!(!f.root.join(&rel).exists());
+    let trash: Vec<_> = std::fs::read_dir(f.data.join("server/trash")).unwrap().flatten().collect();
+    assert!(trash.iter().any(|e| e.file_name().to_string_lossy().contains("Clients__s-")), "dans la corbeille");
+    assert!(!call(&f.app, get("/", &bob)).await.2.contains(&url));
+    // Modèle et dossier : « Gérer » seulement (Chef a « Modifier les modèles » : refusé).
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients/visite.md")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients")).await.0, StatusCode::FORBIDDEN);
+    {
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Right::Manage);
+    }
+    let (_, _, folder) = call(&f.app, get("/f/Clients", &chef)).await;
+    assert!(folder.contains("danger-zone"));
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Clients")).await.0, StatusCode::SEE_OTHER);
+    assert!(!f.root.join("Clients").exists());
+    // Un dossier monté ne se supprime pas.
+    assert_eq!(call(&f.app, del(&chef, &ccsrf, "Technique")).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn logo_and_opening_animation() {
+    let f = fixture("logo");
+    let (status, headers, svg) = call(&f.app, Request::get("/static/logo.svg").body(Body::empty()).unwrap()).await;
+    assert_eq!((status, headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap()), (StatusCode::OK, "image/svg+xml"));
+    assert!(svg.starts_with("<svg"));
+    assert_eq!(call(&f.app, Request::get("/static/favicon.png").body(Body::empty()).unwrap()).await.0, StatusCode::OK);
+    let (_, _, login_page) = call(&f.app, Request::get("/login").body(Body::empty()).unwrap()).await;
+    assert!(login_page.contains("class=\"splash\"") && login_page.contains("login-logo") && login_page.contains("rel=\"icon\""));
+    // Accueil : animation la première fois de la visite seulement.
+    let (cookie, _) = login(&f.app, "alice").await;
+    let (_, headers, home) = call(&f.app, get("/", &cookie)).await;
+    assert!(home.contains("class=\"splash\"") && home.contains("class=\"brand\""));
+    let splash = headers.get_all(header::SET_COOKIE).iter().find_map(|v| v.to_str().ok().filter(|s| s.starts_with("rcl_splash=")).map(|s| s.split(';').next().unwrap().to_string())).expect("cookie");
+    let (_, _, again) = call(&f.app, get("/", &format!("{cookie}; {splash}"))).await;
+    assert!(!again.contains("class=\"splash\"") && again.contains("class=\"brand\""));
+}
+
+#[tokio::test]
+async fn moved_folders_and_lists_keep_their_rights_and_sharing() {
+    let f = fixture("moved");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let file = rel.rsplit('/').next().unwrap().to_string();
+    // Première passe : marqueur caché posé dans « Clients » (cité par des droits).
+    let st = f.state.clone();
+    tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
+    assert!(f.root.join("Clients").join(super::reconcile::MARKER).is_file());
+    // « Clients » est déplacé sur le disque (hors du programme) vers « Archives/Clients ».
+    std::fs::create_dir_all(f.root.join("Archives")).unwrap();
+    std::fs::rename(f.root.join("Clients"), f.root.join("Archives/Clients")).unwrap();
+    let st = f.state.clone();
+    let report = tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
+    assert!(report.moved.contains(&("Clients".to_string(), "Archives/Clients".to_string())), "{report:?}");
+    // Droits, partage, modèle d'origine : suivis.
+    let acc = f.state.accounts.read().unwrap().clone();
+    assert!(acc.find("alice").unwrap().rights.contains_key("Archives/Clients") && !acc.find("alice").unwrap().rights.contains_key("Clients"));
+    let new_rel = format!("Archives/Clients/{file}");
+    let shares = f.state.shares.read().unwrap().clone();
+    assert!(shares.is_shared(&new_rel) && shares.audience(&new_rel).source == "Archives/Clients/visite.md");
+    let (bob, _) = login(&f.app, "bob").await;
+    assert!(call(&f.app, get("/", &bob)).await.2.contains("Archives/Clients"), "Bob retrouve la liste");
+    // Une liste partagée déplacée seule est retrouvée par son identifiant caché.
+    std::fs::create_dir_all(f.root.join("Ailleurs")).unwrap();
+    std::fs::rename(f.root.join(&new_rel), f.root.join("Ailleurs").join(&file)).unwrap();
+    let st = f.state.clone();
+    tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
+    assert!(f.state.shares.read().unwrap().is_shared(&format!("Ailleurs/{file}")));
+}
+
+#[tokio::test]
+async fn new_templates_open_the_editor_and_lists_import_and_export() {
+    let f = fixture("impexp");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    {
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Right::Manage);
+    }
+    // Nouveau modèle : l'éditeur s'ouvre, avec ses boutons d'insertion.
+    let (status, headers, _) = call(&f.app, form("/api/mklist", &chef, &format!("csrf={ccsrf}&parent=Clients&name=Ronde"))).await;
+    assert_eq!((status, headers.get(header::LOCATION).unwrap().to_str().unwrap()), (StatusCode::SEE_OTHER, "/e/Clients/Ronde%2Emd"));
+    let (_, _, editor) = call(&f.app, get("/e/Clients/Ronde.md", &chef)).await;
+    assert!(editor.contains("class=\"md-insert\"") && editor.contains("data-text=\"- [ ] \""), "{editor}");
+    // Importer un modèle (Créer) ; Alice (Collaborer) ne peut pas.
+    let body = format!("csrf={ccsrf}&parent=Clients&name=Import%C3%A9&text=%23+Ronde+de+nuit%0A-+%5B+%5D+Portes%0A");
+    let (status, headers, _) = call(&f.app, form("/api/import", &chef, &body)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "import");
+    let loc = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    assert!(f.root.join("Clients/Importé.md").is_file(), "{loc}");
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    assert_eq!(call(&f.app, form("/api/import", &alice, &format!("csrf={acsrf}&parent=Clients&name=x&text=%23+x"))).await.0, StatusCode::FORBIDDEN);
+    // Mes listes : chacun peut importer sa propre liste.
+    assert_eq!(call(&f.app, form("/api/import", &alice, &format!("csrf={acsrf}&parent=~&name=Perso&text=%23+Perso%0A-+%5B+%5D+a"))).await.0, StatusCode::SEE_OTHER);
+    // Exporter : Markdown téléchargé, rapport HTML sans script.
+    let (status, headers, md) = call(&f.app, get("/x/Clients/visite.md?format=md", &alice)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().starts_with("attachment") && md.contains("- [ ] Accueil"));
+    let (_, headers, html) = call(&f.app, get("/x/Clients/visite.md?format=html", &alice)).await;
+    assert!(html.contains("Accueil") && !html.contains("<script"), "{html}");
+    assert!(headers.get("content-security-policy").unwrap().to_str().unwrap().contains("default-src 'none'"));
+    assert_eq!(call(&f.app, get("/x/Interne/secret.md?format=md", &alice)).await.0, StatusCode::FORBIDDEN);
 }

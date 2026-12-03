@@ -96,15 +96,18 @@ pub enum Section {
     Server,
     /// Client : listes d'un serveur distant.
     Remote,
+    /// Comptes, groupes et droits du serveur (à part de la page Serveur).
+    Accounts,
 }
 
 /// Sections du menu : (section, clé de langue, icône).
-pub const SECTIONS: [(Section, &str, &str); 5] = [
+pub const SECTIONS: [(Section, &str, &str); 6] = [
     (Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS),
     (Section::Templates, "nav.templates", ui_kit::icons::phosphor::CLIPBOARD_TEXT),
     (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE),
     (Section::Remote, "nav.remote", ui_kit::icons::phosphor::CLOUD),
     (Section::Server, "nav.server", ui_kit::icons::phosphor::GLOBE_HEMISPHERE_WEST),
+    (Section::Accounts, "nav.accounts", ui_kit::icons::phosphor::USERS_THREE),
 ];
 
 /// Question en attente.
@@ -916,6 +919,7 @@ impl eframe::App for App {
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
             Section::Server => ui_kit::content(ctx, true, |ui| crate::ui::server::show(self, ui)),
             Section::Remote => ui_kit::content(ctx, true, |ui| crate::ui::remote::show(self, ui)),
+            Section::Accounts => ui_kit::content(ctx, true, |ui| crate::ui::server::accounts_page(self, ui)),
         }
 
         crate::ui::confirm(self, ctx);
