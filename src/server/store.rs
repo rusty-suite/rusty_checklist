@@ -72,14 +72,24 @@ pub struct Store {
     versions: Mutex<HashMap<String, u64>>,
 }
 
+/// Valeurs que la personne voyait avant sa modification. Si la ligne a été changée entre-
+/// temps par quelqu'un d'autre, la modification est refusée : **le premier arrivé gagne**.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Expect {
+    pub kind: Option<ItemKind>,
+    pub note: Option<String>,
+}
+
 /// Résultat d'une modification.
 #[derive(Debug, PartialEq)]
 pub enum EditOutcome {
-    /// Nouvelle version de la liste.
-    Saved(u64),
-    /// La ligne n'est pas une case ou un champ.
+    /// Nouvelle version de la liste, et la ligne avant / après.
+    Saved { version: u64, before: crate::model::Item, after: crate::model::Item },
+    /// La ligne a changé depuis ce que la personne voyait : rien n'est écrit ; valeur actuelle.
+    Conflict(crate::model::Item),
+    /// La ligne n'est pas une case ou un champ (liste changée entre-temps).
     NotAnItem,
-    Failed(String),
+    Failed(document::SaveFailure, String),
 }
 
 impl Store {
@@ -173,6 +183,26 @@ impl Store {
         Some(out)
     }
 
+    /// Tous les dossiers réels de l'arborescence (racine comprise s'il y en a une), dans
+    /// l'ordre ; bornés en profondeur et en nombre.
+    pub fn all_dirs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![(String::new(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if self.resolve(&dir).is_some_and(|d| d.is_dir()) {
+                out.push(dir.clone());
+            }
+            if depth >= 32 || out.len() >= 2000 {
+                continue;
+            }
+            for e in self.list_dir(&dir).unwrap_or_default().into_iter().filter(|e| e.is_dir) {
+                stack.push((e.path, depth + 1));
+            }
+        }
+        out.sort_by_key(|d| d.to_lowercase());
+        out
+    }
+
     /// Le chemin est-il un dossier de l'arborescence (réel ou virtuel) ?
     pub fn is_dir(&self, rel: &str) -> bool {
         self.list_dir(rel).is_some()
@@ -208,32 +238,48 @@ impl Store {
     }
 
     /// Modifie une case ou un champ (état et/ou note), sous verrou ; écriture atomique.
-    pub fn edit(&self, rel: &str, line: usize, kind: Option<ItemKind>, note: Option<String>) -> EditOutcome {
-        let Some(path) = self.resolve(rel).filter(|_| rel.to_ascii_lowercase().ends_with(".md")) else { return EditOutcome::Failed("path".into()) };
-        let Ok(mut versions) = self.versions.lock() else { return EditOutcome::Failed("lock".into()) };
+    ///
+    /// C'est le serveur qui applique la modification : il relit le fichier, vérifie que la
+    /// ligne vaut toujours ce que la personne voyait (`expect`), puis écrit. Une demande
+    /// déjà appliquée (même valeur) réussit sans rien réécrire : un renvoi après une coupure
+    /// est sans effet.
+    pub fn edit(&self, rel: &str, line: usize, kind: Option<ItemKind>, note: Option<String>, expect: &Expect) -> EditOutcome {
+        let Some(path) = self.resolve(rel).filter(|_| rel.to_ascii_lowercase().ends_with(".md")) else { return EditOutcome::Failed(document::SaveFailure::Missing, "path".into()) };
+        let Ok(mut versions) = self.versions.lock() else { return EditOutcome::Failed(document::SaveFailure::Other, "lock".into()) };
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
-            Err(e) => return EditOutcome::Failed(e.to_string()),
+            Err(e) => return EditOutcome::Failed(document::SaveFailure::of(&e), e.to_string()),
         };
         let mut doc = markdown::parse(&text);
         let Some(item) = doc.item(line).cloned() else { return EditOutcome::NotAnItem };
+        let note = note.map(|n| n.chars().take(2000).collect::<String>());
+        let wanted_kind = kind.filter(|k| std::mem::discriminant(k) == std::mem::discriminant(&item.kind));
+        // Déjà à la valeur demandée (renvoi, ou deux personnes font la même chose) : rien à faire.
+        let already = wanted_kind.is_none_or(|k| k == item.kind) && note.as_ref().is_none_or(|n| crate::markdown::clean_note(n) == item.note);
+        if already {
+            let v = *versions.entry(rel.to_string()).or_insert(0);
+            return EditOutcome::Saved { version: v, before: item.clone(), after: item };
+        }
+        let stale = expect.kind.is_some_and(|k| k != item.kind) || expect.note.as_ref().is_some_and(|n| crate::markdown::clean_note(n) != item.note);
+        if stale {
+            return EditOutcome::Conflict(item);
+        }
         doc.edit_item(line, |it| {
-            if let Some(k) = kind {
-                // Le type de case ne change pas : seulement son état.
-                if std::mem::discriminant(&k) == std::mem::discriminant(&item.kind) {
-                    it.kind = k;
-                }
+            // Le type de case ne change pas : seulement son état.
+            if let Some(k) = wanted_kind {
+                it.kind = k;
             }
             if let Some(n) = note {
-                it.note = n.chars().take(2000).collect();
+                it.note = n;
             }
         });
+        let after = doc.item(line).cloned().unwrap_or_else(|| item.clone());
         if let Err(e) = document::write_atomic(&path, &markdown::write(&doc)) {
-            return EditOutcome::Failed(e.to_string());
+            return EditOutcome::Failed(document::SaveFailure::of(&e), e.to_string());
         }
         let v = versions.entry(rel.to_string()).or_insert(0);
         *v += 1;
-        EditOutcome::Saved(*v)
+        EditOutcome::Saved { version: *v, before: item, after: crate::model::Item { note: crate::markdown::clean_note(&after.note), ..after } }
     }
 
     /// Crée un dossier dans `parent`.
@@ -349,12 +395,13 @@ mod tests {
         let s = store("edit");
         let (doc, v0) = s.read("Clients/ACME/audit.md").unwrap();
         let task = doc.item_indices().next().unwrap();
-        assert_eq!(s.edit("Clients/ACME/audit.md", task, Some(ItemKind::Task(TaskStatus::Done)), Some("vu".into())), EditOutcome::Saved(v0 + 1));
-        // Un choix ne peut pas devenir une tâche (seulement changer d'état).
-        assert_eq!(s.edit("Clients/ACME/audit.md", task, Some(ItemKind::Choice(ChoiceStatus::Ok)), None), EditOutcome::Saved(v0 + 2));
+        let none = Expect::default();
+        assert!(matches!(s.edit("Clients/ACME/audit.md", task, Some(ItemKind::Task(TaskStatus::Done)), Some("vu".into()), &none), EditOutcome::Saved { version, .. } if version == v0 + 1));
+        // Un choix ne peut pas devenir une tâche (seulement changer d'état) : rien ne change.
+        assert!(matches!(s.edit("Clients/ACME/audit.md", task, Some(ItemKind::Choice(ChoiceStatus::Ok)), None, &none), EditOutcome::Saved { version, .. } if version == v0 + 1));
         let text = std::fs::read_to_string(s.root().join("Clients/ACME/audit.md")).unwrap();
         assert!(text.contains("- [Validé] a {vu}"), "{text}");
-        assert_eq!(s.edit("Clients/ACME/audit.md", 0, None, Some("x".into())), EditOutcome::NotAnItem);
+        assert_eq!(s.edit("Clients/ACME/audit.md", 0, None, Some("x".into()), &none), EditOutcome::NotAnItem);
         let _ = std::fs::remove_dir_all(s.root());
     }
 
@@ -388,6 +435,29 @@ mod tests {
         assert_eq!(s.create_dir("Technique", "x"), Err("path".into()));
         assert!(s.list_dir("hors").is_none() && s.list_dir("..").is_none());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn first_change_wins_and_replays_are_harmless() {
+        let s = store("conflict");
+        let rel = "Clients/ACME/audit.md";
+        let task = s.read(rel).unwrap().0.item_indices().next().unwrap();
+        let saw_todo = Expect { kind: Some(ItemKind::Task(TaskStatus::Todo)), note: None };
+        // Alice et Bob voyaient « à faire » ; Alice arrive la première.
+        assert!(matches!(s.edit(rel, task, Some(ItemKind::Task(TaskStatus::Done)), None, &saw_todo), EditOutcome::Saved { .. }));
+        match s.edit(rel, task, Some(ItemKind::Task(TaskStatus::Cancel)), None, &saw_todo) {
+            EditOutcome::Conflict(now) => assert_eq!(now.kind, ItemKind::Task(TaskStatus::Done)),
+            other => panic!("{other:?}"),
+        }
+        // Renvoi de la modification d'Alice (après une coupure) : sans effet, pas un conflit.
+        let v = s.read(rel).unwrap().1;
+        assert!(matches!(s.edit(rel, task, Some(ItemKind::Task(TaskStatus::Done)), None, &saw_todo), EditOutcome::Saved { version, .. } if version == v));
+        // Note : même règle.
+        let saw_empty = Expect { kind: None, note: Some(String::new()) };
+        assert!(matches!(s.edit(rel, task, None, Some("vu".into()), &saw_empty), EditOutcome::Saved { .. }));
+        assert!(matches!(s.edit(rel, task, None, Some("autre".into()), &saw_empty), EditOutcome::Conflict(_)));
+        assert!(std::fs::read_to_string(s.root().join(rel)).unwrap().contains("- [Validé] a {vu}"));
+        let _ = std::fs::remove_dir_all(s.root());
     }
 
     #[test]

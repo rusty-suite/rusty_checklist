@@ -8,6 +8,23 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.6.0] - 2026-12-03
+
+### Ajouté
+- Vue web : **Partager ma liste** depuis sa copie personnelle : elle est déplacée dans le dossier choisi (droit « Créer ») comme liste partagée, remplie à plusieurs.
+- Vue web : **historique** des listes partagées (qui a changé quelle ligne, avant → après, à quelle heure), mis à jour en direct.
+- Vue web : **hors connexion**, les modifications restent gardées sur le poste (« N en attente ») et partent dans l'ordre au retour de la connexion, même après avoir fermé la page.
+- Serveur : **protection des conflits**, le premier arrivé gagne. Chaque modification porte la valeur vue avant ; si quelqu'un a changé la ligne entre-temps, elle est refusée et la page montre qui est passé avant et sa valeur. Un renvoi (après une coupure) est sans effet.
+- Vue web : indicateur d'enregistrement (« Enregistrement… », « Enregistré · heure », « Non enregistré ») et raison en clair quand un enregistrement échoue (fichier utilisé par un autre programme, écriture refusée, liste supprimée ou changée, disque plein, session expirée, droit manquant).
+
+### Modifié
+- Les **modèles ne sont plus jamais modifiés** depuis le web : les remplir crée toujours la copie personnelle, même avec « Modifier les modèles ».
+- **Partager** un modèle crée une nouvelle liste partagée (nom choisi) à côté du modèle, au lieu de transformer le modèle lui-même.
+- Le bandeau d'état remplace l'icône ⚠ sans explication.
+
+### Corrigé
+- Enregistrement fiable : un fichier verrouillé un instant (synchronisation OneDrive, antivirus) est réessayé côté serveur et côté page ; une note en cours de frappe est envoyée en quittant le champ ou la page.
+
 ## [0.5.0] - 2026-12-03
 
 ### Ajouté
