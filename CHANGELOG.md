@@ -8,6 +8,23 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Mode Texte** (sélecteur Remplir / Éditer / Texte) : le Markdown de la checklist écrit directement, coloré aux couleurs de la charte (titres, cases à la couleur de leur état, notes, lignes non imprimées, code), avec des boutons pour insérer titre, section, tâche, OK / Pas OK, champ, note ou « non imprimée » au curseur.
+- Serveur : **droits** Lire, Utiliser, Collaborer, Créer, Modifier les modèles, Gérer (chacun comprend les précédents), avec une légende dans la page Serveur.
+- Serveur : **modèles et listes partagées**. Utiliser un modèle en fait une copie personnelle (l'original ne change pas) ; une liste partagée se remplit à plusieurs, en direct ; partager une liste ou en refaire un modèle demande « Modifier les modèles ».
+- Serveur : **espace personnel** pour chaque compte (« Mes listes » sur le web), invisible des autres.
+- Serveur : **plusieurs dossiers partagés** (ou lecteurs entiers), chacun placé où l'on veut dans l'arborescence vue par les utilisateurs (dossiers virtuels), par glisser-déposer depuis l'Explorateur, avec un aperçu.
+- Vue web : dossiers et listes en cartes distinctes (icônes, badges Modèle / Liste partagée / Ma copie), fil d'Ariane.
+
+### Modifié
+- Connexion web reconnue des gestionnaires de mots de passe (champs « username » et « password », autocomplete, étiquettes liées ; le nom reste rempli après un échec).
+- Les anciens droits (Remplir, Modifier) et l'ancien dossier unique sont repris automatiquement.
+
+### Corrigé
+- Page Serveur : nom de machine, le tiret « - » peut de nouveau être tapé.
+- Page Serveur : contenu dans une colonne de largeur lisible.
+- Tests réseau limités à ce poste : plus de fenêtre du pare-feu pendant la compilation.
+
 ## [0.4.0] - 2026-12-03
 
 ### Ajouté
