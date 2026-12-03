@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.11.0] - 2026-12-03
+
 ### Ajouté
 - Page **Comptes** à part (comptes, groupes, droits), avec l'espace personnel de chaque compte (nombre de listes, ouvrir le dossier).
 - **Suppression d'un compte** : ses listes partagées sont transmises à la première personne invitée (sinon un membre d'un groupe invité) ; son espace personnel peut être exporté puis supprimé ; un mot aléatoire est à recopier pour valider.
