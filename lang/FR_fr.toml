@@ -7,6 +7,7 @@ description = "Remplissez des checklists Markdown : statuts, notes, champs, prog
 [nav]
 lists = "Checklists"
 remote = "Serveurs"
+accounts = "Comptes"
 recent = "Récents"
 templates = "Modèles"
 server = "Serveur"
@@ -34,6 +35,10 @@ closed_title = "Liste fermée"
 closed_text = "{name} : vous n'avez plus accès à cette liste, ou elle a été supprimée."
 conflict = "Modifié par quelqu'un d'autre"
 tab_note = "Liste d'un serveur : les modifications partent automatiquement"
+
+[accounts_page]
+title = "Comptes et droits"
+intro = "Créez les comptes des personnes qui utilisent le serveur, réunissez-les en groupes et donnez à chacun des droits par dossier. Les changements s'appliquent tout de suite, même serveur en marche."
 
 [templates]
 title = "Modèles"

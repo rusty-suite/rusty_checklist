@@ -119,6 +119,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.save_settings();
     }
 
+}
+
+/// Page « Comptes » : comptes, groupes et droits par dossier, à part de la page Serveur.
+pub fn accounts_page(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    ui.label(Text::Title.rich(lang.t("accounts_page.title")).color(tk::TEXT_PRIMARY));
+    ui.label(Text::Body.rich(lang.t("accounts_page.intro")).color(tk::TEXT_SECONDARY));
     accounts(app, ui);
 }
 

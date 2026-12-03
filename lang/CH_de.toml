@@ -7,6 +7,7 @@ description = "Markdown-Checklisten ausfüllen: Status, Notizen, Felder, Fortsch
 [nav]
 lists = "Checklisten"
 remote = "Server"
+accounts = "Konten"
 recent = "Zuletzt geöffnet"
 templates = "Vorlagen"
 server = "Server"
@@ -34,6 +35,10 @@ closed_title = "Liste geschlossen"
 closed_text = "{name}: Sie haben keinen Zugriff mehr auf diese Liste, oder sie wurde gelöscht."
 conflict = "Von jemand anderem geändert"
 tab_note = "Liste eines Servers: Änderungen werden automatisch gesendet"
+
+[accounts_page]
+title = "Konten und Rechte"
+intro = "Erstellen Sie die Konten der Personen, die den Server nutzen, fassen Sie sie in Gruppen zusammen und vergeben Sie Rechte pro Ordner. Änderungen gelten sofort, auch bei laufendem Server."
 
 [templates]
 title = "Vorlagen"

@@ -7,6 +7,7 @@ description = "Fill in Markdown checklists: statuses, notes, fields, progress an
 [nav]
 lists = "Checklists"
 remote = "Servers"
+accounts = "Accounts"
 recent = "Recent"
 templates = "Templates"
 server = "Server"
@@ -34,6 +35,10 @@ closed_title = "List closed"
 closed_text = "{name}: you no longer have access to this list, or it was deleted."
 conflict = "Changed by someone else"
 tab_note = "List of a server: changes are sent automatically"
+
+[accounts_page]
+title = "Accounts and rights"
+intro = "Create the accounts of the people who use the server, gather them in groups, and give each one rights per folder. Changes apply immediately, even while the server runs."
 
 [templates]
 title = "Templates"
