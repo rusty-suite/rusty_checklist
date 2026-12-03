@@ -67,6 +67,17 @@ impl History {
         std::fs::read_to_string(file).map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()).unwrap_or_default()
     }
 
+    /// Liste déplacée : son historique la suit.
+    pub fn rename(&self, old: &str, new: &str) {
+        let Ok(_guard) = self.lock.lock() else { return };
+        let (from, to) = (self.file(old), self.file(new));
+        if from.is_file() && !to.exists() {
+            if let Err(e) = std::fs::rename(&from, &to) {
+                log::warn!("Historique non déplacé : {e}");
+            }
+        }
+    }
+
     /// Dernières entrées de `path`, la plus récente d'abord.
     pub fn recent(&self, path: &str, limit: usize) -> Vec<Entry> {
         let mut all = Self::read_file(&self.file(path));

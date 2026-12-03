@@ -221,6 +221,32 @@ impl Store {
         out
     }
 
+    /// Le chemin est-il la place d'un dossier monté (ou un dossier virtuel au-dessus) ? Ces
+    /// dossiers-là ne se suppriment pas depuis le web (ils se règlent dans le programme).
+    pub fn is_mount_point(&self, rel: &str) -> bool {
+        let Some(parts) = segments(rel) else { return false };
+        self.mounts.iter().any(|(at, _)| at.starts_with(&parts))
+    }
+
+    /// Met une liste ou un dossier à la corbeille du serveur (`trash`) au lieu de le
+    /// supprimer : un administrateur peut encore le récupérer. Renvoie le chemin dans la corbeille.
+    pub fn move_to_trash(&self, rel: &str, trash: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        let src = self.resolve(rel).filter(|p| p.exists()).ok_or("path")?;
+        if rel.is_empty() || self.is_mount_point(rel) {
+            return Err("mount".into());
+        }
+        std::fs::create_dir_all(trash).map_err(|e| e.to_string())?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let name = rel.replace('/', "__");
+        let dest = trash.join(format!("{stamp}-{name}"));
+        // Même disque : simple déplacement ; sinon copie puis suppression.
+        if std::fs::rename(&src, &dest).is_err() {
+            copy_all(&src, &dest).map_err(|e| e.to_string())?;
+            if src.is_dir() { std::fs::remove_dir_all(&src) } else { std::fs::remove_file(&src) }.map_err(|e| e.to_string())?;
+        }
+        Ok(dest)
+    }
+
     /// Le chemin est-il un dossier de l'arborescence (réel ou virtuel) ?
     pub fn is_dir(&self, rel: &str) -> bool {
         self.list_dir(rel).is_some()
@@ -377,6 +403,22 @@ impl Store {
     }
 }
 
+/// Copie un fichier ou un dossier entier (liens symboliques ignorés).
+fn copy_all(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dest)?;
+        for e in std::fs::read_dir(src)?.flatten() {
+            if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+                continue;
+            }
+            copy_all(&e.path(), &dest.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(src, dest).map(|_| ())
+    }
+}
+
 fn join(parent: &str, name: &str) -> String {
     let p = segments(parent).unwrap_or_default().join("/");
     if p.is_empty() {
@@ -515,6 +557,22 @@ mod tests {
         assert_eq!(s.replace_text(rel, &base, "# Autre\n"), ReplaceOutcome::Conflict);
         assert!(s.read_text(rel).unwrap().starts_with("# Audit v2"));
         assert!(matches!(s.replace_text("../x.md", &base, "x"), ReplaceOutcome::Failed(_)));
+        let _ = std::fs::remove_dir_all(s.root());
+    }
+
+    #[test]
+    fn trash_keeps_what_is_deleted_and_protects_mounts() {
+        let s = store("trash");
+        let trash = s.root().with_extension("trash");
+        let _ = std::fs::remove_dir_all(&trash);
+        let dest = s.move_to_trash("Clients/ACME/audit.md", &trash).unwrap();
+        assert!(dest.is_file() && s.read("Clients/ACME/audit.md").is_none());
+        let dir = s.move_to_trash("Clients/ACME", &trash).unwrap();
+        assert!(dir.is_dir() && !s.is_dir("Clients/ACME"));
+        assert!(s.move_to_trash("", &trash).is_err(), "la racine ne part jamais");
+        assert!(s.is_mount_point("") && !s.is_mount_point("Clients"));
+        assert!(s.move_to_trash("absent.md", &trash).is_err());
+        let _ = std::fs::remove_dir_all(&trash);
         let _ = std::fs::remove_dir_all(s.root());
     }
 

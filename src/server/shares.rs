@@ -101,6 +101,46 @@ impl Shares {
         gone.len()
     }
 
+    /// Toutes les listes partagées.
+    pub fn paths(&self) -> Vec<String> {
+        self.shared.iter().cloned().collect()
+    }
+
+    /// Modèles d'origine cités par les partages.
+    pub fn sources(&self) -> Vec<String> {
+        self.audience.values().map(|a| a.source.clone()).filter(|s| !s.is_empty()).collect()
+    }
+
+    /// Dossier ou liste déplacé : les listes partagées dessous changent de chemin (avec leur
+    /// partage), ainsi que les modèles d'origine cités. Renvoie (ancien, nouveau) des listes.
+    pub fn rebase(&mut self, old: &str, new: &str) -> Vec<(String, String)> {
+        use super::reconcile::rebase;
+        let moved: Vec<(String, String)> = self.shared.iter().filter_map(|p| rebase(p, old, new).map(|n| (p.clone(), n))).collect();
+        for (o, n) in &moved {
+            self.shared.remove(o);
+            self.shared.insert(n.clone());
+            if let Some(a) = self.audience.remove(o) {
+                self.audience.insert(n.clone(), a);
+            }
+        }
+        for a in self.audience.values_mut() {
+            if let Some(n) = rebase(&a.source, old, new) {
+                a.source = n;
+            }
+        }
+        moved
+    }
+
+    /// Modèle d'origine retrouvé ailleurs (`new`) ou disparu (`new` vide).
+    pub fn set_source(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        for a in self.audience.values_mut().filter(|a| a.source == old) {
+            a.source = new.to_string();
+            changed = true;
+        }
+        changed
+    }
+
     /// Listes partagées nommément avec ce compte (pour « Partagées avec moi »).
     pub fn shared_with(&self, account: &str, groups_of_account: &[String]) -> Vec<String> {
         self.shared

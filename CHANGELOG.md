@@ -8,6 +8,21 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.11.0] - 2026-12-03
+
+### Ajouté
+- Page **Comptes** à part (comptes, groupes, droits), avec l'espace personnel de chaque compte (nombre de listes, ouvrir le dossier).
+- **Suppression d'un compte** : ses listes partagées sont transmises à la première personne invitée (sinon un membre d'un groupe invité) ; son espace personnel peut être exporté puis supprimé ; un mot aléatoire est à recopier pour valider.
+- Vue web : **renommer** sa liste ou une liste partagée ; **propriétaire** affiché ; **supprimer** (deux temps, vers la corbeille du serveur) sa liste, une liste partagée, un modèle ou un dossier selon les droits.
+- Vue web : **créateur de modèles** (« Nouveau modèle » ouvre l'éditeur, boutons d'insertion) ; **importer** un modèle ou sa liste (.md) ; **exporter** en Markdown ou en rapport HTML (à imprimer ou enregistrer en PDF).
+- Vue web : **logo** (en-tête, connexion, icône d'onglet) et animation d'ouverture.
+- Serveur : **fichiers déplacés sur le disque** (hors du programme), les chemins des droits, des partages, de l'historique et des listes personnelles suivent seuls.
+
+### Modifié
+- « Inviter… » : choix des personnes et groupes dans une liste avec recherche.
+- « Mes listes » montre toutes ses listes, en cours ou partagées par soi, puis celles où l'on est invité.
+- « Qui a accès » ne montre plus un administrateur qui n'a accès que par son rôle.
+
 ## [0.10.0] - 2026-12-03
 
 ### Ajouté

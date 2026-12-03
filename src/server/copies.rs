@@ -45,6 +45,9 @@ impl Copies {
 
     /// Copie existante d'un modèle (dont le fichier existe encore).
     pub fn of_source(&self, dir: &Path, source: &str) -> Option<String> {
+        if source.is_empty() {
+            return None;
+        }
         self.copies.iter().find(|(f, c)| c.source == source && dir.join(f).is_file()).map(|(f, _)| f.clone())
     }
 
@@ -68,6 +71,48 @@ impl Copies {
     /// du fichier sans extension).
     pub fn display_name(&self, file: &str) -> String {
         self.copies.get(file).map(|c| c.name.clone()).unwrap_or_else(|| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string())
+    }
+
+    /// Modèles d'origine cités par les copies.
+    pub fn sources(&self) -> Vec<String> {
+        self.copies.values().map(|c| c.source.clone()).filter(|s| !s.is_empty()).collect()
+    }
+
+    /// Dossier ou liste déplacé : modèles d'origine et listes partagées cités suivent.
+    pub fn rebase(&mut self, old: &str, new: &str) -> bool {
+        use super::reconcile::rebase;
+        let mut changed = false;
+        for c in self.copies.values_mut() {
+            if let Some(n) = rebase(&c.source, old, new) {
+                c.source = n;
+                changed = true;
+            }
+            if let Some(n) = c.shared.as_deref().and_then(|s| rebase(s, old, new)) {
+                c.shared = Some(n);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Modèle d'origine retrouvé ailleurs (`new`) ou disparu (`new` vide : lien oublié).
+    pub fn set_source(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        for c in self.copies.values_mut().filter(|c| c.source == old) {
+            c.source = new.to_string();
+            changed = true;
+        }
+        changed
+    }
+
+    /// Renomme une liste de l'espace personnel (copie d'un modèle ou liste créée).
+    pub fn set_name(&mut self, file: &str, name: &str) {
+        match self.copies.get_mut(file) {
+            Some(c) => c.name = name.to_string(),
+            None => {
+                self.copies.insert(file.to_string(), CopyInfo { source: String::new(), name: name.to_string(), shared: None });
+            }
+        }
     }
 
     pub fn add(&mut self, file: &str, info: CopyInfo) {
@@ -112,6 +157,12 @@ mod tests {
         assert_eq!(c.of_source(&dir, "Clients/visite.md"), Some(file.clone()));
         assert_eq!(c.display_name(&file), "visite");
         assert_eq!(c.display_name("notes perso.md"), "notes perso");
+        // Renommer : la copie garde son modèle ; une liste créée reçoit un nom affiché.
+        c.set_name(&file, "Visite ACME");
+        assert_eq!((c.display_name(&file).as_str(), c.of_source(&dir, "Clients/visite.md")), ("Visite ACME", Some(file.clone())));
+        c.set_name("notes perso.md", "Mes notes");
+        assert_eq!(c.display_name("notes perso.md"), "Mes notes");
+        assert_eq!(c.of_source(&dir, ""), None);
         c.save(&dir).unwrap();
         let back = Copies::load(&dir);
         assert_eq!(back.info(&file).unwrap().source, "Clients/visite.md");
