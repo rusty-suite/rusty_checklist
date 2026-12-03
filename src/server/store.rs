@@ -203,6 +203,24 @@ impl Store {
         out
     }
 
+    /// Tous les dossiers de l'arborescence montrée aux utilisateurs, réels **et virtuels**
+    /// (racine `""` comprise), dans l'ordre : ce sont les cibles possibles d'un droit.
+    pub fn tree_dirs(&self) -> Vec<String> {
+        let mut out = vec![String::new()];
+        let mut stack = vec![(String::new(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if depth >= 16 || out.len() >= 2000 {
+                continue;
+            }
+            for e in self.list_dir(&dir).unwrap_or_default().into_iter().filter(|e| e.is_dir) {
+                out.push(e.path.clone());
+                stack.push((e.path, depth + 1));
+            }
+        }
+        out.sort_by_key(|d| d.to_lowercase());
+        out
+    }
+
     /// Le chemin est-il un dossier de l'arborescence (réel ou virtuel) ?
     pub fn is_dir(&self, rel: &str) -> bool {
         self.list_dir(rel).is_some()
@@ -431,6 +449,8 @@ mod tests {
         assert!(s.read("Clients/ACME/visite.md").is_some());
         assert!(s.read("Clients/cache.md").is_none());
         assert_eq!(s.all_lists(&|_| true).len(), 2);
+        // Dossiers proposés pour les droits : réels et virtuels, racine comprise.
+        assert_eq!(s.tree_dirs(), ["", "Clients", "Clients/ACME", "Commun", "Technique", "Technique/Audits"]);
         // Rien de créé dans un dossier virtuel ; montage invalide ignoré.
         assert_eq!(s.create_dir("Technique", "x"), Err("path".into()));
         assert!(s.list_dir("hors").is_none() && s.list_dir("..").is_none());

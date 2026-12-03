@@ -3,7 +3,7 @@
 //! Les comptes et les droits s'appliquent tout de suite au serveur en marche.
 
 use crate::app::App;
-use crate::server::accounts::{valid_name, Group, Right};
+use crate::server::accounts::{valid_name, Group, Right, Source};
 use crate::server::store::Mount;
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 
@@ -13,11 +13,17 @@ pub struct ServerForm {
     pub new_name: String,
     pub new_password: String,
     pub new_admin: bool,
-    pub selected: Option<String>,
-    pub rule_folder: String,
-    pub rule_right: usize,
     pub new_group: String,
     pub domains: Option<String>,
+    /// Nouveau mot de passe saisi, par compte.
+    pub passwords: std::collections::HashMap<String, String>,
+    /// Nouveau nom saisi, par groupe.
+    pub renames: std::collections::HashMap<String, String>,
+    /// Ajout d'un droit, par éditeur : (dossier choisi, droit choisi).
+    pub rule_inputs: std::collections::HashMap<String, (usize, usize)>,
+    /// Dossiers de l'arborescence du serveur proposés dans les listes, et quand ils ont été lus.
+    pub folders: Vec<String>,
+    pub folders_at: f64,
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -318,39 +324,104 @@ fn machine_input(text: &str) -> String {
     }).collect()
 }
 
-/// Comptes, groupes et droits par dossier.
+/// Comptes et groupes. Un compte a des **droits propres** (dossier → droit) et peut être
+/// **membre de groupes** qui lui donnent les leurs ; le résumé montre le droit effectif de
+/// chaque dossier et d'où il vient. Un groupe se gère aussi de son côté (droits, membres).
 fn accounts(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     ui.add_space(tk::SPACE_3);
     ui.label(Text::Overline.rich(lang.t("server.accounts")).color(tk::TEXT_SECONDARY));
+    ui.label(Text::Caption.rich(lang.t("server.accounts_help")).color(tk::TEXT_SECONDARY));
     rights_legend(ui, &lang);
     let right_labels: Vec<String> = Right::ALL.iter().map(|r| lang.t(r.key())).collect();
+    // Dossiers proposés dans les listes de choix : l'arborescence du serveur (relue au plus
+    // toutes les 10 s), plus les dossiers déjà cités par des droits.
+    let now = ui.input(|i| i.time);
+    if app.server_form.folders.is_empty() || now - app.server_form.folders_at > 10.0 {
+        let mut s = app.settings.server.clone();
+        s.migrate();
+        app.server_form.folders = crate::server::store::Store::with_mounts(&s.valid_mounts()).tree_dirs();
+        app.server_form.folders_at = now;
+    }
     let mut save = false;
     let mut error: Option<String> = None;
     {
         let Ok(mut acc) = app.accounts.write() else { return };
         let form = &mut app.server_form;
+        let mut folders = form.folders.clone();
+        for f in acc.accounts.iter().flat_map(|a| a.rights.keys()).chain(acc.groups.iter().flat_map(|g| g.rights.keys())) {
+            let f = crate::server::accounts::norm_folder(f);
+            if !folders.contains(&f) {
+                folders.push(f);
+            }
+        }
+        folders.sort_by_key(|f| f.to_lowercase());
+        let group_names: Vec<String> = acc.groups.iter().map(|g| g.name.clone()).collect();
+
+        // ── Comptes ───────────────────────────────────────────────────────────
         ui_kit::card(ui, |ui| {
             if acc.accounts.is_empty() {
                 ui_kit::banner(ui, Tone::Info, &lang.t("server.no_account"), None);
             }
             let mut delete = None;
-            for a in &acc.accounts {
-                ui.horizontal(|ui| {
-                    let selected = form.selected.as_deref() == Some(a.name.as_str());
-                    if ui.selectable_label(selected, Text::BodyStrong.rich(&a.name)).clicked() {
-                        form.selected = if selected { None } else { Some(a.name.clone()) };
-                    }
-                    if a.admin {
-                        ui.label(Text::Caption.rich(lang.t("server.admin")).color(tk::ACCENT_RUST));
-                    }
-                    let summary: Vec<String> = a.rights.iter().map(|(f, r)| format!("{} : {}", if f.is_empty() { "/" } else { f }, lang.t(r.key()))).collect();
-                    ui.label(Text::Caption.rich(summary.join(" · ")).color(tk::TEXT_MUTED));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui_kit::icon_button(ui, ui_kit::icons::phosphor::TRASH, &lang.t("server.delete")).clicked() {
-                            delete = Some(a.name.clone());
+            let names: Vec<String> = acc.accounts.iter().map(|a| a.name.clone()).collect();
+            for name in &names {
+                let effective = acc.effective(name);
+                let Some(a) = acc.accounts.iter_mut().find(|a| &a.name == name) else { continue };
+                let mut title = a.name.clone();
+                if a.admin {
+                    title.push_str(&format!(" · {}", lang.t("server.admin")));
+                }
+                if !a.groups.is_empty() {
+                    title.push_str(&format!(" · {}", a.groups.join(", ")));
+                }
+                egui::CollapsingHeader::new(Text::BodyStrong.rich(title)).id_salt(("acc", name.as_str())).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        save |= ui.checkbox(&mut a.admin, lang.t("server.admin")).changed();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui_kit::button(ui, &lang.t("server.delete"), ButtonKind::Quiet).clicked() {
+                                delete = Some(name.clone());
+                            }
+                        });
+                    });
+                    // Nouveau mot de passe (le champ est propre à ce compte).
+                    ui.horizontal(|ui| {
+                        let pw = form.passwords.entry(name.clone()).or_default();
+                        ui_kit::password_field(ui, pw, None, Some(&lang.t("server.new_password")));
+                        if ui_kit::button(ui, &lang.t("server.change_password"), ButtonKind::Secondary).clicked() {
+                            match rusty_server::auth::hash_password(pw) {
+                                Ok(h) if pw.chars().count() >= rusty_server::auth::MIN_PASSWORD => {
+                                    a.password_hash = h;
+                                    pw.clear();
+                                    save = true;
+                                }
+                                _ => error = Some(lang.t("server.error_password")),
+                            }
                         }
                     });
+                    if a.admin {
+                        ui.label(Text::Caption.rich(lang.t("server.admin_all")).color(tk::ACCENT_RUST));
+                    }
+                    ui.label(Text::LabelStrong.rich(lang.t("server.own_rights")).color(tk::TEXT_PRIMARY));
+                    rules_editor(ui, &format!("acc:{name}"), &mut a.rights, form, &folders, &right_labels, &lang, &mut save);
+                    ui.label(Text::LabelStrong.rich(lang.t("server.member_of")).color(tk::TEXT_PRIMARY));
+                    if group_names.is_empty() {
+                        ui.label(Text::Caption.rich(lang.t("server.no_group_yet")).color(tk::TEXT_MUTED));
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            for g in &group_names {
+                                let mut member = a.groups.iter().any(|x| x.eq_ignore_ascii_case(g));
+                                if ui.checkbox(&mut member, g).changed() {
+                                    a.groups.retain(|x| !x.eq_ignore_ascii_case(g));
+                                    if member {
+                                        a.groups.push(g.clone());
+                                    }
+                                    save = true;
+                                }
+                            }
+                        });
+                    }
+                    effective_rights(ui, &effective, &lang);
                 });
             }
             if let Some(name) = delete {
@@ -358,79 +429,103 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
                 save = true;
             }
             ui_kit::row_separator(ui);
-            // Nouveau compte (ou nouveau mot de passe d'un compte existant).
+            // Nouveau compte.
+            ui.label(Text::LabelStrong.rich(lang.t("server.add_account")).color(tk::TEXT_PRIMARY));
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut form.new_name).desired_width(140.0).hint_text(lang.t("web.user")).char_limit(64));
                 ui_kit::password_field(ui, &mut form.new_password, None, Some(&lang.t("web.password")));
                 ui.checkbox(&mut form.new_admin, lang.t("server.admin"));
                 if ui_kit::button(ui, &lang.t("server.add_account"), ButtonKind::Primary).clicked() {
-                    match acc.set_password(form.new_name.trim(), &form.new_password) {
-                        Ok(()) => {
-                            if let Some(a) = acc.accounts.iter_mut().find(|a| a.name.eq_ignore_ascii_case(form.new_name.trim())) {
-                                a.admin = form.new_admin;
+                    let name = form.new_name.trim().to_string();
+                    if acc.find(&name).is_some() {
+                        error = Some(lang.t("server.error_exists"));
+                    } else {
+                        match acc.set_password(&name, &form.new_password) {
+                            Ok(()) => {
+                                if let Some(a) = acc.accounts.iter_mut().find(|a| a.name == name) {
+                                    a.admin = form.new_admin;
+                                }
+                                form.new_name.clear();
+                                form.new_password.clear();
+                                save = true;
                             }
-                            form.new_name.clear();
-                            form.new_password.clear();
-                            save = true;
+                            Err(e) => error = Some(lang.t(&format!("server.error_{e}"))),
                         }
-                        Err(e) => error = Some(lang.t(&format!("server.error_{e}"))),
                     }
                 }
             });
-            // Droits du compte choisi.
-            if let Some(name) = form.selected.clone() {
-                ui_kit::row_separator(ui);
-                ui.label(Text::LabelStrong.rich(lang.tf("server.rights_of", &[("name", &name)])).color(tk::TEXT_PRIMARY));
-                let groups: Vec<String> = acc.groups.iter().map(|g| g.name.clone()).collect();
-                if let Some(a) = acc.accounts.iter_mut().find(|a| a.name == name) {
-                    rules_editor(ui, &mut a.rights, form, &right_labels, &lang, &mut save);
-                    if !groups.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(Text::Label.rich(lang.t("server.groups")).color(tk::TEXT_SECONDARY));
-                            for g in &groups {
-                                let mut member = a.groups.iter().any(|x| x == g);
-                                if ui.checkbox(&mut member, g).changed() {
-                                    if member {
-                                        a.groups.push(g.clone());
-                                    } else {
-                                        a.groups.retain(|x| x != g);
-                                    }
-                                    save = true;
-                                }
-                            }
-                        });
-                    }
-                }
-            }
         });
 
         // ── Groupes ───────────────────────────────────────────────────────────
         ui.add_space(tk::SPACE_3);
         ui.label(Text::Overline.rich(lang.t("server.groups")).color(tk::TEXT_SECONDARY));
+        ui.label(Text::Caption.rich(lang.t("server.groups_help")).color(tk::TEXT_SECONDARY));
         ui_kit::card(ui, |ui| {
-            let mut delete = None;
-            for (i, g) in acc.groups.iter_mut().enumerate() {
-                egui::CollapsingHeader::new(Text::BodyStrong.rich(&g.name)).id_salt(("grp", i)).show(ui, |ui| {
-                    rules_editor(ui, &mut g.rights, form, &right_labels, &lang, &mut save);
-                    if ui_kit::button(ui, &lang.t("server.delete"), ButtonKind::Quiet).clicked() {
-                        delete = Some(i);
+            let account_names: Vec<String> = acc.accounts.iter().map(|a| a.name.clone()).collect();
+            let (mut delete, mut rename, mut membership) = (None, None, Vec::new());
+            for g in &group_names {
+                let members: Vec<String> = acc.accounts.iter().filter(|a| a.groups.iter().any(|x| x.eq_ignore_ascii_case(g))).map(|a| a.name.clone()).collect();
+                let title = format!("{g} · {}", lang.tf("server.members_count", &[("n", &members.len().to_string())]));
+                let Some(group) = acc.groups.iter_mut().find(|x| &x.name == g) else { continue };
+                egui::CollapsingHeader::new(Text::BodyStrong.rich(title)).id_salt(("grp", g.as_str())).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let field = form.renames.entry(g.clone()).or_insert_with(|| g.clone());
+                        ui.add(egui::TextEdit::singleline(field).desired_width(160.0).char_limit(64));
+                        if ui_kit::button(ui, &lang.t("server.rename"), ButtonKind::Secondary).clicked() && field.trim() != g {
+                            rename = Some((g.clone(), field.trim().to_string()));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui_kit::button(ui, &lang.t("server.delete"), ButtonKind::Quiet).clicked() {
+                                delete = Some(g.clone());
+                            }
+                        });
+                    });
+                    ui.label(Text::LabelStrong.rich(lang.t("server.group_rights")).color(tk::TEXT_PRIMARY));
+                    rules_editor(ui, &format!("grp:{g}"), &mut group.rights, form, &folders, &right_labels, &lang, &mut save);
+                    ui.label(Text::LabelStrong.rich(lang.t("server.members")).color(tk::TEXT_PRIMARY));
+                    if account_names.is_empty() {
+                        ui.label(Text::Caption.rich(lang.t("server.no_account")).color(tk::TEXT_MUTED));
                     }
+                    ui.horizontal_wrapped(|ui| {
+                        for name in &account_names {
+                            let mut member = members.contains(name);
+                            if ui.checkbox(&mut member, name).changed() {
+                                membership.push((name.clone(), g.clone(), member));
+                            }
+                        }
+                    });
                 });
             }
-            if let Some(i) = delete {
-                acc.groups.remove(i);
+            for (name, g, member) in membership {
+                acc.set_member(&name, &g, member);
                 save = true;
             }
+            if let Some(g) = delete {
+                acc.remove_group(&g);
+                save = true;
+            }
+            if let Some((old, new)) = rename {
+                match acc.rename_group(&old, &new) {
+                    Ok(()) => {
+                        form.renames.remove(&old);
+                        save = true;
+                    }
+                    Err(e) => error = Some(lang.t(&format!("server.error_{e}"))),
+                }
+            }
+            ui_kit::row_separator(ui);
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut form.new_group).desired_width(160.0).hint_text(lang.t("server.group_name")).char_limit(64));
                 if ui_kit::button(ui, &lang.t("server.add_group"), ButtonKind::Secondary).clicked() {
                     let name = form.new_group.trim().to_string();
-                    if valid_name(&name) && !acc.groups.iter().any(|g| g.name.eq_ignore_ascii_case(&name)) {
+                    if !valid_name(&name) {
+                        error = Some(lang.t("server.error_name"));
+                    } else if acc.groups.iter().any(|g| g.name.eq_ignore_ascii_case(&name)) {
+                        error = Some(lang.t("server.error_exists"));
+                    } else {
                         acc.groups.push(Group { name, rights: Default::default() });
                         form.new_group.clear();
                         save = true;
-                    } else {
-                        error = Some(lang.t("server.error_name"));
                     }
                 }
             });
@@ -444,6 +539,28 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
     if let Some(e) = error {
         app.toasts.push(Tone::Error, lang.t("server.error"), e);
     }
+}
+
+/// Droits effectifs d'un compte : dossier, droit, et d'où il vient.
+fn effective_rights(ui: &mut egui::Ui, effective: &[(String, Right, Source)], lang: &crate::lang::Lang) {
+    ui.label(Text::LabelStrong.rich(lang.t("server.effective")).color(tk::TEXT_PRIMARY));
+    if effective.is_empty() {
+        ui.label(Text::Caption.rich(lang.t("server.effective_none")).color(tk::TEXT_MUTED));
+        return;
+    }
+    egui::Grid::new(ui.next_auto_id()).num_columns(3).spacing([tk::SPACE_3, tk::SPACE_1]).show(ui, |ui| {
+        for (folder, right, source) in effective {
+            ui.label(Text::Mono.rich(if folder.is_empty() { "/".to_string() } else { folder.clone() }).color(tk::TEXT_PRIMARY));
+            ui.label(Text::Label.rich(lang.t(right.key())).color(tk::ACCENT_TEAL_TEXT));
+            let from = match source {
+                Source::Admin => lang.t("server.from_admin"),
+                Source::Account => lang.t("server.from_account"),
+                Source::Group(g) => lang.tf("server.from_group", &[("group", g)]),
+            };
+            ui.label(Text::Caption.rich(from).color(tk::TEXT_SECONDARY));
+            ui.end_row();
+        }
+    });
 }
 
 /// Ce que permet chaque droit (chaque niveau comprend les précédents).
@@ -460,14 +577,20 @@ fn rights_legend(ui: &mut egui::Ui, lang: &crate::lang::Lang) {
     });
 }
 
-/// Liste « dossier → droit » avec ajout et suppression.
-fn rules_editor(ui: &mut egui::Ui, rights: &mut std::collections::BTreeMap<String, Right>, form: &mut ServerForm, labels: &[String], lang: &crate::lang::Lang, save: &mut bool) {
+/// Liste « dossier → droit » avec ajout (dossier choisi dans la liste des dossiers
+/// disponibles) et suppression. `key` sépare les saisies de chaque éditeur.
+#[allow(clippy::too_many_arguments)]
+fn rules_editor(ui: &mut egui::Ui, key: &str, rights: &mut std::collections::BTreeMap<String, Right>, form: &mut ServerForm, folders: &[String], labels: &[String], lang: &crate::lang::Lang, save: &mut bool) {
     let mut remove = None;
+    if rights.is_empty() {
+        ui.label(Text::Caption.rich(lang.t("server.no_rule")).color(tk::TEXT_MUTED));
+    }
     for (folder, r) in rights.iter_mut() {
         ui.horizontal(|ui| {
+            ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::FOLDER, 15.0).color(tk::ACCENT_RUST));
             ui.label(Text::Mono.rich(if folder.is_empty() { "/".to_string() } else { folder.clone() }).color(tk::TEXT_PRIMARY));
             let mut idx = Right::ALL.iter().position(|x| x == r).unwrap_or(0);
-            if ui_kit::select(ui, ("rule", folder.as_str()), &mut idx, labels) {
+            if ui_kit::select(ui, ("rule", key, folder.as_str()), &mut idx, labels) {
                 *r = Right::ALL[idx];
                 *save = true;
             }
@@ -480,17 +603,24 @@ fn rules_editor(ui: &mut egui::Ui, rights: &mut std::collections::BTreeMap<Strin
         rights.remove(&f);
         *save = true;
     }
+    // Nouveau droit : dossier pris dans la liste des dossiers disponibles (pas encore cités).
+    let free: Vec<&String> = folders.iter().filter(|f| !rights.contains_key(*f)).collect();
+    if free.is_empty() {
+        return;
+    }
+    let (sel, right) = form.rule_inputs.entry(key.to_string()).or_insert((0, 0));
+    *sel = (*sel).min(free.len() - 1);
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut form.rule_folder).desired_width(180.0).hint_text(lang.t("server.folder_hint")));
-        ui_kit::select(ui, "rule_new", &mut form.rule_right, labels);
-        if ui_kit::button(ui, &lang.t("server.add_rule"), ButtonKind::Secondary).clicked() {
-            let folder = crate::server::accounts::norm_folder(&form.rule_folder);
-            // Chemin de dossier sûr (ou racine) : le même contrôle que pour le navigateur.
-            if folder.is_empty() || crate::server::store::segments(&folder).is_some() {
-                rights.insert(folder, Right::ALL[form.rule_right.min(Right::ALL.len() - 1)]);
-                form.rule_folder.clear();
-                *save = true;
+        let shown = |f: &str| if f.is_empty() { format!("/ ({})", lang.t("server.mount_root")) } else { f.to_string() };
+        egui::ComboBox::from_id_salt(("rule_folder", key)).width(220.0).selected_text(shown(free[*sel])).show_ui(ui, |ui| {
+            for (i, f) in free.iter().enumerate() {
+                ui.selectable_value(sel, i, shown(f));
             }
+        });
+        ui_kit::select(ui, ("rule_new", key), right, labels);
+        if ui_kit::button(ui, &lang.t("server.add_rule"), ButtonKind::Secondary).clicked() {
+            rights.insert(free[*sel].clone(), Right::ALL[(*right).min(Right::ALL.len() - 1)]);
+            *save = true;
         }
     });
 }
