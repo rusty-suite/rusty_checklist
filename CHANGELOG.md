@@ -8,6 +8,19 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.9.0] - 2026-12-03
+
+### Ajouté
+- **Client lourd** : page « Serveurs » pour se connecter à un serveur Rusty Checklist (trouvé sur le réseau ou adresse saisie). L'empreinte du certificat est montrée et confirmée au premier contact, puis exigée à chaque connexion (une empreinte différente est refusée). On y voit « Mes checklists » et les dossiers, et une liste s'ouvre dans un onglet : chaque modification part au serveur sous forme d'instruction (droits, historique, protection des conflits), et les changements des autres sont relus régulièrement.
+- Vue web : **éditeur des modèles** (Markdown coloré) pour le droit « Modifier les modèles », enregistré seulement si personne n'a changé le modèle entre-temps.
+
+### Modifié
+- **Plus simple pour l'utilisateur** : chaque checklist est « À commencer », « En cours » (sa liste) ou « Partagée ». Ouvrir une checklist et cocher une case commence sa liste ; un seul bouton **« Inviter… »** pour la remplir à plusieurs (choix des personnes et groupes, qui a accès, retirer). Accueil « Mes checklists » puis « Commencer une checklist ».
+- **Une seule liste par modèle et par personne**, rangée sous un identifiant caché : plus de copies « visite (2) » ; ouvrir un modèle déjà commencé rouvre sa liste, avec « Voir le modèle ».
+
+### Supprimé
+- Boutons « Utiliser ce modèle », « Créer une liste partagée », « Partager ma liste » et « Changer le partage » (remplacés par le fonctionnement ci-dessus et « Inviter… »).
+
 ## [0.8.0] - 2026-12-03
 
 ### Ajouté

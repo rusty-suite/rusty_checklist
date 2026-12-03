@@ -71,6 +71,15 @@ La page **Serveur** partage des dossiers de checklists sur le réseau, par une v
   contenu stricte (aucun script en ligne), texte toujours échappé, chemins vérifiés (pas de
   sortie du dossier, pas de liens symboliques), blocage après des essais de connexion ratés.
 
+## Client : listes d'un serveur
+
+La page **Serveurs** du programme se connecte à un serveur Rusty Checklist (trouvé sur le
+réseau local ou adresse saisie). Au premier contact, l'empreinte du certificat est montrée
+pour être comparée avec celle de la page Serveur, puis elle est exigée à chaque connexion.
+On y retrouve « Mes checklists » et les dossiers ; une liste s'ouvre dans un onglet, et
+chaque case cochée part au serveur sous forme d'instruction (droits, historique, conflits :
+le premier arrivé gagne). Le programme n'écrit jamais lui-même dans les fichiers du serveur.
+
 Suite prévue (cahier des charges) : types de champs (date avec
 calendrier, heure, nombre…), variables, exports DOCX / CSV, édition à distance dans le client.
 

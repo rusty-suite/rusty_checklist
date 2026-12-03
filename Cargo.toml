@@ -1,6 +1,6 @@
 [package]
 name = "rusty_checklist"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty Checklist : créer, remplir et partager des checklists Markdown (statuts, notes, champs, rapports)"
@@ -31,7 +31,8 @@ toml = "0.8"
 rfd = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Modèles d'exemple relus depuis le dépôt (même client HTTP que le kit).
-ureq = "2"
+ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
 # Export PDF : lecture des polices intégrées et compression des flux.
 ttf-parser = "0.25"
 miniz_oxide = "0.8"

@@ -13,6 +13,7 @@
 //! vient de `rusty_server` (kit de la suite).
 
 pub mod accounts;
+pub mod copies;
 pub mod discovery;
 pub mod history;
 pub mod shares;
@@ -131,6 +132,7 @@ impl Server {
             data_dir: data_dir.to_path_buf(),
             personal_root: data_dir.join("server").join("personal"),
             personal: Default::default(),
+            copies_lock: Default::default(),
             sessions: Default::default(),
             changes: tokio::sync::broadcast::channel(256).0,
             https: true,

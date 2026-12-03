@@ -16,12 +16,25 @@ pub const AUTOSAVE_DELAY: f64 = 1.0;
 pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 pub struct OpenDoc {
+    /// Fichier (liste locale) ; pour une liste d'un serveur, une étiquette `serveur/nom`.
     pub path: PathBuf,
     pub doc: Document,
     /// Date de modification du fichier à la lecture (ou au dernier enregistrement).
     pub mtime: Option<SystemTime>,
     /// Instant (horloge de l'interface) de la dernière modification non enregistrée.
     pub dirty_since: Option<f64>,
+    /// Identifiant de l'onglet (stable quand les onglets se déplacent).
+    pub id: u64,
+    /// Liste ouverte depuis un serveur : jamais écrite sur le disque, ses modifications
+    /// partent au serveur sous forme d'instructions (voir `remote`).
+    pub remote: Option<crate::remote::RemoteLink>,
+}
+
+/// Prochain identifiant d'onglet.
+pub fn next_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Debug, PartialEq)]
@@ -125,7 +138,13 @@ impl OpenDoc {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         // UTF-8 attendu ; un caractère invalide est remplacé plutôt que de refuser le fichier.
         let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).into_owned();
-        Ok(Self { path: path.to_path_buf(), doc: markdown::parse(&text), mtime: meta.modified().ok(), dirty_since: None })
+        Ok(Self { path: path.to_path_buf(), doc: markdown::parse(&text), mtime: meta.modified().ok(), dirty_since: None, id: next_id(), remote: None })
+    }
+
+    /// Liste d'un serveur, lue depuis `data`.
+    pub fn remote(link: crate::remote::RemoteLink, label: &str) -> Self {
+        let doc = link.synced.clone();
+        Self { path: PathBuf::from(label), doc, mtime: None, dirty_since: None, id: next_id(), remote: Some(link) }
     }
 
     /// Nom affiché : titre de la checklist, sinon nom du fichier.
@@ -166,6 +185,10 @@ impl OpenDoc {
 
     /// Relit le fichier depuis le disque (modifications non enregistrées abandonnées).
     pub fn reload(&mut self) -> Result<(), String> {
+        if self.remote.is_some() {
+            // Liste d'un serveur : relue par l'actualisation, jamais depuis le disque.
+            return Ok(());
+        }
         *self = Self::open(&self.path)?;
         Ok(())
     }
