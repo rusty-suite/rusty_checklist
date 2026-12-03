@@ -1,15 +1,17 @@
 // Rusty Checklist : script de la vue web (le seul script des pages, CSP stricte).
-// Liste : clic sur une case = état suivant, note enregistrée à la frappe (avec un court
-// délai), modifications des autres personnes reçues en direct. Le texte n'est jamais
-// inséré comme HTML (textContent / value uniquement).
+// Le texte n'est jamais inséré comme HTML (textContent / value uniquement).
 //
-// Enregistrement : chaque modification part dans l'ordre ; l'état est affiché
-// (« Enregistrement… », « Enregistré », « Non enregistré » et la raison en clair). Une
-// coupure réseau ou un fichier verrouillé sur le serveur est réessayé automatiquement.
-// Une note en cours de frappe est envoyée avant de quitter la page.
+// La page n'écrit rien elle-même : elle envoie des **instructions** au serveur (« ligne 4 :
+// Validé, je voyais À faire ») ; c'est le serveur qui les applique, sous verrou, dans l'ordre.
 //
-// Modèle : la première modification crée la copie personnelle côté serveur (réponse
-// « moved ») ; la page continue alors sur la copie.
+// - File d'attente gardée dans le navigateur (localStorage) : sans connexion, les
+//   modifications restent sur ce poste (« N en attente ») et partent dans l'ordre au retour
+//   de la connexion, même après avoir fermé la page.
+// - Conflit : chaque instruction porte la valeur vue avant la modification ; si quelqu'un a
+//   changé la ligne entre-temps, le serveur refuse — **le premier arrivé gagne** — et la page
+//   montre qui et quelle valeur.
+// - État affiché : « Enregistrement… », « Enregistré · heure », « Non enregistré » + raison.
+// - Modèle : la première modification crée la copie personnelle (réponse « moved »).
 (function () {
   "use strict";
   var head = document.querySelector(".listhead");
@@ -19,26 +21,48 @@
   var csrfMeta = document.querySelector('meta[name="csrf"]');
   var csrf = csrfMeta ? csrfMeta.getAttribute("content") : "";
   var ORDER = { task: ["todo", "progress", "done", "cancel"], choice: ["todo", "ok", "nok"] };
-  // Raisons réessayées automatiquement (passagères), avec l'attente avant chaque essai.
-  var RETRY = { offline: true, locked: true, error: true };
-  var DELAYS = [1000, 3000, 8000];
-  var events = null;
+  // Raisons passagères : l'instruction reste en file et repart plus tard.
+  var KEEP = { offline: true, locked: true, error: true, session: true };
   var statusEl = document.getElementById("status");
   var saveEl = document.getElementById("save-state");
+  var historyList = document.querySelector("#history ol");
+  var events = null;
   var lostTimer = null;
-  var pendingNotes = {};
-  // Les envois partent l'un après l'autre : la première modification d'un modèle crée la
-  // copie, les suivantes doivent attendre son adresse (sinon deux copies).
-  var queue = Promise.resolve();
+  var retryTimer = null;
+  var retryDelay = 2000;
+  var busy = false;
+  var noteTimers = {};
+  // Dernière valeur connue du serveur, et dernière valeur demandée ici, par ligne.
+  var known = {};
+  var local = {};
+  var pending = [];
 
   function msg(kind) {
     return head.getAttribute("data-msg-" + kind) || "";
   }
 
-  // Bandeau d'état en texte clair. Une coupure de quelques secondes n'affiche rien.
-  function showStatus(kind) {
+  // ── File d'attente persistante ───────────────────────────────────────────────
+  function storeKey() {
+    return "rcl-pending:" + path;
+  }
+  function save() {
+    try {
+      if (pending.length) localStorage.setItem(storeKey(), JSON.stringify(pending));
+      else localStorage.removeItem(storeKey());
+    } catch (e) { /* stockage indisponible : la file reste en mémoire */ }
+  }
+  function load() {
+    try {
+      var raw = localStorage.getItem(storeKey());
+      pending = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(pending)) pending = [];
+    } catch (e) { pending = []; }
+  }
+
+  // ── Affichage de l'état ──────────────────────────────────────────────────────
+  function showStatus(kind, text) {
     if (!statusEl) return;
-    statusEl.textContent = msg(kind);
+    statusEl.textContent = text || msg(kind);
     statusEl.className = "status " + kind;
     statusEl.hidden = false;
   }
@@ -51,8 +75,6 @@
     if (lostTimer) return;
     lostTimer = setTimeout(function () { showStatus("offline"); }, 4000);
   }
-
-  // Indicateur d'enregistrement sous la progression.
   function saveState(kind) {
     if (!saveEl) return;
     var text = msg(kind);
@@ -60,61 +82,127 @@
       var d = new Date();
       text += " · " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + ":" + ("0" + d.getSeconds()).slice(-2);
     }
+    if (kind === "pending") text = text.replace("{n}", String(pending.length));
     saveEl.textContent = text;
     saveEl.className = "save-state " + kind;
   }
 
-  function wait(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  // ── Lignes de la page ────────────────────────────────────────────────────────
+  function row(line) {
+    return document.querySelector('.item[data-line="' + Number(line) + '"]');
+  }
+  function shown(line) {
+    var el = row(line);
+    if (!el) return null;
+    var note = el.querySelector(".note");
+    return { state: el.getAttribute("data-state"), note: note ? note.value : "" };
+  }
+  function paint(line, state, note) {
+    var el = row(line);
+    if (!el) return;
+    if (state) {
+      el.setAttribute("data-state", state);
+      var box = el.querySelector(".box");
+      if (box) box.setAttribute("data-state", state);
+    }
+    var input = el.querySelector(".note");
+    if (input && note !== undefined && document.activeElement !== input) input.value = note;
+  }
+  // Valeur du serveur reçue (réponse, autre personne, conflit).
+  function apply(change) {
+    known[change.line] = { state: change.state, note: change.note };
+    // Une instruction de cette ligne encore en file garde l'affichage de ce qu'on a demandé.
+    if (!pending.some(function (op) { return op.line === change.line; })) {
+      delete local[change.line];
+      paint(change.line, change.state, change.note);
+    }
+  }
+  // Ce que la personne voit pour la ligne (sa dernière demande, sinon le serveur).
+  function base(line) {
+    return local[line] || known[line] || shown(line) || { state: "todo", note: "" };
   }
 
-  // Un envoi : renvoie la modification enregistrée, ou une erreur portant sa raison.
-  function post(body) {
+  // ── Envoi des instructions, une à la fois, dans l'ordre ─────────────────────
+  function enqueue(op) {
+    pending.push(op);
+    save();
+    saveState("saving");
+    pump();
+  }
+
+  function post(op) {
+    var body = { path: path, line: op.line };
+    if (op.state) { body.state = op.state; body.expect_state = op.expect_state; }
+    if (op.note !== undefined) { body.note = op.note; body.expect_note = op.expect_note; }
     return fetch("/api/edit", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRF": csrf },
       body: JSON.stringify(body)
     }).then(function (r) {
-      if (r.ok) return r.json();
       return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.ok) return j;
         var reason = j && j.error ? j.error : (r.status === 401 ? "session" : r.status === 403 ? "refused" : "error");
-        throw { reason: reason };
+        throw { reason: reason, body: j };
       });
     }, function () {
       throw { reason: "offline" };
     });
   }
 
-  // Envoi avec nouveaux essais pour une raison passagère.
-  function attempt(body, n) {
-    return post(body).catch(function (e) {
+  function pump() {
+    if (busy || !pending.length) return;
+    busy = true;
+    var op = pending[0];
+    post(op).then(function (change) {
+      pending.shift();
+      save();
+      retryDelay = 2000;
+      if (change.moved) moveTo(change.moved);
+      apply(change);
+      addHistory(change);
+      clearStatus();
+      saveState(pending.length ? "pending" : "saved");
+      busy = false;
+      pump();
+    }).catch(function (e) {
+      busy = false;
       var reason = (e && e.reason) || "error";
-      if (RETRY[reason] && n < DELAYS.length) {
-        saveState("retry");
-        showStatus(reason);
-        return wait(DELAYS[n]).then(function () { return attempt(body, n + 1); });
+      if (reason === "conflict") {
+        // Le premier arrivé gagne : sa valeur remplace la nôtre, on passe à la suite.
+        pending.shift();
+        save();
+        var b = e.body || {};
+        delete local[op.line];
+        // Les instructions suivantes de cette ligne partaient de notre valeur : abandonnées.
+        pending = pending.filter(function (o) { return o.line !== op.line; });
+        save();
+        apply({ line: op.line, state: b.state, note: b.note });
+        paint(op.line, b.state, b.note);
+        showStatus("conflict", b.by ? msg("conflict-by").replace("{by}", b.by) : msg("conflict"));
+        saveState(pending.length ? "pending" : "unsaved");
+        pump();
+        return;
       }
-      throw e;
+      if (KEEP[reason]) {
+        // Gardée sur ce poste : nouvel essai plus tard (et dès le retour de la connexion).
+        showStatus(reason);
+        saveState("pending");
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(pump, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 30000);
+        return;
+      }
+      // Refus définitif (droit, liste supprimée ou changée, écriture refusée, disque plein).
+      pending.shift();
+      save();
+      delete local[op.line];
+      var k = known[op.line];
+      if (k) paint(op.line, k.state, k.note);
+      showStatus(reason);
+      saveState("unsaved");
+      pump();
     });
-  }
-
-  function send(line, data) {
-    queue = queue.then(function () {
-      data.path = path;
-      data.line = Number(line);
-      saveState("saving");
-      return attempt(data, 0).then(function (change) {
-        if (change.moved) moveTo(change.moved);
-        apply(change);
-        clearStatus();
-        saveState("saved");
-      }).catch(function (e) {
-        saveState("unsaved");
-        showStatus((e && e.reason) || "error");
-      });
-    });
-    return queue;
   }
 
   // Adresse d'une liste (chaque segment encodé, « ~ » gardé).
@@ -122,9 +210,11 @@
     return "/l/" + p.split("/").map(function (s) { return s === "~" ? s : encodeURIComponent(s); }).join("/");
   }
 
-  // La copie personnelle vient d'être créée : la page la suit (adresse, bandeau, direct).
+  // La copie personnelle vient d'être créée : la page la suit (adresse, bandeau, file, direct).
   function moveTo(copy) {
+    try { localStorage.removeItem(storeKey()); } catch (e) { /* rien */ }
     path = copy;
+    save();
     head.setAttribute("data-path", copy);
     head.setAttribute("data-copy", "false");
     if (window.history && history.replaceState) history.replaceState(null, "", listUrl(copy));
@@ -135,7 +225,6 @@
       badge.className = "badge mine";
       badge.textContent = head.getAttribute("data-badge");
     }
-    // « Utiliser ce modèle » et « Créer une liste partagée » n'ont plus d'objet ici.
     ["/api/use", "/api/share"].forEach(function (a) {
       var f = head.querySelector('form[action="' + a + '"]');
       if (f) f.remove();
@@ -143,85 +232,135 @@
     listen();
   }
 
-  function row(line) {
-    return document.querySelector('.item[data-line="' + Number(line) + '"]');
+  // ── Historique en direct (listes partagées) ─────────────────────────────────
+  var names = {};
+  (head.getAttribute("data-state-names") || "").split("|").forEach(function (pair) {
+    var i = pair.indexOf("=");
+    if (i > 0) names[pair.slice(0, i)] = pair.slice(i + 1);
+  });
+  var lastSeen = {};
+  function addHistory(change) {
+    if (!historyList || !change.by) return;
+    var before = lastSeen[change.line];
+    lastSeen[change.line] = { state: change.state, note: change.note };
+    if (before && before.state === change.state && before.note === change.note) return;
+    var empty = historyList.querySelector(".empty");
+    if (empty) empty.remove();
+    var li = document.createElement("li");
+    var t = document.createElement("time");
+    var d = new Date((change.at || 0) * 1000);
+    t.textContent = d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+    var who = document.createElement("strong");
+    who.textContent = change.by;
+    var label = document.createElement("span");
+    label.className = "label";
+    label.textContent = change.label || "";
+    var what = names[change.state] || change.state;
+    if (change.note) what += " · " + (head.getAttribute("data-note-word") || "") + " « " + change.note + " »";
+    li.appendChild(t);
+    li.appendChild(document.createTextNode(" "));
+    li.appendChild(who);
+    li.appendChild(document.createTextNode(" · "));
+    li.appendChild(label);
+    li.appendChild(document.createTextNode(" · → " + what));
+    historyList.insertBefore(li, historyList.firstChild);
   }
 
-  // Applique un état reçu (réponse du serveur ou modification d'une autre personne).
-  function apply(change) {
-    var el = row(change.line);
-    if (!el) return;
-    el.setAttribute("data-state", change.state);
-    var box = el.querySelector(".box");
-    if (box) box.setAttribute("data-state", change.state);
-    var note = el.querySelector(".note");
-    if (note && document.activeElement !== note) note.value = change.note;
-  }
-
-  // Note en attente (délai de frappe) : envoyée tout de suite.
-  function flushNote(input) {
-    var line = input.closest(".item").getAttribute("data-line");
-    if (!pendingNotes[line]) return;
-    clearTimeout(pendingNotes[line]);
-    delete pendingNotes[line];
-    send(line, { note: input.value });
+  // ── Saisie ───────────────────────────────────────────────────────────────────
+  function noteOp(line, input) {
+    var b = base(line);
+    if (b.note === input.value) return;
+    local[line] = { state: b.state, note: input.value };
+    enqueue({ line: Number(line), note: input.value, expect_note: b.note });
   }
 
   if (canFill) {
+    document.querySelectorAll(".item").forEach(function (el) {
+      var line = Number(el.getAttribute("data-line"));
+      var s = shown(line);
+      if (s) known[line] = s;
+    });
     document.querySelectorAll(".item .box").forEach(function (box) {
       box.addEventListener("click", function () {
         var el = box.closest(".item");
+        var line = Number(el.getAttribute("data-line"));
         var kind = el.classList.contains("choice") ? "choice" : "task";
         var order = ORDER[kind];
-        var next = order[(order.indexOf(box.getAttribute("data-state")) + 1) % order.length];
-        // Affiché tout de suite ; la réponse du serveur confirme.
-        box.setAttribute("data-state", next);
-        el.setAttribute("data-state", next);
-        send(el.getAttribute("data-line"), { state: next });
+        var b = base(line);
+        var next = order[(order.indexOf(b.state) + 1) % order.length];
+        local[line] = { state: next, note: b.note };
+        paint(line, next);
+        enqueue({ line: line, state: next, expect_state: b.state });
       });
     });
     document.querySelectorAll(".item .note").forEach(function (input) {
+      var line = input.closest(".item").getAttribute("data-line");
       input.addEventListener("input", function () {
-        var line = input.closest(".item").getAttribute("data-line");
-        clearTimeout(pendingNotes[line]);
+        clearTimeout(noteTimers[line]);
         saveState("saving");
-        pendingNotes[line] = setTimeout(function () {
-          delete pendingNotes[line];
-          send(line, { note: input.value });
+        noteTimers[line] = setTimeout(function () {
+          delete noteTimers[line];
+          noteOp(line, input);
         }, 600);
       });
       // Quitter le champ envoie la note sans attendre.
-      input.addEventListener("blur", function () { flushNote(input); });
+      input.addEventListener("blur", function () {
+        if (noteTimers[line]) {
+          clearTimeout(noteTimers[line]);
+          delete noteTimers[line];
+          noteOp(line, input);
+        }
+      });
     });
-    // Quitter la page : les notes encore en attente partent (requête gardée par le navigateur).
+    // Quitter la page : les notes en cours de frappe rejoignent la file (gardée sur ce poste).
     window.addEventListener("pagehide", function () {
-      Object.keys(pendingNotes).forEach(function (line) {
-        clearTimeout(pendingNotes[line]);
+      Object.keys(noteTimers).forEach(function (line) {
+        clearTimeout(noteTimers[line]);
         var item = row(line);
         var input = item && item.querySelector(".note");
-        if (!input) return;
-        fetch("/api/edit", {
-          method: "POST",
-          credentials: "same-origin",
-          keepalive: true,
-          headers: { "Content-Type": "application/json", "X-CSRF": csrf },
-          body: JSON.stringify({ path: path, line: Number(line), note: input.value })
-        });
+        if (input) noteOp(line, input);
       });
-      pendingNotes = {};
+      noteTimers = {};
+      save();
     });
+    // Retour de la connexion : la file repart tout de suite.
+    window.addEventListener("online", function () {
+      retryDelay = 2000;
+      pump();
+    });
+    // Modifications laissées sur ce poste lors d'une visite précédente : synchronisées.
+    load();
+    if (pending.length) {
+      pending.forEach(function (op) {
+        local[op.line] = { state: op.state || base(op.line).state, note: op.note !== undefined ? op.note : base(op.line).note };
+        paint(op.line, op.state, op.note);
+      });
+      saveState("pending");
+      showStatus("synced", msg("synced").replace("{n}", String(pending.length)));
+      pump();
+    }
   }
 
-  // Modifications des autres personnes, en direct (sur la liste affichée).
+  // ── Modifications des autres personnes, en direct ───────────────────────────
   function listen() {
     if (!window.EventSource) return;
     if (events) events.close();
     events = new EventSource("/api/events?path=" + encodeURIComponent(path));
     events.onmessage = function (e) {
-      try { apply(JSON.parse(e.data)); } catch (err) { /* message ignoré */ }
+      try {
+        var change = JSON.parse(e.data);
+        apply(change);
+        addHistory(change);
+      } catch (err) { /* message ignoré */ }
     };
     events.onerror = connectionLost;
-    events.onopen = clearStatus;
+    events.onopen = function () {
+      clearStatus();
+      if (pending.length) {
+        retryDelay = 2000;
+        pump();
+      }
+    };
   }
   listen();
 })();

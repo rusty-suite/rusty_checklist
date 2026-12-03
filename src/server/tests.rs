@@ -51,6 +51,7 @@ fn fixture(name: &str) -> Fixture {
         accounts: Arc::new(RwLock::new(acc)),
         store: Arc::new(Store::with_mounts(&mounts)),
         shares: RwLock::new(shares),
+        history: super::history::History::new(&data),
         data_dir: data.clone(),
         personal_root: data.join("personal"),
         personal: Default::default(),
@@ -390,4 +391,33 @@ async fn filling_a_template_creates_the_copy_automatically() {
     let title = r#"{"path":"Clients/visite.md","line":0,"state":"done"}"#;
     assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), title)).await.0, StatusCode::FORBIDDEN);
     assert!(!f.data.join("personal/u_alice/visite (2).md").exists());
+}
+
+#[tokio::test]
+async fn simultaneous_changes_first_wins_and_history_shows_who() {
+    let f = fixture("conflict");
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    // Les deux voyaient « à faire » sur la liste partagée ; Alice arrive la première.
+    let a = r#"{"path":"Clients/audit.md","line":1,"state":"done","expect_state":"todo"}"#;
+    let c = r#"{"path":"Clients/audit.md","line":1,"state":"cancel","expect_state":"todo"}"#;
+    assert_eq!(call(&f.app, edit(&alice, Some(&acsrf), a)).await.0, StatusCode::OK);
+    let (status, _, json) = call(&f.app, edit(&chef, Some(&ccsrf), c)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(json.contains("\"error\":\"conflict\"") && json.contains("\"by\":\"alice\"") && json.contains("\"state\":\"done\""), "{json}");
+    assert!(std::fs::read_to_string(f.root.join("Clients/audit.md")).unwrap().contains("- [Validé] Vérifier"), "la première modification reste");
+    // Renvoi de l'instruction d'Alice (après une coupure) : accepté, sans effet ni entrée en double.
+    assert_eq!(call(&f.app, edit(&alice, Some(&acsrf), a)).await.0, StatusCode::OK);
+    // Note de Chef, à partir de la valeur actuelle : acceptée.
+    let note = r#"{"path":"Clients/audit.md","line":1,"note":"vu <b>ok</b>","expect_note":""}"#;
+    assert_eq!(call(&f.app, edit(&chef, Some(&ccsrf), note)).await.0, StatusCode::OK);
+    // Historique sur la page : qui, quoi, échappé ; une entrée par vraie modification.
+    let (_, _, page) = call(&f.app, get("/l/Clients/audit.md", &alice)).await;
+    let hist = page.split("id=\"history\"").nth(1).unwrap_or_default().to_string();
+    assert!(hist.contains("<strong>alice</strong>") && hist.contains("<strong>chef</strong>"), "{hist}");
+    assert!(hist.contains("vu &lt;b&gt;ok&lt;/b&gt;") && !hist.contains("<b>ok</b>"));
+    assert_eq!(hist.matches("<li>").count(), 2, "{hist}");
+    // Pas d'historique pour un modèle.
+    let (_, _, tpl) = call(&f.app, get("/l/Clients/visite.md", &alice)).await;
+    assert!(!tpl.contains("id=\"history\""));
 }

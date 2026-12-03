@@ -73,3 +73,12 @@ select { font: inherit; color: var(--text); background: var(--raised); border: 1
 .save-state.unsaved { color: var(--bad); font-weight: 600; }
 .status.locked, .status.offline { border-color: var(--warn); }
 .status.denied, .status.missing, .status.full, .status.changed, .status.session { border-color: var(--bad); background: #2a1416; }
+/* Historique des modifications (listes partagées). */
+.history { margin-top: 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 16px; }
+.history summary { cursor: pointer; font-weight: 600; }
+.history ol { list-style: none; padding: 0; margin: 10px 0 0; max-height: 360px; overflow: auto; }
+.history li { padding: 4px 0; border-bottom: 1px solid var(--border); font-size: .9em; }
+.history time { color: var(--muted); font-family: ui-monospace, monospace; }
+.save-state.pending { color: var(--warn); }
+.status.conflict { border-color: var(--rust); background: #2a1a10; }
+.status.synced { border-color: var(--teal); background: #0e2624; }

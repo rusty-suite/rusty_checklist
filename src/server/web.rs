@@ -14,7 +14,7 @@
 //! - chemins vérifiés par `store` (jamais hors du dossier des listes).
 
 use super::accounts::{Accounts, Right};
-use super::store::{EditOutcome, Store};
+use super::store::{EditOutcome, Expect, Store};
 use crate::model::{ChoiceStatus, ItemKind, LineKind, State, TaskStatus};
 use axum::extract::{ConnectInfo, Form, Path as UrlPath, Query, State as AxState};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -47,6 +47,9 @@ pub struct Change {
     pub note: String,
     pub version: u64,
     pub by: String,
+    /// Pour l'historique affiché en direct : libellé de la ligne et heure (secondes UTC).
+    pub label: String,
+    pub at: u64,
     /// Copie personnelle créée par cette modification (modèle rempli sans droit de le
     /// changer) : la page continue sur la copie. Seulement dans la réponse.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +65,8 @@ pub struct AppState {
     pub store: Arc<Store>,
     /// Listes partagées (les autres fichiers sont des modèles).
     pub shares: RwLock<super::shares::Shares>,
+    /// Historique des modifications des listes partagées.
+    pub history: super::history::History,
     /// Données du serveur (marques de partage).
     pub data_dir: std::path::PathBuf,
     /// Dossier des espaces personnels (un sous-dossier par compte), hors des dossiers partagés.
@@ -659,7 +664,9 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\" \
          data-msg-offline=\"{m_off}\" data-msg-session=\"{m_session}\" data-msg-refused=\"{m_refused}\" data-msg-error=\"{m_error}\" \
          data-msg-locked=\"{m_locked}\" data-msg-denied=\"{m_denied}\" data-msg-missing=\"{m_missing}\" data-msg-full=\"{m_full}\" data-msg-changed=\"{m_changed}\" \
-         data-msg-saving=\"{m_saving}\" data-msg-saved=\"{m_saved}\" data-msg-unsaved=\"{m_unsaved}\" data-msg-retry=\"{m_retry}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
+         data-msg-saving=\"{m_saving}\" data-msg-saved=\"{m_saved}\" data-msg-unsaved=\"{m_unsaved}\" data-msg-retry=\"{m_retry}\" \
+         data-msg-pending=\"{m_pending}\" data-msg-conflict=\"{m_conflict}\" data-msg-conflict-by=\"{m_conflict_by}\" data-msg-synced=\"{m_synced}\" \
+         data-state-names=\"{state_names}\" data-note-word=\"{note_word}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
          <div id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\" hidden></div><div class=\"doc\">",
         m_off = esc(&t("web.msg_offline")),
         m_session = esc(&t("web.msg_session")),
@@ -674,6 +681,13 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         m_saved = esc(&t("web.msg_saved")),
         m_unsaved = esc(&t("web.msg_unsaved")),
         m_retry = esc(&t("web.msg_retry")),
+        m_pending = esc(&t("web.msg_pending")),
+        m_conflict = esc(&t("web.msg_conflict")),
+        m_conflict_by = esc(&t("web.msg_conflict_by")),
+        m_synced = esc(&t("web.msg_synced")),
+        // Noms des états pour l'historique ajouté en direct (« todo=À faire|done=Validé… »).
+        state_names = esc(&["todo", "progress", "done", "cancel", "ok", "nok"].iter().map(|n| format!("{n}={}", t(state_key_of(n)))).collect::<Vec<_>>().join("|")),
+        note_word = esc(&t("web.history_note")),
         crumbs = breadcrumb(&st, dir, tg.mine),
         p = esc(&url),
         fill = editable,
@@ -715,6 +729,9 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         }
     }
     body.push_str("</div>");
+    if !tg.mine && a.shared {
+        body.push_str(&history_html(&st, &tg.rel));
+    }
     let title = doc.title().unwrap_or(&tg.rel).to_string();
     Html(page(&st, &title, &who, &body, Some(&csrf))).into_response()
 }
@@ -734,6 +751,11 @@ struct EditRequest {
     state: Option<String>,
     #[serde(default)]
     note: Option<String>,
+    /// Valeurs vues par la personne avant sa modification (protection des conflits).
+    #[serde(default)]
+    expect_state: Option<String>,
+    #[serde(default)]
+    expect_note: Option<String>,
 }
 
 async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(req): Json<EditRequest>) -> Response {
@@ -758,20 +780,33 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
     };
     let Some((doc, _)) = tg.store.read(&tg.rel) else { return save_error(StatusCode::NOT_FOUND, "missing") };
     let Some(item) = doc.item(req.line) else { return save_error(StatusCode::CONFLICT, "changed") };
-    let kind = match req.state.as_deref() {
-        Some(s) => match parse_state(item.kind, s) {
-            Some(k) => Some(k),
-            None => return StatusCode::BAD_REQUEST.into_response(),
-        },
-        None => None,
+    let state_of = |name: Option<&str>| match name {
+        Some(s) => parse_state(item.kind, s).map(Some).ok_or(()),
+        None => Ok(None),
     };
-    match tg.store.edit(&tg.rel, req.line, kind, req.note.clone()) {
-        EditOutcome::Saved(version) => {
-            let (doc, _) = tg.store.read(&tg.rel).unwrap_or_default();
-            let it = doc.item(req.line).cloned().unwrap_or_else(|| item.clone());
-            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: state_name(it.kind.state(&it.note)).into(), note: it.note, version, by: who, moved };
+    let (Ok(kind), Ok(expect_kind)) = (state_of(req.state.as_deref()), state_of(req.expect_state.as_deref())) else { return StatusCode::BAD_REQUEST.into_response() };
+    // Copie toute neuve : elle vaut le modèle, l'attente reste valable.
+    let expect = Expect { kind: expect_kind, note: req.expect_note.clone() };
+    match tg.store.edit(&tg.rel, req.line, kind, req.note.clone(), &expect) {
+        EditOutcome::Saved { version, before, after } => {
+            let at = now_secs();
+            let (from_state, to_state) = (state_name(before.kind.state(&before.note)), state_name(after.kind.state(&after.note)));
+            // Historique des listes partagées : seulement les vraies modifications.
+            if !tg.mine && before != after {
+                let entry = super::history::Entry { at, by: who.clone(), line: req.line, label: after.label.clone(), from_state: from_state.into(), to_state: to_state.into(), from_note: before.note.clone(), to_note: after.note.clone() };
+                if let Err(e) = st.history.append(&tg.rel, &entry) {
+                    log::warn!("Historique non enregistré : {e}");
+                }
+            }
+            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: to_state.into(), note: after.note.clone(), version, by: who, label: after.label, at, moved };
             let _ = st.changes.send(change.clone());
             Json(change).into_response()
+        }
+        EditOutcome::Conflict(now) => {
+            // Quelqu'un est passé avant : sa modification est gardée, la page reçoit la valeur actuelle.
+            let by = if tg.mine { String::new() } else { st.history.last_for_line(&tg.rel, req.line).map(|e| e.by).unwrap_or_default() };
+            let body = serde_json::json!({ "error": "conflict", "line": req.line, "state": state_name(now.kind.state(&now.note)), "note": now.note, "by": by });
+            (StatusCode::CONFLICT, Json(body)).into_response()
         }
         EditOutcome::NotAnItem => save_error(StatusCode::CONFLICT, "changed"),
         EditOutcome::Failed(why, e) => {
@@ -785,6 +820,57 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
             save_error(status, why.key())
         }
     }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Nom d'état (`todo`…) → clé de langue de l'état.
+fn state_key_of(name: &str) -> &'static str {
+    match name {
+        "progress" => State::Progress.key(),
+        "done" => State::Done.key(),
+        "cancel" => State::Cancel.key(),
+        "ok" => State::Ok.key(),
+        "nok" => State::Nok.key(),
+        _ => State::Todo.key(),
+    }
+}
+
+/// Historique d'une liste partagée (les plus récentes d'abord), repliable.
+fn history_html(st: &AppState, rel: &str) -> String {
+    let t = &st.t;
+    let entries = st.history.recent(rel, 200);
+    let mut rows = String::new();
+    for e in &entries {
+        rows.push_str(&history_row(&**t, e));
+    }
+    if rows.is_empty() {
+        rows = format!("<li class=\"muted empty\">{}</li>", esc(&t("web.history_empty")));
+    }
+    format!(
+        "<details class=\"history\" id=\"history\"><summary>{title}</summary><ol>{rows}</ol></details>",
+        title = esc(&t("web.history")),
+    )
+}
+
+/// Une ligne de l'historique : heure, compte, ligne, avant → après.
+fn history_row(t: &dyn Fn(&str) -> String, e: &super::history::Entry) -> String {
+    let mut what = Vec::new();
+    if e.from_state != e.to_state {
+        what.push(format!("{} → {}", esc(&t(state_key_of(&e.from_state))), esc(&t(state_key_of(&e.to_state)))));
+    }
+    if e.from_note != e.to_note {
+        what.push(format!("{} « {} » → « {} »", esc(&t("web.history_note")), esc(&e.from_note), esc(&e.to_note)));
+    }
+    format!(
+        "<li><time>{when}</time> <strong>{by}</strong> · <span class=\"label\">{label}</span> · {what}</li>",
+        when = esc(&format_date(e.at)),
+        by = esc(&e.by),
+        label = esc(&e.label),
+        what = what.join(" · "),
+    )
 }
 
 /// Réponse d'échec d'un enregistrement : la raison (clé courte) est lue par la page, qui
