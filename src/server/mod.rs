@@ -6,6 +6,7 @@
 //! - [`store`] : dossiers montés dans une arborescence, chemins vérifiés, modifications sous verrou ;
 //! - [`shares`] : listes partagées (les autres fichiers sont des modèles) ;
 //! - [`history`] : qui a changé quoi, et quand, dans les listes partagées ;
+//! - [`reconcile`] : fichiers déplacés sur le disque, chemins mis à jour seuls ;
 //! - [`web`] : routes, pages et événements en direct ;
 //! - [`Server`] : démarrage dans un fil séparé (environnement tokio), arrêt, adresses.
 //!
@@ -16,6 +17,7 @@ pub mod accounts;
 pub mod copies;
 pub mod discovery;
 pub mod history;
+pub mod reconcile;
 pub mod shares;
 pub mod store;
 pub mod web;
@@ -139,7 +141,8 @@ impl Server {
             recent: Default::default(),
             t: texts,
         });
-        let app = web::router(state);
+        let app = web::router(state.clone());
+        let watcher = state.clone();
         let handle = axum_server::Handle::new();
         let ip = if settings.loopback_only { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
         let addr = SocketAddr::new(IpAddr::V4(ip), settings.port);
@@ -153,6 +156,15 @@ impl Server {
                     Err(e) => return log::error!("Serveur : environnement tokio : {e}"),
                 };
                 rt.block_on(async move {
+                    // Fichiers déplacés hors du programme : chemins mis à jour au démarrage puis chaque minute.
+                    tokio::spawn(async move {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+                        loop {
+                            tick.tick().await;
+                            let st = watcher.clone();
+                            let _ = tokio::task::spawn_blocking(move || reconcile::run(&st)).await;
+                        }
+                    });
                     let config = match axum_server::tls_rustls::RustlsConfig::from_pem(cert, key).await {
                         Ok(c) => c,
                         Err(e) => return log::error!("Serveur : certificat : {e}"),

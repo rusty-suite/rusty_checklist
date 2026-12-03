@@ -203,6 +203,23 @@ impl Accounts {
         folders.into_iter().filter_map(|f| self.explain(account, &f).map(|(r, s)| (f, r, s))).collect()
     }
 
+    /// Dossier déplacé (`old` → `new`) : les droits sur lui et ses sous-dossiers suivent.
+    /// Renvoie `true` si un droit a changé.
+    pub fn rebase_folders(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        let maps = self.accounts.iter_mut().map(|a| &mut a.rights).chain(self.groups.iter_mut().map(|g| &mut g.rights));
+        for rights in maps {
+            let moved: Vec<(String, String)> = rights.keys().filter_map(|k| super::reconcile::rebase(&norm_folder(k), old, new).map(|n| (k.clone(), n))).collect();
+            for (k, n) in moved {
+                if let Some(r) = rights.remove(&k) {
+                    rights.insert(n, r);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Renomme un groupe (et l'appartenance de ses membres) ; erreur si le nom est invalide
     /// ou déjà pris.
     pub fn rename_group(&mut self, old: &str, new: &str) -> Result<(), String> {

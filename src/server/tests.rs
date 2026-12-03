@@ -756,3 +756,39 @@ async fn logo_and_opening_animation() {
     let (_, _, again) = call(&f.app, get("/", &format!("{cookie}; {splash}"))).await;
     assert!(!again.contains("class=\"splash\"") && again.contains("class=\"brand\""));
 }
+
+#[tokio::test]
+async fn moved_folders_and_lists_keep_their_rights_and_sharing() {
+    let f = fixture("moved");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let file = rel.rsplit('/').next().unwrap().to_string();
+    // Première passe : marqueur caché posé dans « Clients » (cité par des droits).
+    let st = f.state.clone();
+    tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
+    assert!(f.root.join("Clients").join(super::reconcile::MARKER).is_file());
+    // « Clients » est déplacé sur le disque (hors du programme) vers « Archives/Clients ».
+    std::fs::create_dir_all(f.root.join("Archives")).unwrap();
+    std::fs::rename(f.root.join("Clients"), f.root.join("Archives/Clients")).unwrap();
+    let st = f.state.clone();
+    let report = tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
+    assert!(report.moved.contains(&("Clients".to_string(), "Archives/Clients".to_string())), "{report:?}");
+    // Droits, partage, modèle d'origine : suivis.
+    let acc = f.state.accounts.read().unwrap().clone();
+    assert!(acc.find("alice").unwrap().rights.contains_key("Archives/Clients") && !acc.find("alice").unwrap().rights.contains_key("Clients"));
+    let new_rel = format!("Archives/Clients/{file}");
+    let shares = f.state.shares.read().unwrap().clone();
+    assert!(shares.is_shared(&new_rel) && shares.audience(&new_rel).source == "Archives/Clients/visite.md");
+    let (bob, _) = login(&f.app, "bob").await;
+    assert!(call(&f.app, get("/", &bob)).await.2.contains("Archives/Clients"), "Bob retrouve la liste");
+    // Une liste partagée déplacée seule est retrouvée par son identifiant caché.
+    std::fs::create_dir_all(f.root.join("Ailleurs")).unwrap();
+    std::fs::rename(f.root.join(&new_rel), f.root.join("Ailleurs").join(&file)).unwrap();
+    let st = f.state.clone();
+    tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
+    assert!(f.state.shares.read().unwrap().is_shared(&format!("Ailleurs/{file}")));
+}
