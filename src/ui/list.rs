@@ -72,8 +72,9 @@ fn tabs(app: &mut App, ctx: &egui::Context) {
                             if r.middle_clicked() {
                                 close = Some(i);
                             }
+                            let local = d.remote.is_none();
                             r.context_menu(|ui| {
-                                if ui.button(lang.t("window.detach")).clicked() {
+                                if local && ui.button(lang.t("window.detach")).clicked() {
                                     detach = Some(i);
                                     ui.close_menu();
                                 }
@@ -149,10 +150,17 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(tk::SPACE_2);
         ui.horizontal_wrapped(|ui| {
             // Remplir les cases, ou éditer le contenu (types et textes des lignes).
-            let modes: Vec<String> = DocMode::ALL.iter().map(|m| lang.t(m.key())).collect();
-            let mut mi = DocMode::ALL.iter().position(|m| *m == app.mode).unwrap_or(0);
-            if ui_kit::select(ui, "rcl_mode", &mut mi, &modes) {
-                app.mode = DocMode::ALL[mi];
+            // Liste d'un serveur : elle se remplit (sa structure se modifie sur le serveur).
+            let remote = app.current().is_some_and(|d| d.remote.is_some());
+            if remote {
+                app.mode = DocMode::Fill;
+                ui.label(egui::RichText::new(lang.t("remote.tab_note")).color(tk::ACCENT_TEAL_TEXT));
+            } else {
+                let modes: Vec<String> = DocMode::ALL.iter().map(|m| lang.t(m.key())).collect();
+                let mut mi = DocMode::ALL.iter().position(|m| *m == app.mode).unwrap_or(0);
+                if ui_kit::select(ui, "rcl_mode", &mut mi, &modes) {
+                    app.mode = DocMode::ALL[mi];
+                }
             }
             // Vue : écran, feuille continue, pages (aussi dans les paramètres).
             let views = crate::layout::ViewMode::ALL;

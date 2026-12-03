@@ -52,6 +52,14 @@ pub struct Settings {
     /// pour les réglages déjà enregistrés (voir `App::migrate_settings`).
     #[serde(default)]
     pub layout_rev: u8,
+    /// Serveurs déjà connus (hôte:port → empreinte du certificat), confirmés au premier contact.
+    #[serde(default)]
+    pub known_servers: std::collections::BTreeMap<String, String>,
+    /// Dernière adresse de serveur et dernier compte utilisés (jamais le mot de passe).
+    #[serde(default)]
+    pub last_server: String,
+    #[serde(default)]
+    pub last_user: String,
 }
 
 /// Révision actuelle des réglages d'affichage (1 : vue « Pages » par défaut).
@@ -86,13 +94,16 @@ pub enum Section {
     Templates,
     Recent,
     Server,
+    /// Client : listes d'un serveur distant.
+    Remote,
 }
 
 /// Sections du menu : (section, clé de langue, icône).
-pub const SECTIONS: [(Section, &str, &str); 4] = [
+pub const SECTIONS: [(Section, &str, &str); 5] = [
     (Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS),
     (Section::Templates, "nav.templates", ui_kit::icons::phosphor::CLIPBOARD_TEXT),
     (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE),
+    (Section::Remote, "nav.remote", ui_kit::icons::phosphor::CLOUD),
     (Section::Server, "nav.server", ui_kit::icons::phosphor::GLOBE_HEMISPHERE_WEST),
 ];
 
@@ -141,6 +152,12 @@ pub struct App {
     pub server: Option<crate::server::Server>,
     pub accounts: std::sync::Arc<std::sync::RwLock<crate::server::accounts::Accounts>>,
     pub server_form: crate::ui::server::ServerForm,
+    /// Client : connexion à un serveur et listes distantes.
+    pub remote_ui: crate::ui::remote::RemoteUi,
+    /// Envois d'instructions en cours (onglet, résultat) et relectures (onglet, liste lue).
+    syncs: Vec<(u64, Receiver<crate::remote::SyncResult>)>,
+    fetches: Vec<(u64, Receiver<Result<crate::protocol::ListData, crate::remote::RemoteError>>)>,
+    last_refresh: f64,
     /// Recherche des serveurs du réseau (page « Serveur »).
     pub discovery: crate::server::discovery::Discovery,
     /// Remplir les cases, éditer les lignes, ou écrire le Markdown.
@@ -199,6 +216,10 @@ impl App {
             server_form: Default::default(),
             discovery: Default::default(),
             mode: DocMode::Fill,
+            remote_ui: Default::default(),
+            syncs: Vec::new(),
+            fetches: Vec::new(),
+            last_refresh: 0.0,
             edit_state: Default::default(),
         };
         app.migrate_settings();
@@ -226,6 +247,137 @@ impl App {
             self.settings.view = crate::layout::ViewMode::Paged;
             self.settings.layout_rev = LAYOUT_REV;
             self.save_settings();
+        }
+    }
+
+    // ── Listes d'un serveur (client) ───────────────────────────────────────────
+
+    /// Ouvre une liste du serveur dans un onglet (ou affiche son onglet).
+    pub fn open_remote(&mut self, conn: std::sync::Arc<crate::remote::Connection>, data: &crate::protocol::ListData) {
+        if let Some(i) = self.docs.iter().position(|d| d.remote.as_ref().is_some_and(|r| r.path == data.path && r.conn.base == conn.base)) {
+            self.active = i;
+            self.section = Section::Lists;
+            return;
+        }
+        let label = format!("{}/{}", crate::remote::host_key(&conn.base), data.path);
+        let link = crate::remote::RemoteLink::new(conn, data);
+        self.docs.push(OpenDoc::remote(link, &label));
+        self.active = self.docs.len() - 1;
+        self.section = Section::Lists;
+        // Une liste du serveur se remplit : pas d'édition de structure à distance.
+        self.mode = DocMode::Fill;
+    }
+
+    /// Envoie au serveur les modifications d'un onglet distant (en arrière-plan).
+    fn start_sync(&mut self, i: usize) {
+        let Some(doc) = self.docs.get_mut(i) else { return };
+        let id = doc.id;
+        if self.syncs.iter().any(|(d, _)| *d == id) {
+            return;
+        }
+        let Some(link) = &doc.remote else { return };
+        // Liste en lecture seule pour ce compte : la modification est annulée tout de suite.
+        if !link.can_fill {
+            doc.doc = link.synced.clone();
+            doc.dirty_since = None;
+            self.toasts.push(Tone::Warning, self.lang.t("web.msg_unsaved"), self.lang.t("web.msg_refused"));
+            return;
+        }
+        let ops = crate::remote::diff(&link.synced, &doc.doc);
+        if ops.is_empty() {
+            doc.dirty_since = None;
+            return;
+        }
+        let (conn, path) = (link.conn.clone(), link.path.clone());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::remote::sync(&conn, &path, &ops));
+        });
+        self.syncs.push((id, rx));
+    }
+
+    /// Résultats des envois et relectures, et relecture régulière des onglets distants
+    /// (modifications des autres personnes).
+    fn poll_remote_docs(&mut self, ctx: &egui::Context, now: f64) {
+        let mut done = Vec::new();
+        for (k, (id, rx)) in self.syncs.iter().enumerate() {
+            if let Ok(r) = rx.try_recv() {
+                done.push((k, *id, r));
+            }
+        }
+        for (k, id, result) in done.into_iter().rev() {
+            self.syncs.remove(k);
+            self.apply_sync(id, result, now);
+        }
+        let mut fetched = Vec::new();
+        for (k, (id, rx)) in self.fetches.iter().enumerate() {
+            if let Ok(r) = rx.try_recv() {
+                fetched.push((k, *id, r));
+            }
+        }
+        for (k, id, result) in fetched.into_iter().rev() {
+            self.fetches.remove(k);
+            let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { continue };
+            // Rien d'envoyé en attente ici : la version du serveur remplace l'affichage.
+            if let (Ok(data), None, Some(link)) = (result, doc.dirty_since, doc.remote.as_mut()) {
+                if data.version != link.version || data.path != link.path {
+                    let fresh = crate::markdown::parse(&data.text);
+                    link.synced = fresh.clone();
+                    link.version = data.version;
+                    link.path = data.path;
+                    doc.doc = fresh;
+                }
+            }
+        }
+        // Relecture toutes les 5 s des onglets distants sans modification en cours.
+        if now - self.last_refresh >= 5.0 && self.docs.iter().any(|d| d.remote.is_some()) {
+            self.last_refresh = now;
+            for doc in self.docs.iter().filter(|d| d.remote.is_some() && d.dirty_since.is_none()) {
+                let busy = self.syncs.iter().any(|(id, _)| *id == doc.id) || self.fetches.iter().any(|(id, _)| *id == doc.id);
+                if busy {
+                    continue;
+                }
+                let Some(link) = &doc.remote else { continue };
+                let (conn, path) = (link.conn.clone(), link.path.clone());
+                let (tx, rx) = mpsc::channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(conn.list(&path));
+                    ctx.request_repaint();
+                });
+                self.fetches.push((doc.id, rx));
+            }
+        }
+        if !self.syncs.is_empty() || !self.fetches.is_empty() || self.docs.iter().any(|d| d.remote.is_some()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+    }
+
+    fn apply_sync(&mut self, id: u64, result: crate::remote::SyncResult, now: f64) {
+        let lang = self.lang.clone();
+        let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { return };
+        let Some(link) = doc.remote.as_mut() else { return };
+        link.path = result.path;
+        for (line, state, note) in &result.applied {
+            crate::remote::set_line(&mut link.synced, *line, state, note);
+        }
+        // Conflit : la valeur de la personne passée avant remplace la nôtre, partout.
+        for (line, state, note, by) in &result.conflicts {
+            crate::remote::set_line(&mut link.synced, *line, state, note);
+            crate::remote::set_line(&mut doc.doc, *line, state, note);
+            let text = if by.is_empty() { lang.t("web.msg_conflict") } else { lang.t("web.msg_conflict_by").replace("{by}", by) };
+            self.toasts.push(Tone::Warning, lang.t("remote.conflict"), text);
+        }
+        match result.error {
+            None => {
+                let pending = !crate::remote::diff(&link.synced, &doc.doc).is_empty();
+                doc.dirty_since = if pending { Some(now) } else { None };
+            }
+            Some(e) => {
+                // Gardé sur ce poste : nouvel essai dans quelques secondes.
+                doc.dirty_since = Some(now + 5.0);
+                self.toasts.push(Tone::Error, lang.t("web.msg_unsaved"), crate::ui::remote::error_text(&lang, &e));
+            }
         }
     }
 
@@ -273,6 +425,10 @@ impl App {
 
     /// Enregistre l'onglet `i` ; un conflit ouvre la question « relire ou écraser ».
     pub fn save(&mut self, i: usize, force: bool) {
+        if self.docs.get(i).is_some_and(|d| d.remote.is_some()) {
+            self.start_sync(i);
+            return;
+        }
         let Some(doc) = self.docs.get_mut(i) else { return };
         match doc.save(force) {
             SaveOutcome::Saved => {}
@@ -326,7 +482,9 @@ impl App {
     pub fn close(&mut self, i: usize) {
         if self.docs.get(i).is_some_and(|d| d.is_dirty()) {
             self.save(i, false);
-            if self.confirm.is_some() || self.docs[i].is_dirty() {
+            // Liste d'un serveur : l'envoi part en arrière-plan et se termine même onglet fermé.
+            let remote = self.docs.get(i).is_some_and(|d| d.remote.is_some());
+            if !remote && (self.confirm.is_some() || self.docs[i].is_dirty()) {
                 return;
             }
         }
@@ -688,6 +846,8 @@ impl eframe::App for App {
         self.zones.begin_frame(ctx);
         self.key_help.begin_frame(ctx);
         self.poll_kit(ctx);
+        crate::ui::remote::poll(self, ctx);
+        self.poll_remote_docs(ctx, now);
         self.shortcuts(ctx);
         self.autosave(now);
 
@@ -737,6 +897,7 @@ impl eframe::App for App {
             Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
             Section::Server => ui_kit::content(ctx, true, |ui| crate::ui::server::show(self, ui)),
+            Section::Remote => ui_kit::content(ctx, true, |ui| crate::ui::remote::show(self, ui)),
         }
 
         crate::ui::confirm(self, ctx);

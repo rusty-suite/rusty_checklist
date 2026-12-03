@@ -1,3 +1,74 @@
+// Éditeur de modèle : le Markdown est coloré dans un calque <pre> derrière la zone de texte
+// (même défilement, même police). Rien n'est inséré comme HTML : des nœuds texte seulement.
+(function () {
+  "use strict";
+  var area = document.querySelector(".md-text");
+  var layer = document.querySelector(".md-layer");
+  if (!area || !layer) return;
+  var BOX = { " ": "todo", "x": "done", "X": "done", "En cours": "progress", "Validé": "done", "Annulé": "cancel", "~": "progress", "-": "cancel", "OK": "ok", "Pas OK": "nok", "KO": "nok" };
+  function span(cls, text) {
+    var s = document.createElement("span");
+    s.className = cls;
+    s.textContent = text;
+    return s;
+  }
+  function line(text, inCode) {
+    var frag = document.createDocumentFragment();
+    if (inCode || /^\s*(```|~~~)/.test(text)) { frag.appendChild(span("md-code", text)); return frag; }
+    var noprint = "";
+    var m = text.match(/^(.*?)(\s*<!-- noprint -->\s*)$/);
+    if (m) { text = m[1]; noprint = m[2]; }
+    var h = text.match(/^(\s*#{1,6}\s)(.*)$/);
+    var b = text.match(/^(\s*[-*+]\s)(\[[^\]]*\]|\([^)]*\))?(.*)$/);
+    if (/^\s*(---|\*\*\*)\s*$/.test(text)) {
+      frag.appendChild(span("md-rule", text));
+    } else if (/^\s*\|/.test(text)) {
+      frag.appendChild(span("md-table", text));
+    } else if (h) {
+      frag.appendChild(span("md-mark", h[1]));
+      frag.appendChild(span("md-heading", h[2]));
+    } else if (b) {
+      frag.appendChild(span("md-bullet", b[1]));
+      var rest = b[3];
+      if (b[2]) {
+        var inner = b[2].slice(1, -1);
+        frag.appendChild(span("md-box s-" + (BOX[inner] || "todo"), b[2]));
+      }
+      var n = rest.match(/^(.*?)(\{[^}]*\})\s*$/);
+      if (n) {
+        frag.appendChild(span("md-label", n[1]));
+        frag.appendChild(span("md-note", n[2]));
+      } else {
+        frag.appendChild(span("md-label", rest));
+      }
+    } else {
+      frag.appendChild(document.createTextNode(text));
+    }
+    if (noprint) frag.appendChild(span("md-noprint", noprint));
+    return frag;
+  }
+  function paint() {
+    while (layer.firstChild) layer.removeChild(layer.firstChild);
+    var inCode = false;
+    area.value.split("\n").forEach(function (t, i) {
+      if (i > 0) layer.appendChild(document.createTextNode("\n"));
+      var fence = /^\s*(```|~~~)/.test(t);
+      layer.appendChild(line(t, inCode && !fence));
+      if (fence) inCode = !inCode;
+    });
+    // Une ligne finale vide garde la même hauteur que la zone de texte.
+    layer.appendChild(document.createTextNode("\n"));
+    sync();
+  }
+  function sync() {
+    layer.scrollTop = area.scrollTop;
+    layer.scrollLeft = area.scrollLeft;
+  }
+  area.addEventListener("input", paint);
+  area.addEventListener("scroll", sync);
+  paint();
+})();
+
 // Rusty Checklist : script de la vue web (le seul script des pages, CSP stricte).
 // Le texte n'est jamais inséré comme HTML (textContent / value uniquement).
 //

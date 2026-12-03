@@ -3327,6 +3327,7 @@ dependencies = [
  "rusty_ui",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-stream",
  "toml 0.8.23",
