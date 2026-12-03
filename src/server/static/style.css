@@ -88,3 +88,17 @@ details.audience summary { cursor: pointer; color: var(--teal); }
 label.pick { display: inline-flex; gap: 4px; align-items: center; margin: 4px 12px 4px 0; }
 .shared-with { color: var(--ok); margin: 4px 0; }
 form.inline { flex-wrap: wrap; }
+/* Éditeur de modèle : zone de texte transparente au-dessus d'un calque coloré. */
+.md-edit { position: relative; height: 60vh; min-height: 320px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+.md-layer, .md-text { position: absolute; inset: 0; margin: 0; padding: 14px; font: 14px/1.6 ui-monospace, "JetBrains Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; border: 0; tab-size: 4; }
+.md-layer { color: var(--muted); pointer-events: none; }
+.md-text { background: transparent; color: transparent; caret-color: var(--text); resize: none; border-radius: 12px; }
+.md-text::selection { background: rgba(249, 115, 22, .35); color: transparent; }
+.md-mark { color: #ea580c; } .md-heading { color: var(--rust); font-weight: 600; }
+.md-bullet { color: var(--muted); } .md-label { color: var(--text); } .md-note { color: var(--teal); }
+.md-noprint { color: var(--muted); font-style: italic; } .md-code { color: #38bdf8; }
+.md-table { color: var(--muted); } .md-rule { color: var(--border); }
+.md-box.s-todo { color: var(--idle); } .md-box.s-progress { color: var(--warn); }
+.md-box.s-done, .md-box.s-ok { color: var(--ok); } .md-box.s-cancel, .md-box.s-nok { color: var(--bad); }
+a.button { display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
+a.button:hover { border-color: var(--rust); }

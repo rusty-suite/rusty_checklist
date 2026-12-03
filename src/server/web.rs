@@ -87,6 +87,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/f", get(folder_root))
         .route("/f/{*path}", get(folder))
         .route("/l/{*path}", get(list))
+        .route("/e/{*path}", get(template_editor))
+        .route("/api/template", post(api_template))
         .route("/summary", get(summary))
         .route("/api/edit", post(api_edit))
         .route("/api/mkdir", post(api_mkdir))
@@ -317,6 +319,8 @@ struct Access {
     /// Régler avec qui la liste est partagée (personne qui l'a partagée, administrateur,
     /// « Modifier les modèles » sur le dossier).
     edit_audience: bool,
+    /// Modifier le contenu du modèle lui-même (éditeur web, droit « Modifier les modèles »).
+    edit_template: bool,
 }
 
 fn access(st: &AppState, who: &str, t: &Target) -> Access {
@@ -352,6 +356,7 @@ fn access(st: &AppState, who: &str, t: &Target) -> Access {
         create: r >= Right::Create,
         shared,
         edit_audience: shared && (r >= Right::EditTemplates || audience.owner.eq_ignore_ascii_case(who)),
+        edit_template: !shared && r >= Right::EditTemplates,
     }
 }
 
@@ -740,6 +745,9 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     if a.unshare {
         actions.push_str(&action_form("/api/unshare", &csrf, &url, "", &t("web.unshare"), ""));
     }
+    if a.edit_template {
+        actions.push_str(&format!("<a class=\"button\" href=\"/e/{}\">{}</a>", path_url(&url), esc(&t("web.edit_template"))));
+    }
     // Avec qui la liste est partagée, et réglage (personne qui l'a partagée, gestionnaire).
     let mut shared_line = String::new();
     if a.shared && !tg.mine {
@@ -838,6 +846,74 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     }
     let title = doc.title().unwrap_or(&tg.rel).to_string();
     Html(page(&st, &title, &who, &body, Some(&csrf))).into_response()
+}
+
+// ─── Édition d'un modèle ──────────────────────────────────────────────────────
+
+/// Éditeur web d'un modèle : son Markdown, coloré par `app.js` (calque derrière la zone de
+/// texte), enregistré par le serveur seulement si le modèle n'a pas changé entre-temps.
+async fn template_editor(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(path): UrlPath<String>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &path).filter(|tg| !tg.mine) else { return forbidden(&st) };
+    if !access(&st, &who, &tg).edit_template {
+        return forbidden(&st);
+    }
+    let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
+    Html(page(&st, &tg.rel, &who, &editor_html(&st, &tg.rel, &text, &csrf, None), Some(&csrf))).into_response()
+}
+
+fn editor_html(st: &AppState, rel: &str, text: &str, csrf: &str, message: Option<&str>) -> String {
+    let t = &st.t;
+    let dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let msg = message.map(|m| format!("<div class=\"status conflict\" role=\"alert\">{}</div>", esc(m))).unwrap_or_default();
+    format!(
+        "{crumbs}<h1>{title}</h1><p class=\"muted\">{help}</p>{msg}\
+         <form method=\"post\" action=\"/api/template\" class=\"editor\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"path\" value=\"{path}\"><input type=\"hidden\" name=\"base\" value=\"{base}\">\
+         <div class=\"md-edit\"><pre class=\"md-layer\" aria-hidden=\"true\"></pre><textarea name=\"text\" class=\"md-text\" spellcheck=\"false\" maxlength=\"200000\">{text}</textarea></div>\
+         <details class=\"history\"><summary>{syntax_title}</summary><pre>{syntax}</pre></details>\
+         <div class=\"actions\"><button class=\"primary\" type=\"submit\">{save}</button><a class=\"button\" href=\"/l/{url}\">{cancel}</a></div></form>",
+        crumbs = breadcrumb(st, dir, false),
+        title = esc(&t("web.edit_template_title").replace("{name}", rel.rsplit('/').next().unwrap_or(rel))),
+        help = esc(&t("web.edit_template_help")),
+        csrf = esc(csrf),
+        path = esc(rel),
+        base = esc(&super::store::content_hash(text)),
+        text = esc(text),
+        syntax_title = esc(&t("web.syntax")),
+        syntax = esc("# Titre\n## Section\n- [ ] Tâche   ([En cours] [Validé] [Annulé])\n- ( ) Choix OK / Pas OK   ((OK) (Pas OK))\n- Champ {}\n- [ ] Tâche {note}\n- [ ] Ligne non imprimée <!-- noprint -->\n---   (séparateur)"),
+        save = esc(&t("web.save_template")),
+        url = path_url(rel),
+        cancel = esc(&t("web.cancel")),
+    )
+}
+
+/// Enregistrer un modèle édité : droit vérifié, puis remplacement seulement si personne ne
+/// l'a changé depuis l'ouverture de l'éditeur (sinon l'éditeur revient avec le texte saisi).
+async fn api_template(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")).filter(|tg| !tg.mine) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || !access(&st, &who, &tg).edit_template {
+        return forbidden(&st);
+    }
+    let text = form_value(&form, "text").unwrap_or("");
+    let base = form_value(&form, "base").unwrap_or("");
+    match tg.store.replace_text(&tg.rel, base, text) {
+        super::store::ReplaceOutcome::Saved => {
+            log::info!("{who} a modifié le modèle {}", tg.rel);
+            Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
+        }
+        super::store::ReplaceOutcome::Conflict => {
+            // Le texte saisi n'est pas perdu : l'éditeur revient avec, sur la version actuelle.
+            let current = tg.store.read_text(&tg.rel).unwrap_or_default();
+            let mut body = editor_html(&st, &tg.rel, text, &csrf, Some(&(st.t)("web.template_conflict")));
+            body = body.replace(&format!("name=\"base\" value=\"{}\"", esc(&super::store::content_hash(text))), &format!("name=\"base\" value=\"{}\"", esc(&super::store::content_hash(&current))));
+            (StatusCode::CONFLICT, Html(page(&st, &tg.rel, &who, &body, Some(&csrf)))).into_response()
+        }
+        super::store::ReplaceOutcome::Failed(e) => {
+            log::warn!("Modèle non enregistré : {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Html(page(&st, &tg.rel, &who, &format!("<p class=\"msg\">{}</p>", esc(&(st.t)("web.msg_error"))), Some(&csrf)))).into_response()
+        }
+    }
 }
 
 // ─── API ──────────────────────────────────────────────────────────────────────

@@ -483,3 +483,32 @@ async fn who_has_access_is_shown_and_access_can_be_removed() {
     // La personne qui a partagé ne peut pas être retirée.
     assert_eq!(call(&f.app, revoke(&chef, &ccsrf, "chef")).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn templates_are_edited_on_the_web_with_conflict_protection() {
+    let f = fixture("tpledit");
+    // Alice (Collaborer) : ni bouton, ni page, ni enregistrement.
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &alice)).await;
+    assert!(!page.contains("/e/Clients"));
+    assert_eq!(call(&f.app, get("/e/Clients/visite.md", &alice)).await.0, StatusCode::FORBIDDEN);
+    // Chef (Modifier les modèles) : éditeur avec le texte échappé et son empreinte.
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &chef)).await;
+    assert!(page.contains("href=\"/e/Clients/visite%2Emd\""), "{page}");
+    let (status, _, editor) = call(&f.app, get("/e/Clients/visite.md", &chef)).await;
+    assert_eq!(status, StatusCode::OK);
+    let base = editor.split("name=\"base\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert!(editor.contains("class=\"md-text\"") && editor.contains("- [ ] Accueil"));
+    let save = |c: &str, csrf: &str, base: &str, text: &str| form("/api/template", c, &format!("csrf={csrf}&path=Clients%2Fvisite.md&base={base}&text={}", text.replace(' ', "+").replace('\n', "%0A").replace('[', "%5B").replace(']', "%5D")));
+    assert_eq!(call(&f.app, save(&alice, &acsrf, &base, "# x")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, save(&chef, &ccsrf, &base, "# Visite v2\n- [ ] Accueil\n- [ ] Badge\n")).await.0, StatusCode::SEE_OTHER);
+    assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Badge"));
+    // Ancienne empreinte (éditeur ouvert avant) : refusé, texte saisi gardé dans la page.
+    let (status, _, page) = call(&f.app, save(&chef, &ccsrf, &base, "# Ecrase\n")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(page.contains("web.template_conflict") && page.contains("# Ecrase"));
+    assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Badge"), "rien d'écrasé");
+    // Une liste partagée ne s'édite pas comme un modèle.
+    assert_eq!(call(&f.app, get("/e/Clients/audit.md", &chef)).await.0, StatusCode::FORBIDDEN);
+}

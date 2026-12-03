@@ -325,7 +325,43 @@ impl Store {
     }
 }
 
+/// Résultat du remplacement du texte d'un modèle.
+#[derive(Debug, PartialEq)]
+pub enum ReplaceOutcome {
+    Saved,
+    /// Le fichier a changé depuis son ouverture dans l'éditeur : rien n'est écrit.
+    Conflict,
+    Failed(String),
+}
+
+/// Empreinte du contenu d'un fichier (SHA-256), pour savoir s'il a changé entre-temps.
+pub fn content_hash(text: &str) -> String {
+    rusty_server::auth::token_hash(text)
+}
+
 impl Store {
+    /// Remplace le texte d'une liste (édition d'un modèle depuis le web), sous le même verrou
+    /// que les modifications de cases, et seulement si son contenu vaut encore `base_hash`.
+    pub fn replace_text(&self, rel: &str, base_hash: &str, text: &str) -> ReplaceOutcome {
+        let Some(path) = self.resolve(rel).filter(|p| p.is_file() && rel.to_ascii_lowercase().ends_with(".md")) else { return ReplaceOutcome::Failed("path".into()) };
+        let Ok(mut versions) = self.versions.lock() else { return ReplaceOutcome::Failed("lock".into()) };
+        let current = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => return ReplaceOutcome::Failed(e.to_string()),
+        };
+        if content_hash(&current) != base_hash {
+            return ReplaceOutcome::Conflict;
+        }
+        // Fins de ligne du fichier gardées (le navigateur envoie toujours \r\n ou \n).
+        let normalized = text.replace("\r\n", "\n");
+        let out = if current.contains("\r\n") { normalized.replace('\n', "\r\n") } else { normalized };
+        if let Err(e) = document::write_atomic(&path, &out) {
+            return ReplaceOutcome::Failed(e.to_string());
+        }
+        *versions.entry(rel.to_string()).or_insert(0) += 1;
+        ReplaceOutcome::Saved
+    }
+
     /// Texte brut d'une liste (copie d'un modèle : rien n'est réécrit).
     pub fn read_text(&self, rel: &str) -> Option<String> {
         if !rel.to_ascii_lowercase().ends_with(".md") {
@@ -477,6 +513,20 @@ mod tests {
         assert!(matches!(s.edit(rel, task, None, Some("vu".into()), &saw_empty), EditOutcome::Saved { .. }));
         assert!(matches!(s.edit(rel, task, None, Some("autre".into()), &saw_empty), EditOutcome::Conflict(_)));
         assert!(std::fs::read_to_string(s.root().join(rel)).unwrap().contains("- [Validé] a {vu}"));
+        let _ = std::fs::remove_dir_all(s.root());
+    }
+
+    #[test]
+    fn template_text_is_replaced_only_if_unchanged() {
+        let s = store("replace");
+        let rel = "Clients/ACME/audit.md";
+        let base = content_hash(&s.read_text(rel).unwrap());
+        assert_eq!(s.replace_text(rel, &base, "# Audit v2\r\n- [ ] nouveau\r\n"), ReplaceOutcome::Saved);
+        assert_eq!(s.read_text(rel).unwrap(), "# Audit v2\n- [ ] nouveau\n", "fins de ligne du fichier gardées");
+        // Deuxième éditeur ouvert avant : refusé, rien d'écrasé.
+        assert_eq!(s.replace_text(rel, &base, "# Autre\n"), ReplaceOutcome::Conflict);
+        assert!(s.read_text(rel).unwrap().starts_with("# Audit v2"));
+        assert!(matches!(s.replace_text("../x.md", &base, "x"), ReplaceOutcome::Failed(_)));
         let _ = std::fs::remove_dir_all(s.root());
     }
 
