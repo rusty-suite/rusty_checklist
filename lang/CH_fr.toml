@@ -86,6 +86,8 @@ markdown = "Checklist Markdown"
 missing = "Fichier introuvable"
 open = "Ouvrir"
 from_template = "Partir d'un modèle"
+forget = "Retirer de la liste"
+new_blank = "Nouvelle checklist"
 
 [view]
 title = "Affichage et papier"
@@ -173,6 +175,34 @@ folder_name = "Nom du dossier"
 new_folder = "Nouveau dossier"
 list_name = "Nom de la liste"
 new_list = "Nouvelle liste"
+
+[tabs]
+add = "Nouvel onglet"
+new_blank = "Nouvelle checklist vierge"
+
+[editor]
+mode_fill = "Remplir"
+mode_edit = "Éditer"
+help = "Chaque rangée est une ligne de la checklist : choisissez son type, tapez son texte, déplacez-la, ajoutez une ligne dessous ou supprimez-la. Enregistré automatiquement."
+new_title = "Nouvelle checklist"
+type_title = "Titre"
+type_section = "Section"
+type_subsection = "Sous-section"
+type_task = "Tâche"
+type_choice = "OK / Pas OK"
+type_field = "Champ de texte"
+type_text = "Paragraphe"
+type_rule = "Séparateur"
+type_blank = "Ligne vide"
+type_raw = "Markdown (tableau, code)"
+text_hint = "Texte"
+up = "Monter"
+down = "Descendre"
+insert = "Ajouter une ligne dessous"
+remove = "Supprimer la ligne"
+add = "Ajouter une ligne"
+noprint_off = "Imprimée : cliquer pour la retirer du rapport"
+noprint_on = "Non imprimée : cliquer pour la remettre dans le rapport"
 
 [settings]
 title = "Paramètres"

@@ -86,6 +86,8 @@ markdown = "Markdown-Checkliste"
 missing = "Datei nicht gefunden"
 open = "Öffnen"
 from_template = "Mit einer Vorlage beginnen"
+forget = "Aus der Liste entfernen"
+new_blank = "Neue Checkliste"
 
 [view]
 title = "Anzeige und Papier"
@@ -173,6 +175,34 @@ folder_name = "Ordnername"
 new_folder = "Neuer Ordner"
 list_name = "Listenname"
 new_list = "Neue Liste"
+
+[tabs]
+add = "Neuer Tab"
+new_blank = "Neue leere Checkliste"
+
+[editor]
+mode_fill = "Ausfüllen"
+mode_edit = "Bearbeiten"
+help = "Jede Zeile ist eine Zeile der Checkliste: Typ wählen, Text eingeben, verschieben, darunter eine Zeile einfügen oder löschen. Automatisch gespeichert."
+new_title = "Neue Checkliste"
+type_title = "Titel"
+type_section = "Abschnitt"
+type_subsection = "Unterabschnitt"
+type_task = "Aufgabe"
+type_choice = "OK / Nicht OK"
+type_field = "Textfeld"
+type_text = "Absatz"
+type_rule = "Trennlinie"
+type_blank = "Leerzeile"
+type_raw = "Markdown (Tabelle, Code)"
+text_hint = "Text"
+up = "Nach oben"
+down = "Nach unten"
+insert = "Zeile darunter einfügen"
+remove = "Zeile löschen"
+add = "Zeile hinzufügen"
+noprint_off = "Gedruckt: klicken, um sie aus dem Bericht zu nehmen"
+noprint_on = "Nicht gedruckt: klicken, um sie wieder in den Bericht aufzunehmen"
 
 [settings]
 title = "Einstellungen"

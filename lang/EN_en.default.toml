@@ -86,6 +86,8 @@ markdown = "Markdown checklist"
 missing = "File not found"
 open = "Open"
 from_template = "Start from a template"
+forget = "Remove from the list"
+new_blank = "New checklist"
 
 [view]
 title = "Display and paper"
@@ -173,6 +175,34 @@ folder_name = "Folder name"
 new_folder = "New folder"
 list_name = "List name"
 new_list = "New list"
+
+[tabs]
+add = "New tab"
+new_blank = "New blank checklist"
+
+[editor]
+mode_fill = "Fill in"
+mode_edit = "Edit"
+help = "Each row is a line of the checklist: choose its type, type its text, move it, add a line below or remove it. Saved automatically."
+new_title = "New checklist"
+type_title = "Title"
+type_section = "Section"
+type_subsection = "Sub-section"
+type_task = "Task"
+type_choice = "OK / Not OK"
+type_field = "Text field"
+type_text = "Paragraph"
+type_rule = "Separator"
+type_blank = "Empty line"
+type_raw = "Markdown (table, code)"
+text_hint = "Text"
+up = "Move up"
+down = "Move down"
+insert = "Add a line below"
+remove = "Remove the line"
+add = "Add a line"
+noprint_off = "Printed: click to leave it out of the report"
+noprint_on = "Not printed: click to put it back in the report"
 
 [settings]
 title = "Settings"
