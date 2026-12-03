@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.10.0] - 2026-12-03
+
 ### Ajouté
 - **Mes partages** (accueil web et page Serveurs du programme) : « On m'a invité » (avec qui m'a invité) et « J'ai invité » (avec qui).
 
