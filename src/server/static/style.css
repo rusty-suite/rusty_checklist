@@ -147,3 +147,11 @@ summary.button.danger { border: 1px solid var(--bad); color: var(--bad); border-
 @keyframes splash-text { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .splash { display: none; } }
+/* Éditeur : boutons d'insertion ; import et export repliables. */
+.md-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.md-insert { padding: 4px 10px; font-size: .9em; }
+details.import, details.export { display: inline-block; }
+details.import > summary, details.export > summary { list-style: none; display: inline-block; cursor: pointer; }
+details.import > summary::-webkit-details-marker, details.export > summary::-webkit-details-marker { display: none; }
+details.import form { margin-top: 8px; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+details.export[open] > summary { margin-right: 6px; }

@@ -792,3 +792,36 @@ async fn moved_folders_and_lists_keep_their_rights_and_sharing() {
     tokio::task::spawn_blocking(move || super::reconcile::run(&st)).await.unwrap();
     assert!(f.state.shares.read().unwrap().is_shared(&format!("Ailleurs/{file}")));
 }
+
+#[tokio::test]
+async fn new_templates_open_the_editor_and_lists_import_and_export() {
+    let f = fixture("impexp");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    {
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.accounts.iter_mut().find(|a| a.name == "chef").unwrap().rights.insert("Clients".into(), Right::Manage);
+    }
+    // Nouveau modèle : l'éditeur s'ouvre, avec ses boutons d'insertion.
+    let (status, headers, _) = call(&f.app, form("/api/mklist", &chef, &format!("csrf={ccsrf}&parent=Clients&name=Ronde"))).await;
+    assert_eq!((status, headers.get(header::LOCATION).unwrap().to_str().unwrap()), (StatusCode::SEE_OTHER, "/e/Clients/Ronde%2Emd"));
+    let (_, _, editor) = call(&f.app, get("/e/Clients/Ronde.md", &chef)).await;
+    assert!(editor.contains("class=\"md-insert\"") && editor.contains("data-text=\"- [ ] \""), "{editor}");
+    // Importer un modèle (Créer) ; Alice (Collaborer) ne peut pas.
+    let body = format!("csrf={ccsrf}&parent=Clients&name=Import%C3%A9&text=%23+Ronde+de+nuit%0A-+%5B+%5D+Portes%0A");
+    let (status, headers, _) = call(&f.app, form("/api/import", &chef, &body)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "import");
+    let loc = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    assert!(f.root.join("Clients/Importé.md").is_file(), "{loc}");
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    assert_eq!(call(&f.app, form("/api/import", &alice, &format!("csrf={acsrf}&parent=Clients&name=x&text=%23+x"))).await.0, StatusCode::FORBIDDEN);
+    // Mes listes : chacun peut importer sa propre liste.
+    assert_eq!(call(&f.app, form("/api/import", &alice, &format!("csrf={acsrf}&parent=~&name=Perso&text=%23+Perso%0A-+%5B+%5D+a"))).await.0, StatusCode::SEE_OTHER);
+    // Exporter : Markdown téléchargé, rapport HTML sans script.
+    let (status, headers, md) = call(&f.app, get("/x/Clients/visite.md?format=md", &alice)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().starts_with("attachment") && md.contains("- [ ] Accueil"));
+    let (_, headers, html) = call(&f.app, get("/x/Clients/visite.md?format=html", &alice)).await;
+    assert!(html.contains("Accueil") && !html.contains("<script"), "{html}");
+    assert!(headers.get("content-security-policy").unwrap().to_str().unwrap().contains("default-src 'none'"));
+    assert_eq!(call(&f.app, get("/x/Interne/secret.md?format=md", &alice)).await.0, StatusCode::FORBIDDEN);
+}

@@ -1,3 +1,40 @@
+// Éditeur : boutons d'insertion au curseur ; import : le fichier choisi est lu ici et envoyé
+// comme texte (le serveur le vérifie), le nom est proposé d'après le fichier.
+(function () {
+  "use strict";
+  var area = document.querySelector(".md-text");
+  document.querySelectorAll(".md-insert").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!area) return;
+      var text = btn.getAttribute("data-text") || "";
+      var lineStart = btn.getAttribute("data-line") === "true";
+      var back = Number(btn.getAttribute("data-back") || 0);
+      var pos = area.selectionStart || 0;
+      var before = area.value.slice(0, pos);
+      var piece = lineStart && before.length > 0 && !before.endsWith("\n") ? "\n" + text : text;
+      area.value = before + piece + area.value.slice(area.selectionEnd || pos);
+      var cursor = pos + piece.length - back;
+      area.focus();
+      area.setSelectionRange(cursor, cursor);
+      area.dispatchEvent(new Event("input"));
+    });
+  });
+  document.querySelectorAll(".import-form").forEach(function (form) {
+    var file = form.querySelector(".import-file");
+    var text = form.querySelector("textarea[name=text]");
+    var name = form.querySelector("input[name=name]");
+    if (!file || !text) return;
+    file.addEventListener("change", function () {
+      var f = file.files && file.files[0];
+      if (!f) return;
+      if (name && !name.value) name.value = f.name.replace(/\.(md|markdown|txt)$/i, "");
+      var reader = new FileReader();
+      reader.onload = function () { text.value = String(reader.result || ""); };
+      reader.readAsText(f);
+    });
+  });
+})();
+
 // Liste des personnes à inviter : la recherche masque les rangées qui ne correspondent pas.
 (function () {
   "use strict";

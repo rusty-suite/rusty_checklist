@@ -96,6 +96,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/f/{*path}", get(folder))
         .route("/l/{*path}", get(list))
         .route("/e/{*path}", get(template_editor))
+        .route("/x/{*path}", get(export_list))
+        .route("/api/import", post(api_import))
         .route("/api/template", post(api_template))
         .route("/summary", get(summary))
         .route("/api/edit", post(api_edit))
@@ -785,6 +787,10 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
     if !tg.mine && !tg.rel.is_empty() && !tg.store.is_mount_point(&tg.rel) && right(&st, &who, &tg.rel) >= Some(Right::Manage) {
         body.push_str(&format!("<div class=\"actions\">{}</div>", danger_form(&st, "/api/remove", &csrf, &tg.rel, &t("web.remove_folder"))));
     }
+    // Importer un fichier .md : modèle dans un dossier (« Créer »), ou liste dans « Mes listes ».
+    if (tg.mine || a.create) && tg.store.resolve(&tg.rel).is_some_and(|d| d.is_dir()) {
+        body.push_str(&import_form(&st, &csrf, &tg.url_path(), tg.mine));
+    }
     // Création seulement dans un vrai dossier (pas un dossier virtuel de montage).
     if a.create && tg.store.resolve(&tg.rel).is_some_and(|d| d.is_dir()) {
         body.push_str(&format!(
@@ -796,8 +802,8 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
             p = esc(&tg.url_path()),
             dir_ph = esc(&t("web.folder_name")),
             dir = esc(&t("web.new_folder")),
-            list_ph = esc(&t("web.list_name")),
-            list = esc(&t("web.new_list")),
+            list_ph = esc(&t(if tg.mine { "web.list_name" } else { "web.template_name" })),
+            list = esc(&t(if tg.mine { "web.new_list" } else { "web.new_template" })),
         ));
     }
     let title = if tg.rel.is_empty() { t(if tg.mine { "web.my_lists" } else { "web.folders" }) } else { tg.rel.clone() };
@@ -947,6 +953,14 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     if a.edit_template {
         actions.push_str(&format!("<a class=\"button\" href=\"/e/{}\">{}</a>", path_url(&url), esc(&t("web.edit_template"))));
     }
+    // Exporter : Markdown (fichier) ou rapport HTML (à imprimer ou enregistrer en PDF).
+    actions.push_str(&format!(
+        "<details class=\"export\"><summary class=\"button\">{title}</summary><a class=\"button\" href=\"/x/{href}?format=md\">{md}</a> <a class=\"button\" href=\"/x/{href}?format=html\" target=\"_blank\" rel=\"noopener\">{html}</a></details>",
+        title = esc(&t("web.export")),
+        href = path_url(&url),
+        md = esc(&t("export.markdown")),
+        html = esc(&t("export.html")),
+    ));
     if can_rename {
         let field = format!("<input name=\"name\" required maxlength=\"120\" value=\"{}\" aria-label=\"{}\">", esc(&display), esc(&t("web.rename")));
         actions.push_str(&format!("<details class=\"rename\"><summary class=\"button\">{}</summary>{}</details>", esc(&t("web.rename")), action_form("/api/rename", &csrf, &url, &field, &t("web.rename_save"), "")));
@@ -1038,6 +1052,83 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     Html(page(&st, &title, &who, &body, Some(&csrf))).into_response()
 }
 
+// ─── Importer, exporter ───────────────────────────────────────────────────────
+
+/// Taille maximale d'une checklist importée (Markdown).
+const IMPORT_MAX: usize = 200_000;
+
+/// « Importer un fichier » : le fichier est lu dans le navigateur (app.js) et envoyé comme
+/// texte ; le serveur le vérifie puis crée le modèle (ou la liste).
+fn import_form(st: &AppState, csrf: &str, parent: &str, mine: bool) -> String {
+    let t = &st.t;
+    format!(
+        "<details class=\"import\"><summary class=\"button\">{title}</summary><form method=\"post\" action=\"/api/import\" class=\"inline import-form\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"parent\" value=\"{parent}\"><textarea name=\"text\" hidden></textarea>\
+         <p class=\"muted\">{help}</p><input type=\"file\" class=\"import-file\" accept=\".md,.markdown,.txt,text/markdown,text/plain\" required><input name=\"name\" required maxlength=\"120\" placeholder=\"{name_ph}\"><button class=\"primary\" type=\"submit\">{save}</button></form></details>",
+        title = esc(&t(if mine { "web.import_list" } else { "web.import_template" })),
+        csrf = esc(csrf),
+        parent = esc(parent),
+        help = esc(&t("web.import_help")),
+        name_ph = esc(&t(if mine { "web.list_name" } else { "web.template_name" })),
+        save = esc(&t("web.import")),
+    )
+}
+
+async fn api_import(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, form_value(&form, "parent").unwrap_or("")) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || !(tg.mine || access(&st, &who, &tg).create) {
+        return forbidden(&st);
+    }
+    let text = form_value(&form, "text").unwrap_or("");
+    let name = form_value(&form, "name").unwrap_or("").trim().trim_end_matches(".md").to_string();
+    // Texte seulement, taille bornée ; il est relu par le lecteur Markdown (jamais interprété).
+    if text.trim().is_empty() || text.len() > IMPORT_MAX || text.contains('\0') || name.is_empty() {
+        return forbidden(&st);
+    }
+    match tg.store.create_list(&tg.rel, &name, text) {
+        Ok(path) => {
+            log::info!("{who} a importé {path}");
+            let url = if tg.mine { format!("~/{path}") } else { path };
+            Redirect::to(&format!("/l/{}", path_url(&url))).into_response()
+        }
+        Err(e) => {
+            log::info!("Import refusé ({e})");
+            forbidden(&st)
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ExportQuery {
+    #[serde(default)]
+    format: String,
+}
+
+/// Exporter une liste visible : Markdown (téléchargement) ou rapport HTML (texte échappé,
+/// aucun script, lignes « non imprimées » retirées).
+async fn export_list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(path): UrlPath<String>, Query(q): Query<ExportQuery>) -> Response {
+    let Some((who, _)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &path) else { return forbidden(&st) };
+    if !access(&st, &who, &tg).view {
+        return forbidden(&st);
+    }
+    let Some((doc, _)) = tg.store.read(&tg.rel) else { return forbidden(&st) };
+    let name = if tg.mine { copies_of(&st, &who).display_name(&tg.rel) } else { st.shares.read().map(|s| shared_name(&s, &tg.rel)).unwrap_or_else(|_| stem_of(&tg.rel)) };
+    let t = &st.t;
+    if q.format == "md" {
+        let text = crate::markdown::write(&doc);
+        let file = format!("{}.md", name.replace(['"', '\\', '/', '\r', '\n'], "_"));
+        return ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\""))], text).into_response();
+    }
+    let state = |s: State| t(s.key());
+    let generated = t("export.generated").replace("{app}", "Rusty Checklist").replace("{date}", &format_date(now_secs()));
+    let html = crate::export::render(&doc, crate::export::Format::Html, &crate::export::Labels { state: &state, generated });
+    // Rapport autonome : ses propres styles en ligne, aucun script (politique stricte).
+    let mut res = Html(html).into_response();
+    res.headers_mut().insert("content-security-policy", HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; img-src data:"));
+    res
+}
+
 // ─── Édition d'un modèle ──────────────────────────────────────────────────────
 
 /// Éditeur web d'un modèle : son Markdown, coloré par `app.js` (calque derrière la zone de
@@ -1052,6 +1143,25 @@ async fn template_editor(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap
     Html(page(&st, &tg.rel, &who, &editor_html(&st, &tg.rel, &text, &csrf, None), Some(&csrf))).into_response()
 }
 
+/// Boutons d'insertion de l'éditeur : (clé de langue, texte inséré, en début de ligne, recul du
+/// curseur depuis la fin) — comme le mode Texte du programme.
+const EDITOR_SNIPPETS: [(&str, &str, bool, usize); 7] = [
+    ("editor.type_title", "# ", true, 0),
+    ("editor.type_section", "## ", true, 0),
+    ("editor.type_task", "- [ ] ", true, 0),
+    ("editor.type_choice", "- ( ) ", true, 0),
+    ("editor.type_field", "-  {}", true, 3),
+    ("editor.snippet_note", " {}", false, 1),
+    ("editor.snippet_noprint", " <!-- noprint -->", false, 0),
+];
+
+fn editor_tools(st: &AppState) -> String {
+    EDITOR_SNIPPETS
+        .iter()
+        .map(|(key, text, line, back)| format!("<button type=\"button\" class=\"md-insert\" data-text=\"{}\" data-line=\"{line}\" data-back=\"{back}\">{}</button>", esc(text), esc(&(st.t)(key))))
+        .collect()
+}
+
 fn editor_html(st: &AppState, rel: &str, text: &str, csrf: &str, message: Option<&str>) -> String {
     let t = &st.t;
     let dir = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
@@ -1059,10 +1169,11 @@ fn editor_html(st: &AppState, rel: &str, text: &str, csrf: &str, message: Option
     format!(
         "{crumbs}<h1>{title}</h1><p class=\"muted\">{help}</p>{msg}\
          <form method=\"post\" action=\"/api/template\" class=\"editor\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"path\" value=\"{path}\"><input type=\"hidden\" name=\"base\" value=\"{base}\">\
-         <div class=\"md-edit\"><pre class=\"md-layer\" aria-hidden=\"true\"></pre><textarea name=\"text\" class=\"md-text\" spellcheck=\"false\" maxlength=\"200000\">{text}</textarea></div>\
+         <div class=\"md-tools\">{tools}</div><div class=\"md-edit\"><pre class=\"md-layer\" aria-hidden=\"true\"></pre><textarea name=\"text\" class=\"md-text\" spellcheck=\"false\" maxlength=\"200000\">{text}</textarea></div>\
          <details class=\"history\"><summary>{syntax_title}</summary><pre>{syntax}</pre></details>\
          <div class=\"actions\"><button class=\"primary\" type=\"submit\">{save}</button><a class=\"button\" href=\"/l/{url}\">{cancel}</a></div></form>",
         crumbs = breadcrumb(st, dir, false),
+        tools = editor_tools(st),
         title = esc(&t("web.edit_template_title").replace("{name}", rel.rsplit('/').next().unwrap_or(rel))),
         help = esc(&t("web.edit_template_help")),
         csrf = esc(csrf),
@@ -1281,7 +1392,9 @@ fn create(st: &AppState, headers: &HeaderMap, f: CreateForm, dir: bool) -> Respo
         Ok(path) => {
             log::info!("{who} a créé {path}");
             let url = if tg.mine { format!("~/{path}") } else { path };
-            Redirect::to(&format!("/{}/{}", if dir { "f" } else { "l" }, path_url(&url))).into_response()
+            // Nouveau modèle (arborescence partagée) : son éditeur s'ouvre tout de suite.
+            let page = if dir { "f" } else if tg.mine { "l" } else { "e" };
+            Redirect::to(&format!("/{page}/{}", path_url(&url))).into_response()
         }
         Err(e) => {
             log::info!("Création refusée ({e})");
