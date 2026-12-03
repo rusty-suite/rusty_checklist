@@ -1,19 +1,50 @@
 //! Listes partagées : un fichier du dossier partagé est un **modèle** par défaut (l'utiliser
-//! en fait une copie personnelle) ou une **liste partagée** (remplie par tous ceux qui ont le
-//! droit « Collaborer », en direct).
+//! en fait une copie personnelle) ou une **liste partagée** (remplie à plusieurs, en direct).
 //!
-//! La marque est gardée dans les données du serveur (`<données>/server/shared.toml`), hors
-//! des dossiers partagés : personne ne peut la changer en déposant un fichier.
+//! Une liste partagée peut l'être avec **tout le monde** (ceux qui ont le droit
+//! « Collaborer » sur son dossier) ou avec des **comptes et groupes choisis** : seuls eux, la
+//! personne qui l'a partagée et les administrateurs la voient alors.
+//!
+//! Gardé dans les données du serveur (`<données>/server/shared.toml`), hors des dossiers
+//! partagés : personne ne peut le changer en déposant un fichier.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+/// Avec qui une liste est partagée.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Audience {
+    /// Compte qui a partagé la liste (la voit et règle le partage).
+    #[serde(default)]
+    pub owner: String,
+    /// Comptes et groupes choisis ; les deux vides : tous ceux qui ont accès au dossier.
+    #[serde(default)]
+    pub accounts: Vec<String>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+}
+
+impl Audience {
+    /// Partagée avec des personnes choisies (et non avec tout le dossier) ?
+    pub fn restricted(&self) -> bool {
+        !self.accounts.is_empty() || !self.groups.is_empty()
+    }
+
+    /// Le compte fait-il partie du partage (nommé, ou membre d'un groupe nommé) ?
+    pub fn includes(&self, account: &str, groups_of_account: &[String]) -> bool {
+        self.accounts.iter().any(|a| a.eq_ignore_ascii_case(account)) || self.groups.iter().any(|g| groups_of_account.iter().any(|x| x.eq_ignore_ascii_case(g)))
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shares {
     /// Chemins (dans l'arborescence du serveur) des listes partagées.
     #[serde(default)]
     shared: BTreeSet<String>,
+    /// Avec qui chaque liste est partagée (absente : tout le dossier, sans propriétaire).
+    #[serde(default)]
+    audience: BTreeMap<String, Audience>,
 }
 
 impl Shares {
@@ -36,12 +67,31 @@ impl Shares {
         self.shared.contains(path)
     }
 
+    /// Marque ou démarque une liste partagée (démarquée : son partage est oublié).
     pub fn set(&mut self, path: &str, shared: bool) {
         if shared {
             self.shared.insert(path.to_string());
         } else {
             self.shared.remove(path);
+            self.audience.remove(path);
         }
+    }
+
+    pub fn audience(&self, path: &str) -> Audience {
+        self.audience.get(path).cloned().unwrap_or_default()
+    }
+
+    pub fn set_audience(&mut self, path: &str, audience: Audience) {
+        self.audience.insert(path.to_string(), audience);
+    }
+
+    /// Listes partagées nommément avec ce compte (pour « Partagées avec moi »).
+    pub fn shared_with(&self, account: &str, groups_of_account: &[String]) -> Vec<String> {
+        self.shared
+            .iter()
+            .filter(|p| self.audience.get(*p).is_some_and(|a| a.restricted() && (a.includes(account, groups_of_account) || a.owner.eq_ignore_ascii_case(account))))
+            .cloned()
+            .collect()
     }
 }
 
@@ -56,9 +106,17 @@ mod tests {
         s.set("Clients/audit.md", true);
         s.set("x.md", true);
         s.set("x.md", false);
+        s.set_audience("Clients/audit.md", Audience { owner: "chef".into(), accounts: vec!["alice".into()], groups: vec!["techs".into()] });
         s.save(&dir).unwrap();
         let back = Shares::load(&dir);
         assert!(back.is_shared("Clients/audit.md") && !back.is_shared("x.md"));
+        let a = back.audience("Clients/audit.md");
+        assert!(a.restricted() && a.includes("Alice", &[]) && a.includes("bob", &["TECHS".into()]) && !a.includes("bob", &[]));
+        assert_eq!(back.shared_with("bob", &["techs".into()]), ["Clients/audit.md"]);
+        assert!(back.shared_with("carla", &[]).is_empty());
+        // Ancien fichier (sans partage nommé) : lu, partagé avec tout le dossier.
+        let old: Shares = toml::from_str("shared = [\"a.md\"]").unwrap();
+        assert!(old.is_shared("a.md") && !old.audience("a.md").restricted());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
