@@ -381,8 +381,10 @@ fn access(st: &AppState, who: &str, t: &Target) -> Access {
 }
 
 /// La liste (de l'arborescence partagée) est-elle visible pour ce compte ?
+/// La liste (de l'arborescence partagée) existe-t-elle encore, et ce compte y a-t-il accès ?
+/// Une liste supprimée ou retirée n'apparaît plus nulle part (cartes, accueil, client).
 fn visible(st: &AppState, who: &str, rel: &str) -> bool {
-    access(st, who, &Target { store: st.store.clone(), rel: rel.to_string(), mine: false }).view
+    st.store.resolve(rel).is_some_and(|p| p.is_file()) && access(st, who, &Target { store: st.store.clone(), rel: rel.to_string(), mine: false }).view
 }
 
 /// Champs répétés d'un formulaire (cases à cocher « account » et « group »).

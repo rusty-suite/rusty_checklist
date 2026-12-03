@@ -30,6 +30,8 @@ err_changed = "Dieser Server zeigt ein anderes Zertifikat als beim letzten Mal: 
 err_login = "Falscher Kontoname oder falsches Passwort (oder zu viele Versuche)."
 err_session = "Sitzung abgelaufen: erneut verbinden."
 err_network = "Server nicht erreichbar"
+closed_title = "Liste geschlossen"
+closed_text = "{name}: Sie haben keinen Zugriff mehr auf diese Liste, oder sie wurde gelöscht."
 conflict = "Von jemand anderem geändert"
 tab_note = "Liste eines Servers: Änderungen werden automatisch gesendet"
 

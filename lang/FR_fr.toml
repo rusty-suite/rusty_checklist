@@ -30,6 +30,8 @@ err_changed = "Ce serveur présente un autre certificat que la dernière fois : 
 err_login = "Nom de compte ou mot de passe incorrect (ou trop d'essais)."
 err_session = "Session expirée : reconnectez-vous."
 err_network = "Serveur injoignable"
+closed_title = "Liste fermée"
+closed_text = "{name} : vous n'avez plus accès à cette liste, ou elle a été supprimée."
 conflict = "Modifié par quelqu'un d'autre"
 tab_note = "Liste d'un serveur : les modifications partent automatiquement"
 

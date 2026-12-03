@@ -600,3 +600,34 @@ fn heavy_client_talks_to_a_real_server() {
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
+
+#[tokio::test]
+async fn deleted_or_withdrawn_lists_disappear_everywhere() {
+    let f = fixture("gone");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let (bob, _) = login(&f.app, "bob").await;
+    assert!(call(&f.app, get("/", &bob)).await.2.contains(&url));
+    // Retiré du partage : plus rien chez Bob (accueil, client).
+    let revoke = form("/api/revoke", &chef, &format!("csrf={ccsrf}&path={}&account=bob", rel.replace('/', "%2F")));
+    assert_eq!(call(&f.app, revoke).await.0, StatusCode::SEE_OTHER);
+    assert!(!call(&f.app, get("/", &bob)).await.2.contains(&url));
+    let (_, _, json) = call(&f.app, get("/api/home", &bob)).await;
+    assert!(!json.contains(&rel), "{json}");
+    // Supprimée du disque (hors du programme) : plus rien nulle part, même pour Chef.
+    assert!(call(&f.app, get("/", &chef)).await.2.contains(&url));
+    std::fs::remove_file(f.root.join(&rel)).unwrap();
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    assert!(!home.contains(&url), "{home}");
+    let (_, _, folder) = call(&f.app, get("/f/Clients", &chef)).await;
+    assert!(!folder.contains(&url));
+    let (_, _, json) = call(&f.app, get("/api/home", &chef)).await;
+    assert!(!json.contains(&rel), "{json}");
+    // Le modèle redevient « à commencer » pour Chef.
+    let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &chef)).await;
+    assert!(json.contains("\"path\":\"Clients/visite.md\"") && json.contains("\"state\":\"start\""), "{json}");
+}

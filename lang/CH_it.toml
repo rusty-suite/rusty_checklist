@@ -30,6 +30,8 @@ err_changed = "Questo server presenta un certificato diverso dall'ultima volta: 
 err_login = "Nome dell'account o password errati (o troppi tentativi)."
 err_session = "Sessione scaduta: riconnettiti."
 err_network = "Server irraggiungibile"
+closed_title = "Lista chiusa"
+closed_text = "{name}: non hai più accesso a questa lista, oppure è stata eliminata."
 conflict = "Modificato da qualcun altro"
 tab_note = "Lista di un server: le modifiche partono automaticamente"
 
