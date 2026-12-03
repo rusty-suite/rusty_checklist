@@ -96,10 +96,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/mkdir", post(api_mkdir))
         .route("/api/mklist", post(api_mklist))
         .route("/api/use", post(api_use))
-        .route("/api/share", post(api_share))
+        .route("/api/invite", post(api_invite))
         .route("/api/unshare", post(api_unshare))
-        .route("/api/publish", post(api_publish))
-        .route("/api/audience", post(api_audience))
         .route("/api/revoke", post(api_revoke))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
@@ -400,7 +398,7 @@ fn audience_from(st: &AppState, who: &str, form: &[(String, String)]) -> super::
     let Ok(acc) = st.accounts.read() else { return Default::default() };
     let accounts = form_values(form, "account").into_iter().filter_map(|n| acc.find(&n).map(|a| a.name.clone())).filter(|n| !n.eq_ignore_ascii_case(who)).collect();
     let groups = form_values(form, "group").into_iter().filter_map(|n| acc.groups.iter().find(|g| g.name.eq_ignore_ascii_case(&n)).map(|g| g.name.clone())).collect();
-    super::shares::Audience { owner: who.to_string(), accounts, groups }
+    super::shares::Audience { owner: who.to_string(), accounts, groups, ..Default::default() }
 }
 
 /// Cases « partager avec » : comptes (sauf soi-même) et groupes ; rien de coché = tous ceux
@@ -420,9 +418,7 @@ fn audience_picker(st: &AppState, who: &str, current: &super::shares::Audience) 
     let accounts: Vec<String> = acc.accounts.iter().map(|a| a.name.clone()).filter(|n| !n.eq_ignore_ascii_case(who)).collect();
     let groups: Vec<String> = acc.groups.iter().map(|g| g.name.clone()).collect();
     format!(
-        "<details class=\"audience\"><summary>{title}</summary><p class=\"muted\">{help}</p>{gl}{g}{al}{a}</details>",
-        title = esc(&t("web.share_with")),
-        help = esc(&t("web.share_with_help")),
+        "<div class=\"audience\">{gl}{g}{al}{a}</div>",
         gl = if groups.is_empty() { String::new() } else { format!("<div class=\"muted\">{}</div>", esc(&t("web.groups"))) },
         g = boxes("group", groups, &current.groups),
         al = if accounts.is_empty() { String::new() } else { format!("<div class=\"muted\">{}</div>", esc(&t("web.accounts"))) },
@@ -460,6 +456,126 @@ fn progress_html(p: Option<(usize, usize, usize)>, t: &dyn Fn(&str) -> String) -
     format!("<div class=\"bar\"><span style=\"width:{pct}%\"></span></div><small>{done}/{total} · {pct} %{bad_html}</small>")
 }
 
+/// Ce qu'un compte voit d'une checklist : **à commencer** (modèle pas encore rempli),
+/// **en cours** (sa liste) ou **partagée** (remplie à plusieurs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardState {
+    Start,
+    Progress,
+    Shared,
+}
+
+impl CardState {
+    fn key(self) -> &'static str {
+        match self {
+            CardState::Start => "start",
+            CardState::Progress => "progress",
+            CardState::Shared => "shared",
+        }
+    }
+}
+
+/// Carte d'une checklist, telle que le compte la voit.
+struct Card {
+    /// Adresse ouverte au clic (sa liste si elle existe, sinon le modèle).
+    url: String,
+    name: String,
+    sub: String,
+    progress: Option<(usize, usize, usize)>,
+    state: CardState,
+    modified: u64,
+}
+
+/// Nom affiché d'une liste partagée (rangée sous un identifiant caché).
+fn shared_name(shares: &super::shares::Shares, path: &str) -> String {
+    let a = shares.audience(path);
+    if a.name.is_empty() { stem_of(path) } else { a.name }
+}
+
+fn stem_of(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md").to_string()
+}
+
+fn modified_of(p: Option<std::path::PathBuf>) -> u64 {
+    p.and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// La liste du compte pour un modèle : sa copie, ou la liste partagée qu'elle est devenue.
+fn my_list_of(st: &AppState, who: &str, copies: &super::copies::Copies, source: &str) -> Option<String> {
+    if let Some(file) = copies.of_source(&personal_dir(st, who), source) {
+        return Some(format!("~/{file}"));
+    }
+    copies.shared_of(source).filter(|p| st.shares.read().is_ok_and(|s| s.is_shared(p)) && visible(st, who, p))
+}
+
+/// Carte d'une liste de l'arborescence partagée, pour ce compte (`None` : invisible).
+fn shared_tree_card(st: &AppState, who: &str, copies: &super::copies::Copies, shares: &super::shares::Shares, rel: &str, progress: Option<(usize, usize, usize)>) -> Option<Card> {
+    if !visible(st, who, rel) {
+        return None;
+    }
+    if shares.is_shared(rel) {
+        let a = shares.audience(rel);
+        let sub = if a.restricted() { audience_text(st, &a) } else { String::new() };
+        return Some(Card { url: rel.to_string(), name: shared_name(shares, rel), sub, progress, state: CardState::Shared, modified: modified_of(st.store.resolve(rel)) });
+    }
+    // Modèle : sa liste s'il l'a commencée, sinon « à commencer ».
+    match my_list_of(st, who, copies, rel) {
+        Some(url) => {
+            let t = target(st, who, &url)?;
+            let progress = t.store.read(&t.rel).map(|(d, _)| super::store::progress_of(&d));
+            let state = if t.mine { CardState::Progress } else { CardState::Shared };
+            Some(Card { url, name: stem_of(rel), sub: String::new(), progress, state, modified: modified_of(t.store.resolve(&t.rel)) })
+        }
+        None => Some(Card { url: rel.to_string(), name: stem_of(rel), sub: String::new(), progress: None, state: CardState::Start, modified: 0 }),
+    }
+}
+
+/// « Mes checklists » : mes listes en cours et les listes partagées avec moi, les plus
+/// récemment modifiées d'abord.
+fn my_checklists(st: &AppState, who: &str) -> Vec<Card> {
+    let copies = copies_of(st, who);
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let mut cards = Vec::new();
+    if let Some(store) = personal_store(st, who) {
+        for e in store.all_lists(&|_| true) {
+            let modified = e.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            cards.push(Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified });
+        }
+    }
+    let groups = st.accounts.read().map(|a| a.group_names_of(who)).unwrap_or_default();
+    let mut shared: Vec<String> = shares.shared_with(who, &groups);
+    // Listes partagées avec tout un dossier, ouvertes récemment.
+    let recent: Vec<String> = st.recent.lock().ok().and_then(|r| r.get(who).cloned()).unwrap_or_default();
+    shared.extend(recent.into_iter().filter(|p| !p.starts_with('~') && shares.is_shared(p)));
+    shared.sort();
+    shared.dedup();
+    for p in shared {
+        let progress = st.store.read(&p).map(|(d, _)| super::store::progress_of(&d));
+        if let Some(c) = shared_tree_card(st, who, &copies, &shares, &p, progress) {
+            cards.push(c);
+        }
+    }
+    cards.sort_by(|a, b| b.modified.cmp(&a.modified));
+    cards
+}
+
+fn card_html(st: &AppState, c: &Card) -> String {
+    let t = &st.t;
+    let (icon, class, key) = match c.state {
+        CardState::Start => (ICON_LIST, "template", "web.badge_template"),
+        CardState::Progress => (ICON_LIST, "mine", "web.badge_mine"),
+        CardState::Shared => (ICON_SHARED, "shared", "web.badge_shared"),
+    };
+    let prog = if c.state == CardState::Start { format!("<small class=\"muted\">{}</small>", esc(&t("web.start_hint"))) } else { progress_html(c.progress, &**t) };
+    format!(
+        "<a class=\"card entry\" href=\"/l/{href}\">{icon}<div class=\"body\"><div class=\"title\"><strong>{name}</strong><span class=\"badge {class}\">{badge}</span></div>{sub}{prog}</div></a>",
+        href = path_url(&c.url),
+        name = esc(&c.name),
+        badge = esc(&t(key)),
+        sub = if c.sub.is_empty() { String::new() } else { format!("<small class=\"muted\">{}</small>", esc(&c.sub)) },
+    )
+}
+
 /// Badge d'une liste : modèle, liste partagée ou copie personnelle.
 fn badge(t: &dyn Fn(&str) -> String, mine: bool, shared: bool) -> String {
     let (class, key) = if mine {
@@ -472,19 +588,6 @@ fn badge(t: &dyn Fn(&str) -> String, mine: bool, shared: bool) -> String {
     format!("<span class=\"badge {class}\">{}</span>", esc(&t(key)))
 }
 
-/// Carte d'une liste (`url` : chemin d'adresse, `~/…` pour l'espace personnel).
-fn list_card(st: &AppState, url: &str, name: &str, sub: &str, progress: Option<(usize, usize, usize)>, mine: bool, shared: bool) -> String {
-    let t = &st.t;
-    let icon = if shared { ICON_SHARED } else { ICON_LIST };
-    format!(
-        "<a class=\"card entry\" href=\"/l/{href}\">{icon}<div class=\"body\"><div class=\"title\"><strong>{name}</strong>{badge}</div>{sub}{prog}</div></a>",
-        href = path_url(url),
-        name = esc(name.trim_end_matches(".md")),
-        badge = badge(&**t, mine, shared),
-        sub = if sub.is_empty() { String::new() } else { format!("<small class=\"muted\">{}</small>", esc(sub)) },
-        prog = progress_html(progress, &**t),
-    )
-}
 
 fn folder_card(url: &str, name: &str) -> String {
     format!("<a class=\"card entry dir\" href=\"/f/{}\">{ICON_FOLDER}<div class=\"body\"><strong>{}</strong></div></a>", path_url(url), esc(name))
@@ -493,48 +596,18 @@ fn folder_card(url: &str, name: &str) -> String {
 async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
-    // Mes listes : copies personnelles des modèles utilisés.
-    let mut body = format!("<h1>{}</h1>", esc(&t("web.my_lists")));
-    let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default();
-    let copies = copies_of(&st, &who);
-    if mine.is_empty() {
+    let mut body = format!("<h1>{}</h1>", esc(&t("web.my_checklists")));
+    let cards = my_checklists(&st, &who);
+    if cards.is_empty() {
         body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))));
     } else {
         body.push_str("<div class=\"grid\">");
-        for e in &mine {
-            body.push_str(&list_card(&st, &format!("~/{}", e.path), &mine_name(&copies, &e.path), "", e.progress, true, false));
+        for c in &cards {
+            body.push_str(&card_html(&st, c));
         }
         body.push_str("</div>");
     }
-    // Partagées nommément avec moi (ou par moi), même hors de mes dossiers.
-    let groups = st.accounts.read().map(|a| a.group_names_of(&who)).unwrap_or_default();
-    let with_me = st.shares.read().map(|s| s.shared_with(&who, &groups)).unwrap_or_default();
-    let mut cards = String::new();
-    for p in with_me.iter().filter(|p| visible(&st, &who, p)) {
-        let prog = st.store.read(p).map(|(d, _)| super::store::progress_of(&d));
-        let (dir, name) = p.rsplit_once('/').unwrap_or(("", p));
-        cards.push_str(&list_card(&st, p, name, dir, prog, false, true));
-    }
-    if !cards.is_empty() {
-        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">{cards}</div>", esc(&t("web.shared_with_me"))));
-    }
-    // Récentes (les droits ont pu changer depuis : vérifiés à nouveau).
-    let recent: Vec<String> = st.recent.lock().ok().and_then(|r| r.get(&who).cloned()).unwrap_or_default();
-    let mut cards = String::new();
-    for p in &recent {
-        let Some(tg) = target(&st, &who, p).filter(|tg| !tg.mine) else { continue };
-        let a = access(&st, &who, &tg);
-        if !a.view {
-            continue;
-        }
-        let prog = tg.store.read(&tg.rel).map(|(d, _)| super::store::progress_of(&d));
-        let (dir, name) = tg.rel.rsplit_once('/').unwrap_or(("", &tg.rel));
-        cards.push_str(&list_card(&st, &tg.rel, name, dir, prog, false, a.shared));
-    }
-    if !cards.is_empty() {
-        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">{cards}</div>", esc(&t("web.recent"))));
-    }
-    body.push_str(&format!("<h2>{}</h2>", esc(&t("web.folders"))));
+    body.push_str(&format!("<h2>{}</h2>", esc(&t("web.start_checklist"))));
     body.push_str(&folder_html(&st, &who, ""));
     Html(page(&st, &t("web.home"), &who, &body, Some(&csrf))).into_response()
 }
@@ -549,6 +622,7 @@ fn folder_html(st: &AppState, who: &str, path: &str) -> String {
     let t = &st.t;
     let entries = st.store.list_dir(path).unwrap_or_default();
     let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let copies = copies_of(st, who);
     let (mut dirs, mut lists) = (String::new(), String::new());
     for e in entries {
         // Un dossier est montré s'il contient au moins un élément accessible ; une liste, si elle est lisible.
@@ -556,8 +630,8 @@ fn folder_html(st: &AppState, who: &str, path: &str) -> String {
             if right(st, who, &e.path).is_some() || subtree_visible(st, who, &e.path) {
                 dirs.push_str(&folder_card(&e.path, &e.name));
             }
-        } else if visible(st, who, &e.path) {
-            lists.push_str(&list_card(st, &e.path, &e.name, "", e.progress, false, shares.is_shared(&e.path)));
+        } else if let Some(c) = shared_tree_card(st, who, &copies, &shares, &e.path, e.progress) {
+            lists.push_str(&card_html(st, &c));
         }
     }
     if dirs.is_empty() && lists.is_empty() {
@@ -614,7 +688,13 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
         let copies = copies_of(&st, &who);
         let cards: String = entries
             .iter()
-            .map(|e| if e.is_dir { folder_card(&format!("~/{}", e.path), &e.name) } else { list_card(&st, &format!("~/{}", e.path), &mine_name(&copies, &e.path), "", e.progress, true, false) })
+            .map(|e| {
+                if e.is_dir {
+                    folder_card(&format!("~/{}", e.path), &e.name)
+                } else {
+                    card_html(&st, &Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified: 0 })
+                }
+            })
             .collect();
         body.push_str(&if cards.is_empty() { format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))) } else { format!("<div class=\"grid\">{cards}</div>") });
     } else {
@@ -642,32 +722,27 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
 async fn summary(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
-    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
-    let copies = copies_of(&st, &who);
-    let card = |url: &str, e: &super::store::Entry, mine: bool| {
-        let when = e.modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| format_date(d.as_secs())).unwrap_or_default();
-        let dir = if mine { "" } else { e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("") };
-        let sub = if dir.is_empty() { when } else { format!("{dir} · {when}") };
-        let name = if mine { mine_name(&copies, &e.path) } else { e.name.clone() };
-        list_card(&st, url, &name, &sub, e.progress, mine, !mine && shares.is_shared(&e.path))
-    };
     let mut body = format!("<h1>{}</h1>", esc(&t("web.summary")));
-    let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default();
+    let mine = my_checklists(&st, &who);
     if !mine.is_empty() {
-        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", esc(&t("web.my_lists"))));
-        for e in &mine {
-            body.push_str(&card(&format!("~/{}", e.path), e, true));
+        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", esc(&t("web.my_checklists"))));
+        for c in &mine {
+            body.push_str(&card_html(&st, c));
         }
         body.push_str("</div>");
     }
-    let lists = st.store.all_lists(&|p| visible(&st, &who, p));
-    body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", esc(&t("web.folders"))));
-    for e in &lists {
-        body.push_str(&card(&e.path, e, false));
-    }
-    body.push_str("</div>");
-    if lists.is_empty() {
+    let copies = copies_of(&st, &who);
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let cards: Vec<Card> = st.store.all_lists(&|p| visible(&st, &who, p)).iter().filter_map(|e| shared_tree_card(&st, &who, &copies, &shares, &e.path, e.progress)).collect();
+    body.push_str(&format!("<h2>{}</h2>", esc(&t("web.folders"))));
+    if cards.is_empty() {
         body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.empty_folder"))));
+    } else {
+        body.push_str("<div class=\"grid\">");
+        for c in &cards {
+            body.push_str(&card_html(&st, c));
+        }
+        body.push_str("</div>");
     }
     Html(page(&st, &t("web.summary"), &who, &body, Some(&csrf))).into_response()
 }
@@ -738,14 +813,22 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     if !a.view {
         return forbidden(&st);
     }
-    // Modèle dont on a déjà sa liste : c'est elle qui s'ouvre (le modèle reste visible sur demande).
-    let my_copy = if a.copy { copies_of(&st, &who).of_source(&personal_dir(&st, &who), &tg.rel) } else { None };
+    // Modèle dont on a déjà sa liste (copie, ou partagée depuis) : c'est elle qui s'ouvre ;
+    // le modèle reste visible sur demande (« Voir le modèle »).
+    let copies = copies_of(&st, &who);
+    let my_list = if !tg.mine && !a.shared && (a.copy || a.view) { my_list_of(&st, &who, &copies, &tg.rel) } else { None };
     let viewing_template = vq.view.as_deref() == Some("template");
-    if let (Some(copy), false) = (&my_copy, viewing_template) {
-        return Redirect::to(&format!("/l/{}", path_url(&format!("~/{copy}")))).into_response();
+    if let (Some(list), false) = (&my_list, viewing_template) {
+        return Redirect::to(&format!("/l/{}", path_url(list))).into_response();
     }
-    // Ma liste, copie d'un modèle : lien pour revoir le modèle.
-    let copy_info = if tg.mine { copies_of(&st, &who).info(&tg.rel).cloned() } else { None };
+    // Modèle d'origine de la liste affichée (sa copie, ou une liste partagée par « Inviter… »).
+    let source = if tg.mine {
+        copies.info(&tg.rel).map(|c| c.source.clone())
+    } else if a.shared {
+        st.shares.read().ok().map(|s| s.audience(&tg.rel).source).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
     let Some((doc, version)) = tg.store.read(&tg.rel) else { return forbidden(&st) };
     let url = tg.url_path();
     if !tg.mine {
@@ -770,52 +853,35 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     };
     // Modèle : la première modification crée la copie personnelle (l'original ne change pas) ;
     // si l'on a déjà sa liste, le modèle se regarde sans se remplir.
-    let auto_copy = a.copy && my_copy.is_none();
+    let auto_copy = a.copy && my_list.is_none();
     let editable = a.fill || auto_copy;
-    let explain = if my_copy.is_some() { "web.explain_template_view" } else if copy_info.is_some() { "web.explain_my_list" } else { explain };
-    let stem = tg.rel.rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_string();
+    let explain = if my_list.is_some() { "web.explain_template_view" } else if tg.mine && source.is_some() { "web.explain_my_list" } else { explain };
     let mut actions = String::new();
-    if let Some(copy) = &my_copy {
-        actions.push_str(&format!("<a class=\"button primary\" href=\"/l/{}\">{}</a>", path_url(&format!("~/{copy}")), esc(&t("web.back_to_my_list"))));
-    } else if a.copy {
-        actions.push_str(&action_form("/api/use", &csrf, &url, "", &t("web.use"), "primary"));
+    if let Some(list) = &my_list {
+        actions.push_str(&format!("<a class=\"button primary\" href=\"/l/{}\">{}</a>", path_url(list), esc(&t("web.back_to_my_list"))));
     }
-    if let Some(info) = &copy_info {
-        let source = Target { store: st.store.clone(), rel: info.source.clone(), mine: false };
-        if access(&st, &who, &source).view {
-            actions.push_str(&format!("<a class=\"button\" href=\"/l/{}?view=template\">{}</a>", path_url(&info.source), esc(&t("web.view_template"))));
+    // « Inviter… » : sa liste devient partagée avec les personnes choisies ; sur une liste
+    // déjà partagée, change avec qui (personne qui l'a partagée, gestionnaire).
+    let mut shared_line = String::new();
+    let audience = if a.shared && !tg.mine { st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default() } else { Default::default() };
+    if a.shared && !tg.mine {
+        shared_line = format!("<p class=\"shared-with\">{}</p>", esc(&audience_text(&st, &audience)));
+    }
+    let can_invite = (tg.mine && a.publish && (source.is_some() || !creatable_folders(&st, &who).is_empty())) || (a.shared && a.edit_audience);
+    if can_invite {
+        actions.push_str(&invite_form(&st, &who, &url, &csrf, &audience, tg.mine && source.is_none()));
+    }
+    if let Some(src) = &source {
+        let s_target = Target { store: st.store.clone(), rel: src.clone(), mine: false };
+        if access(&st, &who, &s_target).view {
+            actions.push_str(&format!("<a class=\"button\" href=\"/l/{}?view=template\">{}</a>", path_url(src), esc(&t("web.view_template"))));
         }
-    }
-    if a.share_new {
-        // Nouvelle liste partagée, nommée par l'utilisateur ; le modèle reste intact.
-        let name = format!("<input name=\"name\" required maxlength=\"120\" value=\"{}\" aria-label=\"{}\">", esc(&stem), esc(&t("web.list_name")));
-        let picker = audience_picker(&st, &who, &Default::default());
-        actions.push_str(&action_form("/api/share", &csrf, &url, &format!("{name}{picker}"), &t("web.share"), ""));
     }
     if a.unshare {
         actions.push_str(&action_form("/api/unshare", &csrf, &url, "", &t("web.unshare"), ""));
     }
     if a.edit_template {
         actions.push_str(&format!("<a class=\"button\" href=\"/e/{}\">{}</a>", path_url(&url), esc(&t("web.edit_template"))));
-    }
-    // Avec qui la liste est partagée, et réglage (personne qui l'a partagée, gestionnaire).
-    let mut shared_line = String::new();
-    if a.shared && !tg.mine {
-        let audience = st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default();
-        shared_line = format!("<p class=\"shared-with\">{}</p>", esc(&audience_text(&st, &audience)));
-        if a.edit_audience {
-            let picker = audience_picker(&st, &who, &audience);
-            actions.push_str(&action_form("/api/audience", &csrf, &url, &picker, &t("web.audience_save"), ""));
-        }
-    }
-    if a.publish {
-        let folders = creatable_folders(&st, &who);
-        if !folders.is_empty() {
-            let options: String = folders.iter().map(|d| format!("<option value=\"{}\">{}</option>", esc(d), esc(if d.is_empty() { "/" } else { d }))).collect();
-            let select = format!("<select name=\"folder\" aria-label=\"{}\">{options}</select>", esc(&t("web.share_folder")));
-            let picker = audience_picker(&st, &who, &Default::default());
-            actions.push_str(&action_form("/api/publish", &csrf, &url, &format!("{select}{picker}"), &t("web.publish"), ""));
-        }
     }
     if tg.mine {
         actions.push_str(&action_form("/api/delete", &csrf, &url, "", &t("web.delete"), "danger"));
@@ -1187,7 +1253,7 @@ fn make_copy(st: &AppState, who: &str, tg: &Target) -> Option<String> {
     match mine.create_list("", &file, &text) {
         Ok(path) => {
             let name = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
-            copies.add(&path, super::copies::CopyInfo { source: tg.rel.clone(), name });
+            copies.add(&path, super::copies::CopyInfo { source: tg.rel.clone(), name, shared: None });
             if let Err(e) = copies.save(&dir) {
                 log::warn!("Index des copies non enregistré : {e}");
             }
@@ -1201,31 +1267,6 @@ fn make_copy(st: &AppState, who: &str, tg: &Target) -> Option<String> {
     }
 }
 
-/// Partager un modèle : **nouvelle** liste partagée créée dans le même dossier, sous le nom
-/// choisi ; le modèle reste intact.
-async fn api_share(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
-    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
-    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")).filter(|tg| !tg.mine) else { return forbidden(&st) };
-    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || !access(&st, &who, &tg).share_new {
-        return forbidden(&st);
-    }
-    let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
-    let parent = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("").to_string();
-    let name = form_value(&form, "name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or("liste").to_string();
-    let audience = audience_from(&st, &who, &form);
-    match tg.store.create_list_unique(&parent, name.trim_end_matches(".md"), &text) {
-        Ok(path) => {
-            mark_shared(&st, &path, true);
-            set_audience(&st, &path, audience);
-            log::info!("{who} a partagé {} sous {path}", tg.rel);
-            Redirect::to(&format!("/l/{}", path_url(&path))).into_response()
-        }
-        Err(e) => {
-            log::info!("Partage refusé ({e})");
-            forbidden(&st)
-        }
-    }
-}
 
 /// Refaire un modèle d'une liste partagée (droit « Modifier les modèles »).
 async fn api_unshare(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
@@ -1239,55 +1280,7 @@ async fn api_unshare(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Fo
     Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
 }
 
-/// Partager sa propre liste : elle est **déplacée** de l'espace personnel vers le dossier
-/// choisi (droit « Créer »), comme liste partagée ; une seule version, remplie à plusieurs.
-async fn api_publish(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
-    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
-    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")).filter(|tg| tg.mine) else { return forbidden(&st) };
-    let folder = form_value(&form, "folder").unwrap_or("");
-    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || !access(&st, &who, &tg).publish || !creatable_folders(&st, &who).iter().any(|d| d == folder) {
-        return forbidden(&st);
-    }
-    let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
-    // Nom affiché (celui du modèle), jamais l'identifiant caché de la copie.
-    let stem = copies_of(&st, &who).display_name(&tg.rel);
-    let audience = audience_from(&st, &who, &form);
-    match st.store.create_list_unique(folder, &stem, &text) {
-        Ok(path) => {
-            mark_shared(&st, &path, true);
-            set_audience(&st, &path, audience);
-            // Copie personnelle retirée seulement une fois la liste partagée écrite.
-            if let Err(e) = tg.store.delete_list(&tg.rel) {
-                log::warn!("Copie personnelle gardée : {e}");
-            }
-            forget_copy(&st, &who, &tg.rel);
-            log::info!("{who} a partagé sa liste sous {path}");
-            Redirect::to(&format!("/l/{}", path_url(&path))).into_response()
-        }
-        Err(e) => {
-            log::info!("Partage refusé ({e})");
-            forbidden(&st)
-        }
-    }
-}
 
-/// Changer avec qui une liste est partagée.
-async fn api_audience(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
-    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
-    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")).filter(|tg| !tg.mine) else { return forbidden(&st) };
-    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || !access(&st, &who, &tg).edit_audience {
-        return forbidden(&st);
-    }
-    // La personne qui a partagé la liste le reste, même si un gestionnaire change le partage.
-    let owner = st.shares.read().map(|s| s.audience(&tg.rel).owner).unwrap_or_default();
-    let mut audience = audience_from(&st, &who, &form);
-    if !owner.is_empty() {
-        audience.owner = owner;
-    }
-    log::info!("{who} : partage de {} changé", tg.rel);
-    set_audience(&st, &tg.rel, audience);
-    Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
-}
 
 /// Comment un compte accède à une liste partagée.
 #[derive(Clone, Debug, PartialEq)]
@@ -1396,6 +1389,98 @@ async fn api_revoke(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
     Redirect::to(&format!("/l/{}#access", path_url(&tg.rel))).into_response()
 }
 
+/// Bouton « Inviter… » : personnes et groupes à cocher (et, pour une liste sans modèle, le
+/// dossier où la partager).
+fn invite_form(st: &AppState, who: &str, url: &str, csrf: &str, current: &super::shares::Audience, choose_folder: bool) -> String {
+    let t = &st.t;
+    let folder = if choose_folder {
+        let options: String = creatable_folders(st, who).iter().map(|d| format!("<option value=\"{}\">{}</option>", esc(d), esc(if d.is_empty() { "/" } else { d }))).collect();
+        format!("<label class=\"muted\">{} <select name=\"folder\">{options}</select></label>", esc(&t("web.share_folder")))
+    } else {
+        String::new()
+    };
+    let picker = audience_picker(st, who, current);
+    format!(
+        "<details class=\"invite\"><summary class=\"button primary\">{title}</summary><form method=\"post\" action=\"/api/invite\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"path\" value=\"{path}\">\
+         <p class=\"muted\">{help}</p>{folder}{picker}<button class=\"primary\" type=\"submit\">{save}</button></form></details>",
+        title = esc(&t("web.invite")),
+        csrf = esc(csrf),
+        path = esc(url),
+        help = esc(&t("web.invite_help")),
+        save = esc(&t("web.invite_save")),
+    )
+}
+
+/// « Inviter… ». Sur **sa liste** : elle devient une liste partagée (rangée sous un
+/// identifiant caché dans le dossier de son modèle, ou le dossier choisi) avec les personnes
+/// cochées, et reste « sa » liste pour ce modèle. Sur une **liste partagée** : change avec qui.
+async fn api_invite(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) {
+        return forbidden(&st);
+    }
+    let a = access(&st, &who, &tg);
+    let mut audience = audience_from(&st, &who, &form);
+    if !tg.mine {
+        // Liste déjà partagée : la personne qui l'a partagée, son nom et son modèle restent.
+        if !(a.shared && a.edit_audience) {
+            return forbidden(&st);
+        }
+        let old = st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default();
+        audience.owner = if old.owner.is_empty() { who.clone() } else { old.owner };
+        audience.name = old.name;
+        audience.source = old.source;
+        if !audience.restricted() {
+            audience.accounts.push(audience.owner.clone());
+        }
+        log::info!("{who} : partage de {} changé", tg.rel);
+        set_audience(&st, &tg.rel, audience);
+        return Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response();
+    }
+    // Sa liste : personne de coché, rien à partager.
+    if !a.publish || !audience.restricted() {
+        return Redirect::to(&format!("/l/{}", path_url(&tg.url_path()))).into_response();
+    }
+    let copies = copies_of(&st, &who);
+    let info = copies.info(&tg.rel).cloned();
+    let folder = match &info {
+        Some(c) => c.source.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default(),
+        None => match form_value(&form, "folder") {
+            Some(f) if creatable_folders(&st, &who).iter().any(|d| d == f) => f.to_string(),
+            _ => return forbidden(&st),
+        },
+    };
+    let Some(text) = tg.store.read_text(&tg.rel) else { return forbidden(&st) };
+    audience.name = copies.display_name(&tg.rel);
+    audience.source = info.as_ref().map(|c| c.source.clone()).unwrap_or_default();
+    match st.store.create_list(&folder, &super::copies::new_hidden_file("s"), &text) {
+        Ok(path) => {
+            mark_shared(&st, &path, true);
+            set_audience(&st, &path, audience);
+            // La copie personnelle devient la liste partagée : une seule version.
+            {
+                let Ok(_guard) = st.copies_lock.lock() else { return forbidden(&st) };
+                let dir = personal_dir(&st, &who);
+                let mut copies = super::copies::Copies::load(&dir);
+                copies.set_shared(&tg.rel, &path);
+                if let Err(e) = copies.save(&dir) {
+                    log::warn!("Index des copies non enregistré : {e}");
+                }
+            }
+            if let Err(e) = tg.store.delete_list(&tg.rel) {
+                log::warn!("Copie personnelle gardée : {e}");
+            }
+            log::info!("{who} a partagé sa liste ({path})");
+            Redirect::to(&format!("/l/{}", path_url(&path))).into_response()
+        }
+        Err(e) => {
+            log::info!("Partage refusé ({e})");
+            forbidden(&st)
+        }
+    }
+}
+
 /// Enregistre avec qui une liste est partagée.
 fn set_audience(st: &AppState, path: &str, audience: super::shares::Audience) {
     let saved = st.shares.write().map_err(|e| e.to_string()).and_then(|mut s| {
@@ -1462,18 +1547,21 @@ struct PathQuery {
     path: String,
 }
 
-fn entry_of(url: &str, e: &super::store::Entry, mine: bool, shares: &super::shares::Shares) -> crate::protocol::RemoteEntry {
+
+fn remote_entry(c: &Card) -> crate::protocol::RemoteEntry {
     crate::protocol::RemoteEntry {
-        path: url.to_string(),
-        name: e.name.clone(),
-        is_dir: e.is_dir,
-        shared: !mine && !e.is_dir && shares.is_shared(&e.path),
-        mine,
-        progress: e.progress,
+        path: c.url.clone(),
+        name: c.name.clone(),
+        is_dir: false,
+        shared: c.state == CardState::Shared,
+        mine: c.url.starts_with('~'),
+        progress: c.progress,
+        state: c.state.key().to_string(),
     }
 }
 
-/// Contenu d'un dossier (arborescence partagée, ou `~` : espace personnel), selon les droits.
+/// Contenu d'un dossier (arborescence partagée, ou `~` : espace personnel), selon les droits,
+/// avec l'état de chaque checklist pour le compte (comme les cartes des pages).
 async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<PathQuery>) -> Response {
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
     let Some(tg) = target(&st, &who, &q.path) else { return StatusCode::FORBIDDEN.into_response() };
@@ -1487,49 +1575,29 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
     let copies = copies_of(&st, &who);
     let mut entries = Vec::new();
     for e in tg.store.list_dir(&tg.rel).unwrap_or_default() {
-        let url = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
-        let shown = if tg.mine {
-            true
-        } else if e.is_dir {
-            right(&st, &who, &e.path).is_some() || subtree_visible(&st, &who, &e.path)
-        } else {
-            visible(&st, &who, &e.path)
-        };
-        if shown {
-            let mut entry = entry_of(&url, &e, tg.mine, &shares);
-            if tg.mine && !e.is_dir {
-                entry.name = mine_name(&copies, &e.path);
+        if e.is_dir {
+            let shown = tg.mine || right(&st, &who, &e.path).is_some() || subtree_visible(&st, &who, &e.path);
+            if shown {
+                let path = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
+                entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new() });
             }
-            entries.push(entry);
+        } else if tg.mine {
+            let c = Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified: 0 };
+            entries.push(remote_entry(&c));
+        } else if let Some(c) = shared_tree_card(&st, &who, &copies, &shares, &e.path, e.progress) {
+            entries.push(remote_entry(&c));
         }
     }
     Json(crate::protocol::Browse { path: tg.url_path(), entries }).into_response()
 }
 
-/// Accueil du client : mes listes, partagées avec moi, récentes.
+/// Accueil du client : mes checklists (en cours et partagées avec moi).
 async fn api_home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
-    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
-    let copies = copies_of(&st, &who);
-    let mine = personal_store(&st, &who)
-        .map(|s| s.all_lists(&|_| true))
-        .unwrap_or_default()
-        .iter()
-        .map(|e| crate::protocol::RemoteEntry { name: mine_name(&copies, &e.path), ..entry_of(&format!("~/{}", e.path), e, true, &shares) })
-        .collect();
-    let groups = st.accounts.read().map(|a| a.group_names_of(&who)).unwrap_or_default();
-    let card = |p: &str| -> Option<crate::protocol::RemoteEntry> {
-        if !visible(&st, &who, p) {
-            return None;
-        }
-        let name = p.rsplit('/').next().unwrap_or(p).to_string();
-        let progress = st.store.read(p).map(|(d, _)| super::store::progress_of(&d));
-        Some(crate::protocol::RemoteEntry { path: p.to_string(), name, is_dir: false, shared: shares.is_shared(p), mine: false, progress })
-    };
-    let shared_with_me = shares.shared_with(&who, &groups).iter().filter_map(|p| card(p)).collect();
-    let recent_paths: Vec<String> = st.recent.lock().ok().and_then(|r| r.get(&who).cloned()).unwrap_or_default();
-    let recent = recent_paths.iter().filter(|p| !p.starts_with('~')).filter_map(|p| card(p)).collect();
-    Json(crate::protocol::Home { mine, shared_with_me, recent }).into_response()
+    let cards = my_checklists(&st, &who);
+    let mine = cards.iter().filter(|c| c.state == CardState::Progress).map(remote_entry).collect();
+    let shared_with_me = cards.iter().filter(|c| c.state == CardState::Shared).map(remote_entry).collect();
+    Json(crate::protocol::Home { mine, shared_with_me, recent: Vec::new() }).into_response()
 }
 
 /// Une liste : son Markdown, sa version et ce que le compte peut en faire.

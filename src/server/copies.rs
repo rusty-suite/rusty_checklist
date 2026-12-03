@@ -16,6 +16,10 @@ pub struct CopyInfo {
     pub source: String,
     /// Nom affiché (celui du modèle, sans extension).
     pub name: String,
+    /// La liste a été partagée (« Inviter… ») : elle vit maintenant à ce chemin de
+    /// l'arborescence partagée, et c'est toujours « la » liste du compte pour ce modèle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +48,18 @@ impl Copies {
         self.copies.iter().find(|(f, c)| c.source == source && dir.join(f).is_file()).map(|(f, _)| f.clone())
     }
 
+    /// Liste partagée issue de la copie d'un modèle (après « Inviter… »).
+    pub fn shared_of(&self, source: &str) -> Option<String> {
+        self.copies.values().find(|c| c.source == source).and_then(|c| c.shared.clone())
+    }
+
+    /// Note que la copie `file` est devenue la liste partagée `path`.
+    pub fn set_shared(&mut self, file: &str, path: &str) {
+        if let Some(c) = self.copies.get_mut(file) {
+            c.shared = Some(path.to_string());
+        }
+    }
+
     pub fn info(&self, file: &str) -> Option<&CopyInfo> {
         self.copies.get(file)
     }
@@ -65,9 +81,15 @@ impl Copies {
 
 /// Nouvel identifiant de copie, jamais affiché : `c-` et 16 caractères hexadécimaux.
 pub fn new_copy_file() -> String {
+    new_hidden_file("c")
+}
+
+/// Nom de fichier unique jamais affiché : `<préfixe>-` et 16 caractères hexadécimaux
+/// (`c` : copie personnelle, `s` : liste partagée par « Inviter… »).
+pub fn new_hidden_file(prefix: &str) -> String {
     let token = rusty_server::auth::random_token();
     let hex = rusty_server::auth::token_hash(&token);
-    format!("c-{}.md", &hex[..16])
+    format!("{prefix}-{}.md", &hex[..16])
 }
 
 #[cfg(test)]
@@ -83,7 +105,7 @@ mod tests {
         assert!(file.starts_with("c-") && file.len() == 21 && file.ends_with(".md"));
         assert_ne!(file, new_copy_file());
         let mut c = Copies::default();
-        c.add(&file, CopyInfo { source: "Clients/visite.md".into(), name: "visite".into() });
+        c.add(&file, CopyInfo { source: "Clients/visite.md".into(), name: "visite".into(), shared: None });
         // Le fichier n'existe pas encore : pas de copie connue.
         assert_eq!(c.of_source(&dir, "Clients/visite.md"), None);
         std::fs::write(dir.join(&file), "# Visite\n").unwrap();

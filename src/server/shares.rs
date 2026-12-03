@@ -23,6 +23,12 @@ pub struct Audience {
     pub accounts: Vec<String>,
     #[serde(default)]
     pub groups: Vec<String>,
+    /// Nom affiché (la liste est rangée sous un identifiant caché).
+    #[serde(default)]
+    pub name: String,
+    /// Modèle d'origine (pour « Voir le modèle »).
+    #[serde(default)]
+    pub source: String,
 }
 
 impl Audience {
@@ -106,7 +112,7 @@ mod tests {
         s.set("Clients/audit.md", true);
         s.set("x.md", true);
         s.set("x.md", false);
-        s.set_audience("Clients/audit.md", Audience { owner: "chef".into(), accounts: vec!["alice".into()], groups: vec!["techs".into()] });
+        s.set_audience("Clients/audit.md", Audience { owner: "chef".into(), accounts: vec!["alice".into()], groups: vec!["techs".into()], ..Default::default() });
         s.save(&dir).unwrap();
         let back = Shares::load(&dir);
         assert!(back.is_shared("Clients/audit.md") && !back.is_shared("x.md"));

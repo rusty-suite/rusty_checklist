@@ -256,7 +256,7 @@ async fn templates_are_copied_never_changed() {
     let body = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
     assert_eq!(call(&f.app, edit(&lc, Some(&lcsrf), body)).await.0, StatusCode::FORBIDDEN);
     let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &cookie)).await;
-    assert!(page.contains("web.badge_template") && page.contains("action=\"/api/use\""), "{page}");
+    assert!(page.contains("web.badge_template") && page.contains("web.explain_template_auto"), "{page}");
     // Utiliser : copie personnelle, puis remplie ; l'original ne change pas.
     let (status, headers, _) = call(&f.app, form("/api/use", &cookie, &format!("csrf={csrf}&path=Clients%2Fvisite.md"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -302,64 +302,46 @@ async fn personal_spaces_are_private() {
 }
 
 #[tokio::test]
-async fn sharing_creates_a_new_list_and_never_changes_the_template() {
-    let f = fixture("share");
+async fn inviting_turns_my_list_into_a_shared_one_and_never_changes_the_template() {
+    let f = fixture("invite");
     let original = std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap();
-    let (alice, acsrf) = login(&f.app, "alice").await;
-    let share = |c: &str, csrf: &str| form("/api/share", c, &format!("csrf={csrf}&path=Clients%2Fvisite.md&name=Visite+ACME"));
-    // « Collaborer » ne permet pas de créer une liste partagée.
-    assert_eq!(call(&f.app, share(&alice, &acsrf)).await.0, StatusCode::FORBIDDEN);
     let (chef, ccsrf) = login(&f.app, "chef").await;
-    // Même avec « Modifier les modèles », remplir un modèle passe par une copie personnelle.
-    let fill = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
+    // Chef commence sa liste en cochant une case : copie créée, modèle intact.
+    let fill = r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#;
     let (_, _, json) = call(&f.app, edit(&chef, Some(&ccsrf), fill)).await;
     assert!(json.contains("\"moved\""), "{json}");
-    // Partager : nouvelle liste partagée à côté du modèle, sous le nom choisi.
-    let (status, headers, _) = call(&f.app, share(&chef, &ccsrf)).await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers.get(header::LOCATION).unwrap(), "/l/Clients/Visite%20ACME%2Emd");
-    assert!(super::shares::Shares::load(&f.data).is_shared("Clients/Visite ACME.md"));
-    assert!(!super::shares::Shares::load(&f.data).is_shared("Clients/visite.md"));
-    assert_eq!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap(), original, "modèle intact");
-    // La liste partagée se remplit à plusieurs (Alice : « Collaborer »).
-    let shared = r#"{"path":"Clients/Visite ACME.md","line":1,"state":"done"}"#;
-    let (_, _, json) = call(&f.app, edit(&alice, Some(&acsrf), shared)).await;
-    assert!(!json.contains("moved") && json.contains("\"state\":\"done\""), "{json}");
-    // En refaire un modèle : seulement avec « Modifier les modèles ».
-    let unshare = |c: &str, csrf: &str| form("/api/unshare", c, &format!("csrf={csrf}&path=Clients%2FVisite+ACME.md"));
-    assert_eq!(call(&f.app, unshare(&alice, &acsrf)).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&f.app, unshare(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
-    assert!(!super::shares::Shares::load(&f.data).is_shared("Clients/Visite ACME.md"));
-    assert_eq!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap(), original, "modèle toujours intact");
-}
-
-#[tokio::test]
-async fn my_list_is_moved_when_shared() {
-    let f = fixture("publish");
-    let (chef, ccsrf) = login(&f.app, "chef").await;
-    call(&f.app, form("/api/use", &chef, &format!("csrf={ccsrf}&path=Clients%2Fvisite.md"))).await;
     let copy = my_copy(&f, "chef", "Clients/visite.md");
+    // « Inviter… » sur sa liste, avec Alice : elle devient une liste partagée.
     let (_, _, page) = call(&f.app, get(&format!("/l/~/{copy}"), &chef)).await;
-    assert!(page.contains("action=\"/api/publish\"") && page.contains("<option value=\"Clients\">"), "{page}");
-    assert!(!page.contains("<option value=\"Interne\">"), "dossier sans droit « Créer »");
-    // Dossier non permis : refusé, la copie reste.
-    let bad = form("/api/publish", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&folder=Interne"));
-    assert_eq!(call(&f.app, bad).await.0, StatusCode::FORBIDDEN);
+    assert!(page.contains("action=\"/api/invite\"") && page.contains("value=\"alice\""), "{page}");
+    // Personne de coché : rien ne change.
+    assert_eq!(call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}"))).await.0, StatusCode::SEE_OTHER);
     assert!(f.data.join("personal/u_chef").join(&copy).exists());
-    // Partagée dans « Clients » : déplacée (une seule version), marquée partagée.
-    let ok = form("/api/publish", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&folder=Clients"));
-    let (status, headers, _) = call(&f.app, ok).await;
+    let (status, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=alice"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers.get(header::LOCATION).unwrap(), "/l/Clients/visite%20%282%29%2Emd");
-    assert!(!f.data.join("personal/u_chef").join(&copy).exists());
-    assert!(super::shares::Shares::load(&f.data).is_shared("Clients/visite (2).md"), "nom du modèle, jamais l'identifiant");
-    assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Accueil"), "modèle intact");
-    // Alice n'a pas « Créer » : pas de bouton pour partager sa copie.
+    let shared_url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    assert!(shared_url.starts_with("/l/Clients/s"), "identifiant caché dans le dossier du modèle : {shared_url}");
+    assert!(!f.data.join("personal/u_chef").join(&copy).exists(), "une seule version");
+    assert_eq!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap(), original, "modèle intact");
+    // Ouvrir le modèle mène Chef à sa liste (devenue partagée), avec son état.
+    let (status, headers, _) = call(&f.app, get("/l/Clients/visite.md", &chef)).await;
+    assert_eq!((status, headers.get(header::LOCATION).unwrap().to_str().unwrap()), (StatusCode::SEE_OTHER, shared_url.as_str()));
+    // Alice la voit dans « Mes checklists », sous le nom du modèle, et la remplit.
     let (alice, acsrf) = login(&f.app, "alice").await;
-    call(&f.app, form("/api/use", &alice, &format!("csrf={acsrf}&path=Clients%2Fvisite.md"))).await;
-    let copy = my_copy(&f, "alice", "Clients/visite.md");
-    let (_, _, page) = call(&f.app, get(&format!("/l/~/{copy}"), &alice)).await;
-    assert!(!page.contains("/api/publish"));
+    let (_, _, home) = call(&f.app, get("/", &alice)).await;
+    assert!(home.contains(&shared_url) && home.contains("<strong>visite</strong>") && home.contains("web.badge_shared"), "{home}");
+    let rel = shared_url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let fill = format!(r#"{{"path":"{rel}","line":1,"state":"done","expect_state":"progress"}}"#);
+    let (status, _, json) = call(&f.app, edit(&alice, Some(&acsrf), &fill)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    // Le lecteur (droit Lire sur le dossier) n'est pas invité : il ne la voit pas.
+    let (lc, _) = login(&f.app, "lecteur").await;
+    assert_eq!(call(&f.app, get(&shared_url, &lc)).await.0, StatusCode::FORBIDDEN);
+    let (_, _, folder) = call(&f.app, get("/f/Clients", &lc)).await;
+    assert!(!folder.contains(&shared_url));
+    // Le dossier montre le modèle « à commencer » au lecteur, et sa liste partagée à Chef.
+    let (_, _, cfolder) = call(&f.app, get("/f/Clients", &chef)).await;
+    assert!(cfolder.contains(&shared_url) && cfolder.contains("web.badge_shared"), "{cfolder}");
 }
 
 #[tokio::test]
@@ -382,7 +364,7 @@ async fn mounted_folders_and_cards() {
     assert!(tech.contains("ico list") && tech.contains("reseau"), "{tech}");
     let (status, _, page) = call(&f.app, get("/l/Technique/Audits/reseau.md", &alice)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("web.use"), "Utiliser permis dans Technique");
+    assert!(page.contains("web.explain_template_auto"), "commencer permis dans Technique");
     // Rien à créer dans un dossier virtuel, même pour un administrateur de dossier.
     let (chef, ccsrf) = login(&f.app, "chef").await;
     assert_eq!(call(&f.app, form("/api/mkdir", &chef, &format!("csrf={ccsrf}&parent=Technique&name=x"))).await.0, StatusCode::FORBIDDEN);
@@ -445,38 +427,32 @@ async fn simultaneous_changes_first_wins_and_history_shows_who() {
 }
 
 #[tokio::test]
-async fn a_list_can_be_shared_with_chosen_people_only() {
+async fn a_shared_list_changes_who_it_is_shared_with() {
     let f = fixture("audience");
-    // Chef (Modifier les modèles sur Clients) partage le modèle « visite » avec Bob seulement.
     let (chef, ccsrf) = login(&f.app, "chef").await;
-    let (_, _, tpl) = call(&f.app, get("/l/Clients/visite.md", &chef)).await;
-    assert!(tpl.contains("name=\"account\" value=\"bob\"") && !tpl.contains("value=\"chef\""), "{tpl}");
-    let body = format!("csrf={ccsrf}&path=Clients%2Fvisite.md&name=Visite+Bob&account=bob&account=inconnu");
-    let (status, headers, _) = call(&f.app, form("/api/share", &chef, &body)).await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
+    let fill = r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#;
+    call(&f.app, edit(&chef, Some(&ccsrf), fill)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob&account=inconnu"))).await;
     let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
-    let a = super::shares::Shares::load(&f.data).audience("Clients/Visite Bob.md");
-    assert_eq!((a.owner.as_str(), a.accounts.clone(), a.groups.len()), ("chef", vec!["bob".to_string()], 0), "compte inconnu ignoré");
-    // Bob (aucun droit sur Clients) la voit dans « Partagées avec moi » et la remplit.
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let a = super::shares::Shares::load(&f.data).audience(&rel);
+    assert_eq!((a.owner.as_str(), a.accounts.clone(), a.name.as_str()), ("chef", vec!["bob".to_string()], "visite"), "compte inconnu ignoré");
+    // Bob (aucun droit sur Clients) la voit dans ses checklists et la remplit.
     let (bob, bcsrf) = login(&f.app, "bob").await;
-    let (_, _, home) = call(&f.app, get("/", &bob)).await;
-    assert!(home.contains("web.shared_with_me") && home.contains("Visite Bob"), "{home}");
     assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::OK);
-    let fill = r#"{"path":"Clients/Visite Bob.md","line":1,"state":"done","expect_state":"todo"}"#;
-    assert_eq!(call(&f.app, edit(&bob, Some(&bcsrf), fill)).await.0, StatusCode::OK);
-    // Alice (Collaborer sur Clients) n'est pas dans le partage : ni vue, ni modification, ni dans le dossier.
-    let (alice, acsrf) = login(&f.app, "alice").await;
+    let fill = format!(r#"{{"path":"{rel}","line":1,"state":"done","expect_state":"progress"}}"#);
+    assert_eq!(call(&f.app, edit(&bob, Some(&bcsrf), &fill)).await.0, StatusCode::OK);
+    // Alice n'est pas invitée.
+    let (alice, _) = login(&f.app, "alice").await;
     assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&f.app, edit(&alice, Some(&acsrf), fill)).await.0, StatusCode::FORBIDDEN);
-    let (_, _, folder) = call(&f.app, get("/f/Clients", &alice)).await;
-    assert!(!folder.contains("Visite Bob"), "{folder}");
-    // Bob ne peut pas changer le partage ; Chef ajoute Alice.
-    let add = |c: &str, csrf: &str| form("/api/audience", c, &format!("csrf={csrf}&path=Clients%2FVisite+Bob.md&account=bob&account=alice"));
+    // Bob ne peut pas changer le partage ; Chef ajoute Alice (« Inviter… » sur la liste partagée).
+    let add = |c: &str, csrf: &str| form("/api/invite", c, &format!("csrf={csrf}&path={}&account=bob&account=alice", rel.replace('/', "%2F")));
     assert_eq!(call(&f.app, add(&bob, &bcsrf)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&f.app, add(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
     assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::OK);
     let (_, _, page) = call(&f.app, get(&url, &chef)).await;
-    assert!(page.contains("class=\"shared-with\""), "{page}");
+    assert!(page.contains("class=\"shared-with\"") && page.contains("web.view_template"), "{page}");
 }
 
 #[tokio::test]
@@ -550,7 +526,7 @@ async fn heavy_client_api_follows_the_same_rights() {
     assert!(names.contains(&"Clients") && names.contains(&"Technique") && !names.contains(&"Interne"), "{names:?}");
     let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &alice)).await;
     let b: crate::protocol::Browse = serde_json::from_str(&json).unwrap();
-    assert!(b.entries.iter().any(|e| e.path == "Clients/audit.md" && e.shared) && b.entries.iter().any(|e| e.path == "Clients/visite.md" && !e.shared));
+    assert!(b.entries.iter().any(|e| e.path == "Clients/audit.md" && e.state == "shared") && b.entries.iter().any(|e| e.path == "Clients/visite.md" && e.state == "start"));
     assert_eq!(call(&f.app, get("/api/browse?path=Interne", &alice)).await.0, StatusCode::FORBIDDEN);
     // Lire une liste : texte brut et droits ; modèle → copie au premier changement.
     let (_, _, json) = call(&f.app, get("/api/list?path=Clients%2Fvisite.md", &alice)).await;
@@ -565,7 +541,11 @@ async fn heavy_client_api_follows_the_same_rights() {
     // Accueil : la copie dans « mes listes » sous le nom du modèle, la liste ouverte dans les récentes.
     let (_, _, json) = call(&f.app, get("/api/home", &alice)).await;
     let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
-    assert!(h.mine.iter().any(|e| e.path == format!("~/{copy}") && e.mine && e.name == "visite") && h.recent.iter().any(|e| e.path == "Clients/visite.md"), "{h:?}");
+    assert!(h.mine.iter().any(|e| e.path == format!("~/{copy}") && e.mine && e.name == "visite" && e.state == "progress"), "{h:?}");
+    // Le dossier : le modèle apparaît comme « sa liste en cours », à l'adresse de sa copie.
+    let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &alice)).await;
+    let b: crate::protocol::Browse = serde_json::from_str(&json).unwrap();
+    assert!(b.entries.iter().any(|e| e.path == format!("~/{copy}") && e.state == "progress" && e.name == "visite"), "{b:?}");
     // Refus de conflit lisible par le client.
     let conflict = format!(r#"{{"path":"~/{copy}","line":1,"state":"cancel","expect_state":"todo"}}"#);
     let (_, _, json) = call(&f.app, edit(&alice, Some(&csrf), &conflict)).await;

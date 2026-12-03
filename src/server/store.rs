@@ -370,18 +370,6 @@ impl Store {
         std::fs::read_to_string(self.resolve(rel)?).ok()
     }
 
-    /// Crée une liste sous un nom libre : « Audit », sinon « Audit (2) », « Audit (3) »…
-    pub fn create_list_unique(&self, parent: &str, stem: &str, content: &str) -> Result<String, String> {
-        for n in 1..=200 {
-            let name = if n == 1 { stem.to_string() } else { format!("{stem} ({n})") };
-            match self.create_list(parent, &name, content) {
-                Err(e) if e == "exists" => continue,
-                other => return other,
-            }
-        }
-        Err("exists".into())
-    }
-
     /// Supprime une liste (espace personnel seulement : vérifié par l'appelant).
     pub fn delete_list(&self, rel: &str) -> Result<(), String> {
         let path = self.resolve(rel).filter(|p| p.is_file() && rel.to_ascii_lowercase().ends_with(".md")).ok_or("path")?;
@@ -538,9 +526,8 @@ mod tests {
         assert_eq!(s.create_list("Clients/Nouveau", "Visite", "x"), Err("exists".into()));
         assert_eq!(s.create_dir("Clients", ".."), Err("name".into()));
         assert_eq!(s.create_dir("../..", "x"), Err("path".into()));
-        assert_eq!(s.create_list_unique("Clients/Nouveau", "Visite", "x").unwrap(), "Clients/Nouveau/Visite (2).md");
-        s.delete_list("Clients/Nouveau/Visite (2).md").unwrap();
-        assert!(s.read("Clients/Nouveau/Visite (2).md").is_none());
+        s.delete_list("Clients/Nouveau/Visite.md").unwrap();
+        assert!(s.read("Clients/Nouveau/Visite.md").is_none());
         assert!(s.delete_list("Clients/Nouveau").is_err(), "pas un dossier");
         let _ = std::fs::remove_dir_all(s.root());
     }

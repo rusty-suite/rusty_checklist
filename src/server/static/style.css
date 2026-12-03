@@ -83,7 +83,7 @@ select { font: inherit; color: var(--text); background: var(--raised); border: 1
 .status.conflict { border-color: var(--rust); background: #2a1a10; }
 .status.synced { border-color: var(--teal); background: #0e2624; }
 /* Choix des personnes avec qui une liste est partagée. */
-details.audience { flex-basis: 100%; margin-top: 6px; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; }
+div.audience, details.audience { flex-basis: 100%; margin-top: 6px; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; }
 details.audience summary { cursor: pointer; color: var(--teal); }
 label.pick { display: inline-flex; gap: 4px; align-items: center; margin: 4px 12px 4px 0; }
 .shared-with { color: var(--ok); margin: 4px 0; }
@@ -102,3 +102,10 @@ form.inline { flex-wrap: wrap; }
 .md-box.s-done, .md-box.s-ok { color: var(--ok); } .md-box.s-cancel, .md-box.s-nok { color: var(--bad); }
 a.button { display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
 a.button:hover { border-color: var(--rust); }
+/* « Inviter… » : bouton qui déplie le choix des personnes. */
+details.invite { flex-basis: 100%; }
+details.invite > summary { list-style: none; display: inline-block; cursor: pointer; }
+details.invite > summary::-webkit-details-marker { display: none; }
+details.invite[open] > summary { margin-bottom: 8px; }
+details.invite form { background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+summary.button.primary { background: var(--rust); border: 1px solid var(--rust); color: #fff; border-radius: 8px; padding: 6px 12px; }

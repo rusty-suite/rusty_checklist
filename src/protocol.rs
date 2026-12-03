@@ -30,6 +30,10 @@ pub struct RemoteEntry {
     /// (traités, total, « Pas OK » + « Annulé »).
     #[serde(default)]
     pub progress: Option<(usize, usize, usize)>,
+    /// État pour le compte : `start` (modèle pas commencé), `progress` (sa liste),
+    /// `shared` (liste partagée) ; vide pour un dossier.
+    #[serde(default)]
+    pub state: String,
 }
 
 /// Contenu d'un dossier visible par le compte.
