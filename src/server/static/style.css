@@ -12,7 +12,12 @@ header strong { color: var(--rust); }
 nav { display: flex; gap: 16px; align-items: center; flex: 1; flex-wrap: wrap; }
 nav a { color: var(--text); text-decoration: none; }
 nav a:hover { color: var(--rust); }
-.logout { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); }
+/* Recherche : champ dans l'en-tête, grand champ sur la page de résultats. */
+form.search { display: flex; gap: 8px; margin-left: auto; }
+form.search input { width: 220px; }
+form.search.big { margin: 0 0 6px; }
+form.search.big input { flex: 1; max-width: 560px; width: auto; }
+.logout { display: flex; gap: 8px; align-items: center; color: var(--muted); }
 main { max-width: 1000px; margin: 0 auto; padding: 20px 16px 60px; }
 h1 { font-size: 1.5em; } h2 { font-size: 1.2em; margin-top: 1.6em; } h3 { font-size: 1.05em; }
 a { color: var(--teal); }
@@ -102,8 +107,9 @@ form.inline { flex-wrap: wrap; }
 .md-table { color: var(--muted); } .md-rule { color: var(--border); }
 .md-box.s-todo { color: var(--idle); } .md-box.s-progress { color: var(--warn); }
 .md-box.s-done, .md-box.s-ok { color: var(--ok); } .md-box.s-cancel, .md-box.s-nok { color: var(--bad); }
-a.button { display: inline-block; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; }
-a.button:hover { border-color: var(--rust); }
+/* Liens et menus dépliants (summary) dessinés comme des boutons : même cadre, même hauteur. */
+a.button, summary.button { display: inline-block; box-sizing: border-box; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); text-decoration: none; line-height: 1.4; white-space: nowrap; cursor: pointer; }
+a.button:hover, summary.button:hover { border-color: var(--rust); }
 /* « Inviter… » : bouton qui déplie le choix des personnes. */
 details.invite { flex-basis: 100%; }
 details.invite > summary { list-style: none; display: inline-block; cursor: pointer; }

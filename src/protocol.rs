@@ -57,6 +57,13 @@ pub struct Home {
     pub recent: Vec<RemoteEntry>,
 }
 
+/// Résultats d'une recherche (les plus pertinents d'abord).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Search {
+    pub query: String,
+    pub entries: Vec<RemoteEntry>,
+}
+
 /// Une liste lue : son Markdown et ce que le compte peut en faire.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ListData {
