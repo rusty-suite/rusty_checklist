@@ -421,3 +421,65 @@ async fn simultaneous_changes_first_wins_and_history_shows_who() {
     let (_, _, tpl) = call(&f.app, get("/l/Clients/visite.md", &alice)).await;
     assert!(!tpl.contains("id=\"history\""));
 }
+
+#[tokio::test]
+async fn a_list_can_be_shared_with_chosen_people_only() {
+    let f = fixture("audience");
+    // Chef (Modifier les modèles sur Clients) partage le modèle « visite » avec Bob seulement.
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    let (_, _, tpl) = call(&f.app, get("/l/Clients/visite.md", &chef)).await;
+    assert!(tpl.contains("name=\"account\" value=\"bob\"") && !tpl.contains("value=\"chef\""), "{tpl}");
+    let body = format!("csrf={ccsrf}&path=Clients%2Fvisite.md&name=Visite+Bob&account=bob&account=inconnu");
+    let (status, headers, _) = call(&f.app, form("/api/share", &chef, &body)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let a = super::shares::Shares::load(&f.data).audience("Clients/Visite Bob.md");
+    assert_eq!((a.owner.as_str(), a.accounts.clone(), a.groups.len()), ("chef", vec!["bob".to_string()], 0), "compte inconnu ignoré");
+    // Bob (aucun droit sur Clients) la voit dans « Partagées avec moi » et la remplit.
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let (_, _, home) = call(&f.app, get("/", &bob)).await;
+    assert!(home.contains("web.shared_with_me") && home.contains("Visite Bob"), "{home}");
+    assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::OK);
+    let fill = r#"{"path":"Clients/Visite Bob.md","line":1,"state":"done","expect_state":"todo"}"#;
+    assert_eq!(call(&f.app, edit(&bob, Some(&bcsrf), fill)).await.0, StatusCode::OK);
+    // Alice (Collaborer sur Clients) n'est pas dans le partage : ni vue, ni modification, ni dans le dossier.
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, edit(&alice, Some(&acsrf), fill)).await.0, StatusCode::FORBIDDEN);
+    let (_, _, folder) = call(&f.app, get("/f/Clients", &alice)).await;
+    assert!(!folder.contains("Visite Bob"), "{folder}");
+    // Bob ne peut pas changer le partage ; Chef ajoute Alice.
+    let add = |c: &str, csrf: &str| form("/api/audience", c, &format!("csrf={csrf}&path=Clients%2FVisite+Bob.md&account=bob&account=alice"));
+    assert_eq!(call(&f.app, add(&bob, &bcsrf)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, add(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::OK);
+    let (_, _, page) = call(&f.app, get(&url, &chef)).await;
+    assert!(page.contains("class=\"shared-with\""), "{page}");
+}
+
+#[tokio::test]
+async fn who_has_access_is_shown_and_access_can_be_removed() {
+    let f = fixture("revoke");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    // « audit » est partagée avec tout le dossier : Alice (Collaborer) et Lecteur (Lire) y ont accès.
+    let (_, _, page) = call(&f.app, get("/l/Clients/audit.md", &chef)).await;
+    let panel = page.split("id=\"access\"").nth(1).unwrap_or_default().split("</details>").next().unwrap_or_default().to_string();
+    assert!(panel.contains("<strong>alice</strong> · web.access_fill") && panel.contains("<strong>lecteur</strong> · web.access_view"), "{panel}");
+    // Bob a « Utiliser » sur la racine : il voit la liste, sans la remplir.
+    assert!(panel.contains("<strong>bob</strong> · web.access_view"), "{panel}");
+    // Lecteur ne voit pas de bouton « Retirer » et ne peut pas retirer.
+    let (lc, lcsrf) = login(&f.app, "lecteur").await;
+    let (_, _, lpage) = call(&f.app, get("/l/Clients/audit.md", &lc)).await;
+    assert!(!lpage.contains("/api/revoke"));
+    let revoke = |c: &str, csrf: &str, who: &str| form("/api/revoke", c, &format!("csrf={csrf}&path=Clients%2Faudit.md&account={who}"));
+    assert_eq!(call(&f.app, revoke(&lc, &lcsrf, "alice")).await.0, StatusCode::FORBIDDEN);
+    // Chef retire Alice : la liste devient partagée avec les autres personnes, sans elle.
+    assert_eq!(call(&f.app, revoke(&chef, &ccsrf, "alice")).await.0, StatusCode::SEE_OTHER);
+    let (alice, _) = login(&f.app, "alice").await;
+    assert_eq!(call(&f.app, get("/l/Clients/audit.md", &alice)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, get("/l/Clients/audit.md", &chef)).await.0, StatusCode::OK, "qui a partagé garde l'accès");
+    let a = super::shares::Shares::load(&f.data).audience("Clients/audit.md");
+    assert!(a.restricted() && !a.accounts.iter().any(|n| n == "alice"), "{a:?}");
+    // La personne qui a partagé ne peut pas être retirée.
+    assert_eq!(call(&f.app, revoke(&chef, &ccsrf, "chef")).await.0, StatusCode::FORBIDDEN);
+}

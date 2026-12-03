@@ -92,6 +92,17 @@ pub struct Accounts {
     pub groups: Vec<Group>,
 }
 
+/// Provenance d'un droit effectif.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Compte administrateur : tous les droits.
+    Admin,
+    /// Droit donné explicitement au compte.
+    Account,
+    /// Droit reçu d'un groupe dont le compte est membre.
+    Group(String),
+}
+
 /// Nom de compte ou de groupe valide : lettres, chiffres, `.`, `-`, `_`, 1 à 64 caractères.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 64 && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -137,17 +148,87 @@ impl Accounts {
 
     /// Droit effectif d'un compte sur un chemin (dossier ou liste), ou `None` : aucun accès.
     pub fn right(&self, account: &str, path: &str) -> Option<Right> {
+        self.explain(account, path).map(|(r, _)| r)
+    }
+
+    /// Droit effectif et sa provenance (administrateur, droit propre au compte, ou groupe).
+    /// Le dossier le plus précis l'emporte ; à précision égale, le droit le plus élevé
+    /// (le droit propre au compte gagne une égalité parfaite).
+    pub fn explain(&self, account: &str, path: &str) -> Option<(Right, Source)> {
         let a = self.find(account)?;
         if a.admin {
-            return Some(Right::Manage);
+            return Some((Right::Manage, Source::Admin));
         }
-        // Le dossier le plus précis l'emporte ; à précision égale, le droit le plus élevé.
-        let mut rules: Vec<(usize, Right)> = rule_for(&a.rights, path).into_iter().collect();
-        for g in self.groups.iter().filter(|g| a.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name))) {
-            rules.extend(rule_for(&g.rights, path));
+        let mut rules: Vec<(usize, Right, Source)> = rule_for(&a.rights, path).into_iter().map(|(d, r)| (d, r, Source::Account)).collect();
+        for g in self.groups_of(a) {
+            rules.extend(rule_for(&g.rights, path).map(|(d, r)| (d, r, Source::Group(g.name.clone()))));
         }
-        let depth = rules.iter().map(|(d, _)| *d).max()?;
-        rules.into_iter().filter(|(d, _)| *d == depth).map(|(_, r)| r).max()
+        let depth = rules.iter().map(|(d, _, _)| *d).max()?;
+        let best = rules.iter().filter(|(d, _, _)| *d == depth).map(|(_, r, _)| *r).max()?;
+        rules.into_iter().find(|(d, r, _)| *d == depth && *r == best).map(|(_, r, src)| (r, src))
+    }
+
+    /// Noms des groupes (existants) dont le compte est membre.
+    pub fn group_names_of(&self, account: &str) -> Vec<String> {
+        self.find(account).map(|a| self.groups_of(a).map(|g| g.name.clone()).collect()).unwrap_or_default()
+    }
+
+    /// Groupes dont le compte est membre.
+    fn groups_of<'a>(&'a self, a: &'a Account) -> impl Iterator<Item = &'a Group> + 'a {
+        self.groups.iter().filter(move |g| a.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name)))
+    }
+
+    /// Droits effectifs d'un compte sur chaque dossier cité par ses droits ou ceux de ses
+    /// groupes (pour le résumé de la page Serveur), par dossier.
+    pub fn effective(&self, account: &str) -> Vec<(String, Right, Source)> {
+        let Some(a) = self.find(account) else { return Vec::new() };
+        let mut folders: Vec<String> = a.rights.keys().map(|f| norm_folder(f)).collect();
+        for g in self.groups_of(a) {
+            folders.extend(g.rights.keys().map(|f| norm_folder(f)));
+        }
+        folders.sort();
+        folders.dedup();
+        folders.into_iter().filter_map(|f| self.explain(account, &f).map(|(r, s)| (f, r, s))).collect()
+    }
+
+    /// Renomme un groupe (et l'appartenance de ses membres) ; erreur si le nom est invalide
+    /// ou déjà pris.
+    pub fn rename_group(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if !valid_name(new) {
+            return Err("name".into());
+        }
+        if !old.eq_ignore_ascii_case(new) && self.groups.iter().any(|g| g.name.eq_ignore_ascii_case(new)) {
+            return Err("exists".into());
+        }
+        let Some(g) = self.groups.iter_mut().find(|g| g.name.eq_ignore_ascii_case(old)) else { return Err("name".into()) };
+        g.name = new.to_string();
+        for a in &mut self.accounts {
+            for n in &mut a.groups {
+                if n.eq_ignore_ascii_case(old) {
+                    *n = new.to_string();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Ajoute ou retire un compte d'un groupe.
+    pub fn set_member(&mut self, account: &str, group: &str, member: bool) {
+        if let Some(a) = self.accounts.iter_mut().find(|a| a.name.eq_ignore_ascii_case(account)) {
+            a.groups.retain(|n| !n.eq_ignore_ascii_case(group));
+            if member {
+                a.groups.push(group.to_string());
+            }
+        }
+    }
+
+    /// Supprime un groupe et l'appartenance de ses membres.
+    pub fn remove_group(&mut self, group: &str) {
+        self.groups.retain(|g| !g.name.eq_ignore_ascii_case(group));
+        for a in &mut self.accounts {
+            a.groups.retain(|n| !n.eq_ignore_ascii_case(group));
+        }
     }
 
     /// Vérifie un mot de passe ; renvoie le nom exact du compte.
@@ -207,6 +288,26 @@ mod tests {
         assert!(a.right("bob", "Clients/x.md") < Some(Right::Collaborate));
         assert_eq!(a.right("ADMIN", "n/importe/ou.md"), Some(Right::Manage));
         assert_eq!(a.right("inconnu", "x.md"), None);
+    }
+
+    #[test]
+    fn effective_rights_say_where_they_come_from() {
+        let mut a = sample();
+        // Bob : droit de groupe partout, plus un droit propre plus précis.
+        a.accounts[1].rights.insert("Interventions/Urgent".into(), Right::Read);
+        assert_eq!(a.explain("bob", "Interventions/x.md"), Some((Right::Create, Source::Group("techniciens".into()))));
+        assert_eq!(a.explain("bob", "Interventions/Urgent/x.md"), Some((Right::Read, Source::Account)), "le plus précis gagne");
+        assert_eq!(a.explain("admin", "x"), Some((Right::Manage, Source::Admin)));
+        let eff = a.effective("bob");
+        assert_eq!(eff.iter().map(|(f, r, _)| (f.as_str(), *r)).collect::<Vec<_>>(), [("", Right::Read), ("Interventions", Right::Create), ("Interventions/Urgent", Right::Read)]);
+        // Renommer un groupe garde ses membres ; le supprimer les retire.
+        a.rename_group("techniciens", "techs").unwrap();
+        assert_eq!(a.explain("bob", "Interventions/x.md").unwrap().1, Source::Group("techs".into()));
+        assert_eq!(a.rename_group("techs", "../x"), Err("name".into()));
+        a.set_member("alice", "techs", true);
+        assert_eq!(a.right("alice", "Interventions/x.md"), Some(Right::Create));
+        a.remove_group("techs");
+        assert!(a.accounts.iter().all(|x| x.groups.is_empty()));
     }
 
     #[test]
