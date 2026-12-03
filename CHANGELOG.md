@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.8.0] - 2026-12-03
+
 ### Ajouté
 - Page Serveur : gestion complète des **comptes et groupes**. Chaque compte a ses droits propres (dossier → droit), ses groupes (cases à cocher), son mot de passe, et un résumé des **droits effectifs** avec leur provenance (droit propre, groupe, administrateur). Chaque groupe se renomme, a ses droits et ses **membres** gérés de son côté.
 - Vue web : **partager avec des personnes choisies** (comptes et groupes) en créant une liste partagée ou en partageant sa liste ; seules elles, la personne qui l'a partagée et les administrateurs la voient et la remplissent. « Partagée avec : … » sur la liste, partage modifiable par qui l'a partagée ou un gestionnaire, section « Partagées avec moi » sur l'accueil.
