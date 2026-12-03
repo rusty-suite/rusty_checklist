@@ -7,6 +7,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 `MAJEUR.MINEUR.CORRECTIF`, tags Git `vX.Y.Z` identiques à la version de `Cargo.toml`.
 
 ## [Non publié]
+### Ajouté
+- Serveur : option « Démarrer à l'ouverture du programme » (fenêtre principale seulement), réglable à tout moment dans la page Serveur.
 
 ## [0.6.0] - 2026-12-03
 
