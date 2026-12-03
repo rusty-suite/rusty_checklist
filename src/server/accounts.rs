@@ -168,6 +168,11 @@ impl Accounts {
         rules.into_iter().find(|(d, r, _)| *d == depth && *r == best).map(|(_, r, src)| (r, src))
     }
 
+    /// Noms des groupes (existants) dont le compte est membre.
+    pub fn group_names_of(&self, account: &str) -> Vec<String> {
+        self.find(account).map(|a| self.groups_of(a).map(|g| g.name.clone()).collect()).unwrap_or_default()
+    }
+
     /// Groupes dont le compte est membre.
     fn groups_of<'a>(&'a self, a: &'a Account) -> impl Iterator<Item = &'a Group> + 'a {
         self.groups.iter().filter(move |g| a.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name)))

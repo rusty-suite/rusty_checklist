@@ -82,3 +82,9 @@ select { font: inherit; color: var(--text); background: var(--raised); border: 1
 .save-state.pending { color: var(--warn); }
 .status.conflict { border-color: var(--rust); background: #2a1a10; }
 .status.synced { border-color: var(--teal); background: #0e2624; }
+/* Choix des personnes avec qui une liste est partagée. */
+details.audience { flex-basis: 100%; margin-top: 6px; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; }
+details.audience summary { cursor: pointer; color: var(--teal); }
+label.pick { display: inline-flex; gap: 4px; align-items: center; margin: 4px 12px 4px 0; }
+.shared-with { color: var(--ok); margin: 4px 0; }
+form.inline { flex-wrap: wrap; }
