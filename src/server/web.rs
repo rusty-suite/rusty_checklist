@@ -100,6 +100,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/invite", post(api_invite))
         .route("/api/unshare", post(api_unshare))
         .route("/api/revoke", post(api_revoke))
+        .route("/api/rename", post(api_rename))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
         .route("/api/session", get(api_session))
@@ -869,6 +870,10 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     let auto_copy = a.copy && my_list.is_none();
     let editable = a.fill || auto_copy;
     let explain = if my_list.is_some() { "web.explain_template_view" } else if tg.mine && source.is_some() { "web.explain_my_list" } else { explain };
+    // Nom affiché et propriétaire (sa liste, ou la personne qui a partagé la liste).
+    let display = if tg.mine { copies.display_name(&tg.rel) } else if a.shared { st.shares.read().map(|s| shared_name(&s, &tg.rel)).unwrap_or_default() } else { stem_of(&tg.rel) };
+    let owner = if tg.mine { who.clone() } else if a.shared { st.shares.read().map(|s| s.audience(&tg.rel).owner).unwrap_or_default() } else { String::new() };
+    let can_rename = tg.mine || (a.shared && a.edit_audience);
     let mut actions = String::new();
     if let Some(list) = &my_list {
         actions.push_str(&format!("<a class=\"button primary\" href=\"/l/{}\">{}</a>", path_url(list), esc(&t("web.back_to_my_list"))));
@@ -896,9 +901,15 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     if a.edit_template {
         actions.push_str(&format!("<a class=\"button\" href=\"/e/{}\">{}</a>", path_url(&url), esc(&t("web.edit_template"))));
     }
+    if can_rename {
+        let field = format!("<input name=\"name\" required maxlength=\"120\" value=\"{}\" aria-label=\"{}\">", esc(&display), esc(&t("web.rename")));
+        actions.push_str(&format!("<details class=\"rename\"><summary class=\"button\">{}</summary>{}</details>", esc(&t("web.rename")), action_form("/api/rename", &csrf, &url, &field, &t("web.rename_save"), "")));
+    }
     if tg.mine {
         actions.push_str(&action_form("/api/delete", &csrf, &url, "", &t("web.delete"), "danger"));
     }
+    let owner_line = if owner.is_empty() { String::new() } else { format!("<p class=\"muted\">{}</p>", esc(&t("web.owner").replace("{name}", &owner))) };
+    let name_line = if tg.mine || a.shared { format!("<p class=\"list-name\"><strong>{}</strong></p>", esc(&display)) } else { String::new() };
     let dir = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let mut body = format!(
         "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\" \
@@ -906,7 +917,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
          data-msg-locked=\"{m_locked}\" data-msg-denied=\"{m_denied}\" data-msg-missing=\"{m_missing}\" data-msg-full=\"{m_full}\" data-msg-changed=\"{m_changed}\" \
          data-msg-saving=\"{m_saving}\" data-msg-saved=\"{m_saved}\" data-msg-unsaved=\"{m_unsaved}\" data-msg-retry=\"{m_retry}\" \
          data-msg-pending=\"{m_pending}\" data-msg-conflict=\"{m_conflict}\" data-msg-conflict-by=\"{m_conflict_by}\" data-msg-synced=\"{m_synced}\" \
-         data-state-names=\"{state_names}\" data-note-word=\"{note_word}\">{badge}<p class=\"muted explain\">{explain}</p>{shared_line}{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
+         data-state-names=\"{state_names}\" data-note-word=\"{note_word}\">{name_line}{badge}{owner_line}<p class=\"muted explain\">{explain}</p>{shared_line}{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
          <div id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\" hidden></div><div class=\"doc\">",
         m_off = esc(&t("web.msg_offline")),
         m_session = esc(&t("web.msg_session")),
@@ -1325,12 +1336,16 @@ fn who_has_access(st: &AppState, rel: &str) -> Vec<(String, bool, Via)> {
             Via::Named
         } else if let Some(g) = audience.groups.iter().find(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g))) {
             Via::Group(g.clone())
-        } else if acc.admin {
-            Via::Admin
-        } else {
+        } else if !audience.restricted() && accounts.explicit_right(&acc.name, rel).is_some() {
             Via::Folder
+        } else {
+            Via::Admin
         };
-        out.push((acc.name.clone(), a.fill, via));
+        // Un administrateur qui n'a accès que par son rôle n'est pas montré : seulement les
+        // accès donnés explicitement (invitation, groupe invité, droit sur le dossier).
+        if via != Via::Admin {
+            out.push((acc.name.clone(), a.fill, via));
+        }
     }
     out
 }
@@ -1343,7 +1358,7 @@ fn access_panel(st: &AppState, who: &str, rel: &str, can_edit: bool, csrf: &str)
     for (name, fill, via) in who_has_access(st, rel) {
         let level = t(if fill { "web.access_fill" } else { "web.access_view" });
         let from = match &via {
-            Via::Owner => t("web.via_owner"),
+            Via::Owner => t("web.via_owner_role"),
             Via::Admin => t("web.via_admin"),
             Via::Named => t("web.via_named"),
             Via::Group(g) => t("web.via_group").replace("{group}", g),
@@ -1492,6 +1507,34 @@ async fn api_invite(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
             forbidden(&st)
         }
     }
+}
+
+/// Renommer une liste : sa liste (nom affiché, le modèle ne change pas) ou une liste partagée
+/// (sa personne propriétaire ou un gestionnaire). Le nom est échappé à l'affichage.
+async fn api_rename(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")) else { return forbidden(&st) };
+    let name: String = form_value(&form, "name").unwrap_or("").chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(120).collect();
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || name.is_empty() || tg.store.read(&tg.rel).is_none() {
+        return forbidden(&st);
+    }
+    let a = access(&st, &who, &tg);
+    if tg.mine {
+        let Ok(_guard) = st.copies_lock.lock() else { return forbidden(&st) };
+        let dir = personal_dir(&st, &who);
+        let mut copies = super::copies::Copies::load(&dir);
+        copies.set_name(&tg.rel, &name);
+        if let Err(e) = copies.save(&dir) {
+            log::warn!("Nom non enregistré : {e}");
+        }
+    } else if a.shared && a.edit_audience {
+        let mut audience = st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default();
+        audience.name = name;
+        set_audience(&st, &tg.rel, audience);
+    } else {
+        return forbidden(&st);
+    }
+    Redirect::to(&format!("/l/{}", path_url(&tg.url_path()))).into_response()
 }
 
 /// Enregistre avec qui une liste est partagée.

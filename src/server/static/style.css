@@ -109,3 +109,8 @@ details.invite > summary::-webkit-details-marker { display: none; }
 details.invite[open] > summary { margin-bottom: 8px; }
 details.invite form { background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
 summary.button.primary { background: var(--rust); border: 1px solid var(--rust); color: #fff; border-radius: 8px; padding: 6px 12px; }
+/* Nom de la liste et « Renommer ». */
+.list-name { font-size: 1.15em; margin: 0 0 4px; }
+details.rename > summary { list-style: none; display: inline-block; cursor: pointer; }
+details.rename > summary::-webkit-details-marker { display: none; }
+details.rename[open] form { margin-top: 6px; }

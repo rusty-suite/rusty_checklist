@@ -14,6 +14,7 @@ use tower::ServiceExt;
 
 struct Fixture {
     app: axum::Router,
+    state: Arc<AppState>,
     root: std::path::PathBuf,
     data: std::path::PathBuf,
 }
@@ -62,7 +63,7 @@ fn fixture(name: &str) -> Fixture {
         recent: Default::default(),
         t: Arc::new(|k: &str| k.to_string()),
     });
-    Fixture { app: router(state), root, data }
+    Fixture { app: router(state.clone()), state, root, data }
 }
 
 impl Drop for Fixture {
@@ -657,4 +658,44 @@ async fn my_shares_show_who_invited_me_and_whom_i_invited() {
     let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
     assert_eq!((h.shared_by_me.len(), h.shared_with_me.len()), (0, 1));
     assert_eq!(h.shared_with_me[0].sub, "web.invited_by".to_string(), "texte traduit côté serveur (clé dans les tests)");
+}
+
+#[tokio::test]
+async fn owner_is_shown_admins_only_by_role_are_hidden_and_lists_can_be_renamed() {
+    let f = fixture("rename");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    // Renommer sa liste : nom affiché changé, le modèle ne bouge pas.
+    let (status, _, _) = call(&f.app, form("/api/rename", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&name=Visite+ACME"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    assert!(home.contains("<strong>Visite ACME</strong>"), "{home}");
+    assert!(f.root.join("Clients/visite.md").exists());
+    let (_, _, page) = call(&f.app, get(&format!("/l/~/{copy}"), &chef)).await;
+    assert!(page.contains("web.owner") && page.contains("action=\"/api/rename\""), "{page}");
+    // Partagée avec Bob : Chef propriétaire ; l'administrateur (rôle seul) n'apparaît pas.
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    {
+        // Un administrateur sans droit explicite.
+        let mut acc = f.state.accounts.write().unwrap();
+        acc.set_password("adm", "mot-de-passe-long").unwrap();
+        acc.accounts.iter_mut().find(|a| a.name == "adm").unwrap().admin = true;
+    }
+    let (_, _, page) = call(&f.app, get(&url, &chef)).await;
+    let panel = page.split("id=\"access\"").nth(1).unwrap_or_default().split("</details>").next().unwrap_or_default().to_string();
+    assert!(panel.contains("<strong>chef</strong>") && panel.contains("web.via_owner_role") && panel.contains("<strong>bob</strong>"), "{panel}");
+    assert!(!panel.contains("<strong>adm</strong>"), "administrateur par son rôle seulement : caché");
+    // Le nom suit la liste partagée ; Bob ne peut pas la renommer, Chef oui.
+    assert!(page.contains("<strong>Visite ACME</strong>"));
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let rename = |c: &str, csrf: &str| form("/api/rename", c, &format!("csrf={csrf}&path={}&name=Autre", rel.replace('/', "%2F")));
+    assert_eq!(call(&f.app, rename(&bob, &bcsrf)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, rename(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
+    assert!(call(&f.app, get("/", &bob)).await.2.contains("<strong>Autre</strong>"));
+    // Un modèle ne se renomme pas depuis le web.
+    let tpl = form("/api/rename", &chef, &format!("csrf={ccsrf}&path=Clients%2Fvisite.md&name=x"));
+    assert_eq!(call(&f.app, tpl).await.0, StatusCode::FORBIDDEN);
 }

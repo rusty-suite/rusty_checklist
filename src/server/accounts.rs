@@ -173,6 +173,18 @@ impl Accounts {
         self.find(account).map(|a| self.groups_of(a).map(|g| g.name.clone()).collect()).unwrap_or_default()
     }
 
+    /// Droit donné **explicitement** (au compte ou à ses groupes) sur un chemin, sans compter
+    /// le rôle d'administrateur.
+    pub fn explicit_right(&self, account: &str, path: &str) -> Option<Right> {
+        let a = self.find(account)?;
+        let mut rules: Vec<(usize, Right)> = rule_for(&a.rights, path).into_iter().collect();
+        for g in self.groups_of(a) {
+            rules.extend(rule_for(&g.rights, path));
+        }
+        let depth = rules.iter().map(|(d, _)| *d).max()?;
+        rules.into_iter().filter(|(d, _)| *d == depth).map(|(_, r)| r).max()
+    }
+
     /// Groupes dont le compte est membre.
     fn groups_of<'a>(&'a self, a: &'a Account) -> impl Iterator<Item = &'a Group> + 'a {
         self.groups.iter().filter(move |g| a.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name)))
@@ -298,6 +310,8 @@ mod tests {
         assert_eq!(a.explain("bob", "Interventions/x.md"), Some((Right::Create, Source::Group("techniciens".into()))));
         assert_eq!(a.explain("bob", "Interventions/Urgent/x.md"), Some((Right::Read, Source::Account)), "le plus précis gagne");
         assert_eq!(a.explain("admin", "x"), Some((Right::Manage, Source::Admin)));
+        assert_eq!(a.explicit_right("admin", "x"), None, "le rôle d'administrateur n'est pas un droit explicite");
+        assert_eq!(a.explicit_right("bob", "Interventions/x.md"), Some(Right::Create));
         let eff = a.effective("bob");
         assert_eq!(eff.iter().map(|(f, r, _)| (f.as_str(), *r)).collect::<Vec<_>>(), [("", Right::Read), ("Interventions", Right::Create), ("Interventions/Urgent", Right::Read)]);
         // Renommer un groupe garde ses membres ; le supprimer les retire.
