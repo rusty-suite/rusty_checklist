@@ -20,6 +20,7 @@ mod layout;
 mod markdown;
 mod model;
 mod pdf;
+mod protocol;
 mod server;
 mod stats;
 mod templates;

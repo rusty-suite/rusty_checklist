@@ -512,3 +512,39 @@ async fn templates_are_edited_on_the_web_with_conflict_protection() {
     // Une liste partagée ne s'édite pas comme un modèle.
     assert_eq!(call(&f.app, get("/e/Clients/audit.md", &chef)).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn heavy_client_api_follows_the_same_rights() {
+    let f = fixture("clientapi");
+    assert_eq!(call(&f.app, Request::get("/api/session").body(Body::empty()).unwrap()).await.0, StatusCode::UNAUTHORIZED);
+    let (alice, csrf) = login(&f.app, "alice").await;
+    let (_, _, json) = call(&f.app, get("/api/session", &alice)).await;
+    let s: crate::protocol::SessionInfo = serde_json::from_str(&json).unwrap();
+    assert_eq!((s.user.as_str(), s.csrf.as_str()), ("alice", csrf.as_str()));
+    // Racine : Clients et le dossier virtuel Technique ; pas Interne.
+    let (_, _, json) = call(&f.app, get("/api/browse?path=", &alice)).await;
+    let b: crate::protocol::Browse = serde_json::from_str(&json).unwrap();
+    let names: Vec<&str> = b.entries.iter().map(|e| e.name.as_str()).collect();
+    assert!(names.contains(&"Clients") && names.contains(&"Technique") && !names.contains(&"Interne"), "{names:?}");
+    let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &alice)).await;
+    let b: crate::protocol::Browse = serde_json::from_str(&json).unwrap();
+    assert!(b.entries.iter().any(|e| e.path == "Clients/audit.md" && e.shared) && b.entries.iter().any(|e| e.path == "Clients/visite.md" && !e.shared));
+    assert_eq!(call(&f.app, get("/api/browse?path=Interne", &alice)).await.0, StatusCode::FORBIDDEN);
+    // Lire une liste : texte brut et droits ; modèle → copie au premier changement.
+    let (_, _, json) = call(&f.app, get("/api/list?path=Clients%2Fvisite.md", &alice)).await;
+    let l: crate::protocol::ListData = serde_json::from_str(&json).unwrap();
+    assert!(l.text.contains("- [ ] Accueil") && l.copy && !l.fill && !l.shared);
+    assert_eq!(call(&f.app, get("/api/list?path=Interne%2Fsecret.md", &alice)).await.0, StatusCode::FORBIDDEN);
+    let body = r#"{"path":"Clients/visite.md","line":1,"state":"done","expect_state":"todo"}"#;
+    let (_, _, json) = call(&f.app, edit(&alice, Some(&csrf), body)).await;
+    let r: crate::protocol::EditReply = serde_json::from_str(&json).unwrap();
+    assert_eq!(r.moved.as_deref(), Some("~/visite.md"));
+    // Accueil : la copie dans « mes listes », la liste ouverte dans les récentes.
+    let (_, _, json) = call(&f.app, get("/api/home", &alice)).await;
+    let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
+    assert!(h.mine.iter().any(|e| e.path == "~/visite.md" && e.mine) && h.recent.iter().any(|e| e.path == "Clients/visite.md"), "{h:?}");
+    // Refus de conflit lisible par le client.
+    let (_, _, json) = call(&f.app, edit(&alice, Some(&csrf), r#"{"path":"~/visite.md","line":1,"state":"cancel","expect_state":"todo"}"#)).await;
+    let refusal: crate::protocol::EditRefusal = serde_json::from_str(&json).unwrap();
+    assert_eq!((refusal.error.as_str(), refusal.state.as_deref()), ("conflict", Some("done")));
+}

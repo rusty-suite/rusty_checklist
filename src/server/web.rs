@@ -101,6 +101,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/revoke", post(api_revoke))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
+        .route("/api/session", get(api_session))
+        .route("/api/browse", get(api_browse))
+        .route("/api/home", get(api_home))
+        .route("/api/list", get(api_list))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .with_state(state)
@@ -1364,6 +1368,103 @@ async fn api_delete(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
 #[derive(Deserialize)]
 struct EventsQuery {
     path: String,
+}
+
+// ─── API du client lourd (JSON, voir `crate::protocol`) ────────────────────────
+//
+// Mêmes sessions, mêmes droits et mêmes contrôles que les pages : le client lit, puis envoie
+// ses modifications à `/api/edit` comme la page web.
+
+/// Session en cours : compte et jeton anti-CSRF (le client s'est connecté par `/login`).
+async fn api_session(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
+    Json(crate::protocol::SessionInfo { user: who, csrf }).into_response()
+}
+
+#[derive(Deserialize)]
+struct PathQuery {
+    #[serde(default)]
+    path: String,
+}
+
+fn entry_of(url: &str, e: &super::store::Entry, mine: bool, shares: &super::shares::Shares) -> crate::protocol::RemoteEntry {
+    crate::protocol::RemoteEntry {
+        path: url.to_string(),
+        name: e.name.clone(),
+        is_dir: e.is_dir,
+        shared: !mine && !e.is_dir && shares.is_shared(&e.path),
+        mine,
+        progress: e.progress,
+    }
+}
+
+/// Contenu d'un dossier (arborescence partagée, ou `~` : espace personnel), selon les droits.
+async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<PathQuery>) -> Response {
+    let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
+    let Some(tg) = target(&st, &who, &q.path) else { return StatusCode::FORBIDDEN.into_response() };
+    if !tg.store.is_dir(&tg.rel) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !tg.mine && !tg.rel.is_empty() && !access(&st, &who, &tg).view && !subtree_visible(&st, &who, &tg.rel) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let mut entries = Vec::new();
+    for e in tg.store.list_dir(&tg.rel).unwrap_or_default() {
+        let url = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
+        let shown = if tg.mine {
+            true
+        } else if e.is_dir {
+            right(&st, &who, &e.path).is_some() || subtree_visible(&st, &who, &e.path)
+        } else {
+            visible(&st, &who, &e.path)
+        };
+        if shown {
+            entries.push(entry_of(&url, &e, tg.mine, &shares));
+        }
+    }
+    Json(crate::protocol::Browse { path: tg.url_path(), entries }).into_response()
+}
+
+/// Accueil du client : mes listes, partagées avec moi, récentes.
+async fn api_home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default().iter().map(|e| entry_of(&format!("~/{}", e.path), e, true, &shares)).collect();
+    let groups = st.accounts.read().map(|a| a.group_names_of(&who)).unwrap_or_default();
+    let card = |p: &str| -> Option<crate::protocol::RemoteEntry> {
+        if !visible(&st, &who, p) {
+            return None;
+        }
+        let name = p.rsplit('/').next().unwrap_or(p).to_string();
+        let progress = st.store.read(p).map(|(d, _)| super::store::progress_of(&d));
+        Some(crate::protocol::RemoteEntry { path: p.to_string(), name, is_dir: false, shared: shares.is_shared(p), mine: false, progress })
+    };
+    let shared_with_me = shares.shared_with(&who, &groups).iter().filter_map(|p| card(p)).collect();
+    let recent_paths: Vec<String> = st.recent.lock().ok().and_then(|r| r.get(&who).cloned()).unwrap_or_default();
+    let recent = recent_paths.iter().filter(|p| !p.starts_with('~')).filter_map(|p| card(p)).collect();
+    Json(crate::protocol::Home { mine, shared_with_me, recent }).into_response()
+}
+
+/// Une liste : son Markdown, sa version et ce que le compte peut en faire.
+async fn api_list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<PathQuery>) -> Response {
+    let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
+    let Some(tg) = target(&st, &who, &q.path) else { return StatusCode::FORBIDDEN.into_response() };
+    let a = access(&st, &who, &tg);
+    if !a.view {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let (Some(text), Some((_, version))) = (tg.store.read_text(&tg.rel), tg.store.read(&tg.rel)) else { return StatusCode::NOT_FOUND.into_response() };
+    let url = tg.url_path();
+    if !tg.mine {
+        if let Ok(mut recent) = st.recent.lock() {
+            let list = recent.entry(who.clone()).or_default();
+            list.retain(|p| p != &url);
+            list.insert(0, url.clone());
+            list.truncate(RECENT_MAX);
+        }
+    }
+    Json(crate::protocol::ListData { path: url, text, version, shared: a.shared, mine: tg.mine, fill: a.fill, copy: a.copy }).into_response()
 }
 
 /// Événements en direct (Server-Sent Events) d'une liste : modifications faites par les autres.
