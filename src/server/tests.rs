@@ -240,9 +240,10 @@ fn live_discovery() {
 async fn templates_are_copied_never_changed() {
     let f = fixture("templates");
     let (cookie, csrf) = login(&f.app, "alice").await;
-    // Collaborer ne suffit pas pour changer un modèle.
+    // Lecture seule : ni modification, ni copie automatique.
+    let (lc, lcsrf) = login(&f.app, "lecteur").await;
     let body = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
-    assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), body)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, edit(&lc, Some(&lcsrf), body)).await.0, StatusCode::FORBIDDEN);
     let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &cookie)).await;
     assert!(page.contains("web.badge_template") && page.contains("action=\"/api/use\""), "{page}");
     // Utiliser : copie personnelle, puis remplie ; l'original ne change pas.
@@ -312,4 +313,28 @@ async fn mounted_folders_and_cards() {
     // Rien à créer dans un dossier virtuel, même pour un administrateur de dossier.
     let (chef, ccsrf) = login(&f.app, "chef").await;
     assert_eq!(call(&f.app, form("/api/mkdir", &chef, &format!("csrf={ccsrf}&parent=Technique&name=x"))).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn filling_a_template_creates_the_copy_automatically() {
+    let f = fixture("autocopy");
+    let (cookie, csrf) = login(&f.app, "alice").await;
+    let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &cookie)).await;
+    assert!(page.contains("data-fill=\"true\" data-copy=\"true\""), "{page}");
+    // Première modification d'un modèle : copie créée, modification enregistrée dedans.
+    let body = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
+    let (status, _, json) = call(&f.app, edit(&cookie, Some(&csrf), body)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json.contains("\"moved\":\"~/visite.md\"") && json.contains("\"path\":\"~/visite.md\""), "{json}");
+    assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Accueil"), "original intact");
+    assert!(std::fs::read_to_string(f.data.join("personal/u_alice/visite.md")).unwrap().contains("- [Validé] Accueil"));
+    // La suite va dans la copie (sauvegarde automatique), sans nouvelle copie.
+    let next = r#"{"path":"~/visite.md","line":1,"note":"fait"}"#;
+    let (_, _, json) = call(&f.app, edit(&cookie, Some(&csrf), next)).await;
+    assert!(!json.contains("moved"), "{json}");
+    assert!(!f.data.join("personal/u_alice/visite (2).md").exists());
+    // Une ligne qui n'est pas une case ne crée pas de copie.
+    let title = r#"{"path":"Clients/visite.md","line":0,"state":"done"}"#;
+    assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), title)).await.0, StatusCode::FORBIDDEN);
+    assert!(!f.data.join("personal/u_alice/visite (2).md").exists());
 }

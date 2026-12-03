@@ -47,6 +47,10 @@ pub struct Change {
     pub note: String,
     pub version: u64,
     pub by: String,
+    /// Copie personnelle créée par cette modification (modèle rempli sans droit de le
+    /// changer) : la page continue sur la copie. Seulement dans la réponse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<String>,
 }
 
 /// Textes de la vue web (traduits par le programme, langue de l'interface).
@@ -603,9 +607,14 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         if a.fill { "web.explain_shared" } else { "web.explain_shared_ro" }
     } else if a.fill {
         "web.explain_template_edit"
+    } else if a.copy {
+        "web.explain_template_auto"
     } else {
         "web.explain_template"
     };
+    // Modèle rempli sans droit de le changer : la première modification crée la copie.
+    let auto_copy = !a.fill && a.copy && !a.shared;
+    let editable = a.fill || auto_copy;
     let mut actions = String::new();
     if a.copy {
         actions.push_str(&action_form("/api/use", &csrf, &url, "", &t("web.use"), "primary"));
@@ -619,10 +628,12 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     }
     let dir = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let mut body = format!(
-        "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\">{badge}<p class=\"muted\">{explain}</p>{prog}<div class=\"actions\">{actions}</div></div><div class=\"doc\">",
+        "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\">{badge}<p class=\"muted explain\">{explain}</p>{prog}<div class=\"actions\">{actions}</div></div><div class=\"doc\">",
         crumbs = breadcrumb(&st, dir, tg.mine),
         p = esc(&url),
-        fill = a.fill,
+        fill = editable,
+        copied = esc(&t("web.explain_copied")),
+        badge_mine = esc(&t("web.badge_mine")),
         badge = badge(&**t, tg.mine, a.shared),
         explain = esc(&t(explain)),
         prog = progress_html(Some((done, total, bad)), &**t),
@@ -640,7 +651,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
                 let control = if it.kind == ItemKind::Field {
                     String::new()
                 } else {
-                    format!("<button class=\"box {kind}\" data-state=\"{s}\" title=\"{title}\"{dis}></button>", s = state_name(state), title = esc(&t(state.key())), dis = if a.fill { "" } else { " disabled" })
+                    format!("<button class=\"box {kind}\" data-state=\"{s}\" title=\"{title}\"{dis}></button>", s = state_name(state), title = esc(&t(state.key())), dis = if editable { "" } else { " disabled" })
                 };
                 body.push_str(&format!(
                     "<div class=\"item {kind}\" data-line=\"{i}\" data-state=\"{s}\">{control}<span class=\"label\">{label}</span>\
@@ -649,7 +660,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
                     label = esc(&it.label),
                     note = esc(&it.note),
                     ph = esc(&t(if it.kind == ItemKind::Field { "list.field_hint" } else { "list.note_hint" })),
-                    ro = if a.fill { "" } else { " readonly" },
+                    ro = if editable { "" } else { " readonly" },
                 ));
             }
             LineKind::Text => body.push_str(&format!("<p>{}</p>", esc(line.raw.trim()))),
@@ -687,9 +698,19 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(tg) = target(&st, &who, &req.path) else { return StatusCode::FORBIDDEN.into_response() };
-    if !access(&st, &who, &tg).fill {
+    let a = access(&st, &who, &tg);
+    // Modèle qu'on peut utiliser sans pouvoir le changer : la modification va dans une copie
+    // personnelle créée à l'instant (l'original reste intact).
+    let (tg, moved) = if a.fill {
+        (tg, None)
+    } else if a.copy && !a.shared && tg.store.read(&tg.rel).is_some_and(|(d, _)| d.item(req.line).is_some()) {
+        let Some(path) = make_copy(&st, &who, &tg) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+        let url = format!("~/{path}");
+        let Some(copy) = target(&st, &who, &url) else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+        (copy, Some(url))
+    } else {
         return StatusCode::FORBIDDEN.into_response();
-    }
+    };
     let Some((doc, _)) = tg.store.read(&tg.rel) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(item) = doc.item(req.line) else { return StatusCode::BAD_REQUEST.into_response() };
     let kind = match req.state.as_deref() {
@@ -703,7 +724,7 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
         EditOutcome::Saved(version) => {
             let (doc, _) = tg.store.read(&tg.rel).unwrap_or_default();
             let it = doc.item(req.line).cloned().unwrap_or_else(|| item.clone());
-            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: state_name(it.kind.state(&it.note)).into(), note: it.note, version, by: who };
+            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: state_name(it.kind.state(&it.note)).into(), note: it.note, version, by: who, moved };
             let _ = st.changes.send(change.clone());
             Json(change).into_response()
         }
@@ -771,16 +792,25 @@ async fn api_use(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f
     if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).copy {
         return forbidden(&st);
     }
-    let (Some(text), Some(mine)) = (tg.store.read_text(&tg.rel), personal_store(&st, &who)) else { return forbidden(&st) };
+    match make_copy(&st, &who, &tg) {
+        Some(path) => Redirect::to(&format!("/l/{}", path_url(&format!("~/{path}")))).into_response(),
+        None => forbidden(&st),
+    }
+}
+
+/// Copie d'une liste dans l'espace personnel (nom libre) ; chemin de la copie dans cet espace.
+fn make_copy(st: &AppState, who: &str, tg: &Target) -> Option<String> {
+    let text = tg.store.read_text(&tg.rel)?;
+    let mine = personal_store(st, who)?;
     let stem = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
     match mine.create_list_unique("", &stem, &text) {
         Ok(path) => {
             log::info!("{who} utilise le modèle {}", tg.rel);
-            Redirect::to(&format!("/l/{}", path_url(&format!("~/{path}")))).into_response()
+            Some(path)
         }
         Err(e) => {
             log::warn!("Copie impossible : {e}");
-            forbidden(&st)
+            None
         }
     }
 }

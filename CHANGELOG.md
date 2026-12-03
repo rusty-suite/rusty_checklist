@@ -12,6 +12,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 - **Mode Texte** (sélecteur Remplir / Éditer / Texte) : le Markdown de la checklist écrit directement, coloré aux couleurs de la charte (titres, cases à la couleur de leur état, notes, lignes non imprimées, code), avec des boutons pour insérer titre, section, tâche, OK / Pas OK, champ, note ou « non imprimée » au curseur.
 - Serveur : **droits** Lire, Utiliser, Collaborer, Créer, Modifier les modèles, Gérer (chacun comprend les précédents), avec une légende dans la page Serveur.
 - Serveur : **modèles et listes partagées**. Utiliser un modèle en fait une copie personnelle (l'original ne change pas) ; une liste partagée se remplit à plusieurs, en direct ; partager une liste ou en refaire un modèle demande « Modifier les modèles ».
+- Serveur : un modèle se remplit directement ; la première modification crée automatiquement la copie personnelle, où tout est ensuite enregistré automatiquement (l'original ne change pas).
 - Serveur : **espace personnel** pour chaque compte (« Mes listes » sur le web), invisible des autres.
 - Serveur : **plusieurs dossiers partagés** (ou lecteurs entiers), chacun placé où l'on veut dans l'arborescence vue par les utilisateurs (dossiers virtuels), par glisser-déposer depuis l'Explorateur, avec un aperçu.
 - Vue web : dossiers et listes en cartes distinctes (icônes, badges Modèle / Liste partagée / Ma copie), fil d'Ariane.
