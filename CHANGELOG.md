@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.6.0] - 2026-12-03
+
 ### Ajouté
 - Vue web : **Partager ma liste** depuis sa copie personnelle : elle est déplacée dans le dossier choisi (droit « Créer ») comme liste partagée, remplie à plusieurs.
 - Vue web : **historique** des listes partagées (qui a changé quelle ligne, avant → après, à quelle heure), mis à jour en direct.
