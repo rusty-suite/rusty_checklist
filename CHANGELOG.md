@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.7.0] - 2026-12-03
+
 ### Ajouté
 - Serveur : option « Démarrer à l'ouverture du programme » (fenêtre principale seulement), réglable à tout moment dans la page Serveur.
 
