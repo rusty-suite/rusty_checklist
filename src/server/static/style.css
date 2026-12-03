@@ -43,7 +43,6 @@ a.card:hover { border-color: var(--rust); }
 .box[data-state="cancel"], .box[data-state="nok"] { background: var(--bad); border-color: var(--bad); }
 .box:disabled { cursor: default; opacity: .8; }
 pre { margin: 0; color: var(--teal); }
-body.offline::after { content: "⚠"; position: fixed; bottom: 12px; right: 12px; background: var(--warn); color: #000; border-radius: 50%; width: 28px; height: 28px; text-align: center; line-height: 28px; }
 @media (max-width: 640px) { .item { flex-wrap: wrap; } .item .note { flex-basis: 100%; margin-left: 32px; } }
 /* Cartes des dossiers et des listes : icône à gauche, dossiers orange, listes turquoise. */
 .card.entry { display: flex; gap: 12px; align-items: flex-start; }
@@ -63,3 +62,7 @@ body.offline::after { content: "⚠"; position: fixed; bottom: 12px; right: 12px
 .crumbs a { color: var(--teal); }
 button.danger { border-color: var(--bad); color: var(--bad); }
 .listhead .actions { margin-top: 8px; }
+/* Bandeau d'état (connexion, session, refus) : texte clair, en bas de l'écran. */
+.status { position: sticky; bottom: 12px; margin: 12px 0; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--warn); background: #2a2410; color: var(--text); }
+.status.refused, .status.error { border-color: var(--bad); background: #2a1416; }
+select { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }

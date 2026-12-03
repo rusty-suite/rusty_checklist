@@ -16,6 +16,26 @@
   var csrf = csrfMeta ? csrfMeta.getAttribute("content") : "";
   var ORDER = { task: ["todo", "progress", "done", "cancel"], choice: ["todo", "ok", "nok"] };
   var events = null;
+  var statusEl = document.getElementById("status");
+  var lostTimer = null;
+
+  // Bandeau d'état, en texte clair : connexion perdue, session expirée, modification
+  // refusée. Rien n'est affiché pour une coupure de quelques secondes (reconnexion).
+  function showStatus(kind) {
+    if (!statusEl) return;
+    statusEl.textContent = head.getAttribute("data-msg-" + kind) || "";
+    statusEl.className = "status " + kind;
+    statusEl.hidden = false;
+  }
+  function clearStatus() {
+    clearTimeout(lostTimer);
+    lostTimer = null;
+    if (statusEl) statusEl.hidden = true;
+  }
+  function connectionLost() {
+    if (lostTimer) return;
+    lostTimer = setTimeout(function () { showStatus("offline"); }, 4000);
+  }
   // Les envois partent l'un après l'autre : la première modification d'un modèle crée la
   // copie, les suivantes doivent attendre son adresse (sinon deux copies).
   var queue = Promise.resolve();
@@ -30,13 +50,17 @@
         headers: { "Content-Type": "application/json", "X-CSRF": csrf },
         body: JSON.stringify(data)
       }).then(function (r) {
-        if (!r.ok) throw new Error(r.status);
+        if (r.status === 401) { showStatus("session"); return null; }
+        if (r.status === 403) { showStatus("refused"); return null; }
+        if (!r.ok) { showStatus("error"); return null; }
         return r.json();
       }).then(function (change) {
+        if (!change) return;
         if (change.moved) moveTo(change.moved);
         apply(change);
+        clearStatus();
       }).catch(function () {
-        document.body.classList.add("offline");
+        showStatus("offline");
       });
     });
     return queue;
@@ -79,7 +103,6 @@
     if (box) box.setAttribute("data-state", change.state);
     var note = el.querySelector(".note");
     if (note && document.activeElement !== note) note.value = change.note;
-    document.body.classList.remove("offline");
   }
 
   if (canFill) {
@@ -114,8 +137,8 @@
     events.onmessage = function (e) {
       try { apply(JSON.parse(e.data)); } catch (err) { /* message ignoré */ }
     };
-    events.onerror = function () { document.body.classList.add("offline"); };
-    events.onopen = function () { document.body.classList.remove("offline"); };
+    events.onerror = connectionLost;
+    events.onopen = clearStatus;
   }
   listen();
 })();

@@ -173,6 +173,26 @@ impl Store {
         Some(out)
     }
 
+    /// Tous les dossiers réels de l'arborescence (racine comprise s'il y en a une), dans
+    /// l'ordre ; bornés en profondeur et en nombre.
+    pub fn all_dirs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![(String::new(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            if self.resolve(&dir).is_some_and(|d| d.is_dir()) {
+                out.push(dir.clone());
+            }
+            if depth >= 32 || out.len() >= 2000 {
+                continue;
+            }
+            for e in self.list_dir(&dir).unwrap_or_default().into_iter().filter(|e| e.is_dir) {
+                stack.push((e.path, depth + 1));
+            }
+        }
+        out.sort_by_key(|d| d.to_lowercase());
+        out
+    }
+
     /// Le chemin est-il un dossier de l'arborescence (réel ou virtuel) ?
     pub fn is_dir(&self, rel: &str) -> bool {
         self.list_dir(rel).is_some()

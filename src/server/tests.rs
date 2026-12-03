@@ -281,20 +281,70 @@ async fn personal_spaces_are_private() {
 }
 
 #[tokio::test]
-async fn sharing_needs_the_edit_templates_right() {
+async fn sharing_creates_a_new_list_and_never_changes_the_template() {
     let f = fixture("share");
+    let original = std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap();
     let (alice, acsrf) = login(&f.app, "alice").await;
-    let share = |c: &str, csrf: &str| form("/api/share", c, &format!("csrf={csrf}&path=Clients%2Fvisite.md&shared=1"));
+    let share = |c: &str, csrf: &str| form("/api/share", c, &format!("csrf={csrf}&path=Clients%2Fvisite.md&name=Visite+ACME"));
+    // « Collaborer » ne permet pas de créer une liste partagée.
     assert_eq!(call(&f.app, share(&alice, &acsrf)).await.0, StatusCode::FORBIDDEN);
     let (chef, ccsrf) = login(&f.app, "chef").await;
-    // Le chef peut changer le modèle d'origine, puis le partager.
-    let body = r#"{"path":"Clients/visite.md","line":1,"note":"vu"}"#;
-    assert_eq!(call(&f.app, edit(&chef, Some(&ccsrf), body)).await.0, StatusCode::OK);
-    assert_eq!(call(&f.app, share(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
-    // Partagée : Alice (Collaborer) la remplit maintenant.
+    // Même avec « Modifier les modèles », remplir un modèle passe par une copie personnelle.
     let fill = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
-    assert_eq!(call(&f.app, edit(&alice, Some(&acsrf), fill)).await.0, StatusCode::OK);
-    assert!(super::shares::Shares::load(&f.data).is_shared("Clients/visite.md"));
+    let (_, _, json) = call(&f.app, edit(&chef, Some(&ccsrf), fill)).await;
+    assert!(json.contains("\"moved\""), "{json}");
+    // Partager : nouvelle liste partagée à côté du modèle, sous le nom choisi.
+    let (status, headers, _) = call(&f.app, share(&chef, &ccsrf)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers.get(header::LOCATION).unwrap(), "/l/Clients/Visite%20ACME%2Emd");
+    assert!(super::shares::Shares::load(&f.data).is_shared("Clients/Visite ACME.md"));
+    assert!(!super::shares::Shares::load(&f.data).is_shared("Clients/visite.md"));
+    assert_eq!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap(), original, "modèle intact");
+    // La liste partagée se remplit à plusieurs (Alice : « Collaborer »).
+    let shared = r#"{"path":"Clients/Visite ACME.md","line":1,"state":"done"}"#;
+    let (_, _, json) = call(&f.app, edit(&alice, Some(&acsrf), shared)).await;
+    assert!(!json.contains("moved") && json.contains("\"state\":\"done\""), "{json}");
+    // En refaire un modèle : seulement avec « Modifier les modèles ».
+    let unshare = |c: &str, csrf: &str| form("/api/unshare", c, &format!("csrf={csrf}&path=Clients%2FVisite+ACME.md"));
+    assert_eq!(call(&f.app, unshare(&alice, &acsrf)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, unshare(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
+    assert!(!super::shares::Shares::load(&f.data).is_shared("Clients/Visite ACME.md"));
+    assert_eq!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap(), original, "modèle toujours intact");
+}
+
+#[tokio::test]
+async fn my_list_is_moved_when_shared() {
+    let f = fixture("publish");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, form("/api/use", &chef, &format!("csrf={ccsrf}&path=Clients%2Fvisite.md"))).await;
+    let (_, _, page) = call(&f.app, get("/l/~/visite.md", &chef)).await;
+    assert!(page.contains("action=\"/api/publish\"") && page.contains("<option value=\"Clients\">"), "{page}");
+    assert!(!page.contains("<option value=\"Interne\">"), "dossier sans droit « Créer »");
+    // Dossier non permis : refusé, la copie reste.
+    let bad = form("/api/publish", &chef, &format!("csrf={ccsrf}&path=~%2Fvisite.md&folder=Interne"));
+    assert_eq!(call(&f.app, bad).await.0, StatusCode::FORBIDDEN);
+    assert!(f.data.join("personal/u_chef/visite.md").exists());
+    // Partagée dans « Clients » : déplacée (une seule version), marquée partagée.
+    let ok = form("/api/publish", &chef, &format!("csrf={ccsrf}&path=~%2Fvisite.md&folder=Clients"));
+    let (status, headers, _) = call(&f.app, ok).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers.get(header::LOCATION).unwrap(), "/l/Clients/visite%20%282%29%2Emd");
+    assert!(!f.data.join("personal/u_chef/visite.md").exists());
+    assert!(super::shares::Shares::load(&f.data).is_shared("Clients/visite (2).md"));
+    assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Accueil"), "modèle intact");
+    // Alice n'a pas « Créer » : pas de bouton pour partager sa copie.
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    call(&f.app, form("/api/use", &alice, &format!("csrf={acsrf}&path=Clients%2Fvisite.md"))).await;
+    let (_, _, page) = call(&f.app, get("/l/~/visite.md", &alice)).await;
+    assert!(!page.contains("/api/publish"));
+}
+
+#[tokio::test]
+async fn list_page_has_readable_status_messages() {
+    let f = fixture("status");
+    let (alice, _) = login(&f.app, "alice").await;
+    let (_, _, page) = call(&f.app, get("/l/Clients/audit.md", &alice)).await;
+    assert!(page.contains("id=\"status\"") && page.contains("data-msg-offline=\"web.msg_offline\"") && page.contains("data-msg-refused=\"web.msg_refused\""), "{page}");
 }
 
 #[tokio::test]
