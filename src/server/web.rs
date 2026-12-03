@@ -1,12 +1,16 @@
-//! Vue web du serveur : connexion, accueil (mes listes récentes, dossiers), dossier, liste
+//! Vue web du serveur : connexion, accueil (mes listes, récentes, dossiers), dossier, liste
 //! (modifiable selon les droits), résumé, événements en direct.
+//!
+//! Deux espaces : l'**arborescence partagée** (dossiers montés, voir `store`), où chaque
+//! fichier est un modèle ou une liste partagée (`shares`), et l'**espace personnel** de
+//! chaque compte (adresses `~/…`) qui reçoit les copies des modèles utilisés.
 //!
 //! Sécurité (voir aussi `rusty_server::web`) :
 //! - pages rendues par le serveur, **tout texte échappé** ; aucun HTML du fichier n'est
 //!   interprété ; le seul script est `/static/app.js` (pas de script en ligne, CSP stricte) ;
 //! - session par cookie `HttpOnly` / `SameSite=Strict` / `Secure` ; chaque modification exige
 //!   le jeton anti-CSRF de la session ; essais de connexion limités par adresse ;
-//! - droits vérifiés **côté serveur** à chaque requête (lecture, remplissage, édition) ;
+//! - droits vérifiés **côté serveur** à chaque requête (voir `Access`) ;
 //! - chemins vérifiés par `store` (jamais hors du dossier des listes).
 
 use super::accounts::{Accounts, Right};
@@ -34,6 +38,9 @@ const RECENT_MAX: usize = 10;
 /// Modification annoncée aux pages ouvertes sur la même liste.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Change {
+    /// Liste concernée, espace personnel distingué par compte (jamais envoyé aux pages).
+    #[serde(skip)]
+    pub key: String,
     pub path: String,
     pub line: usize,
     pub state: String,
@@ -47,7 +54,15 @@ pub type Texts = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 pub struct AppState {
     pub accounts: Arc<RwLock<Accounts>>,
-    pub store: Store,
+    /// Arborescence partagée (dossiers montés).
+    pub store: Arc<Store>,
+    /// Listes partagées (les autres fichiers sont des modèles).
+    pub shares: RwLock<super::shares::Shares>,
+    /// Données du serveur (marques de partage).
+    pub data_dir: std::path::PathBuf,
+    /// Dossier des espaces personnels (un sous-dossier par compte), hors des dossiers partagés.
+    pub personal_root: std::path::PathBuf,
+    pub personal: Mutex<HashMap<String, Arc<Store>>>,
     pub sessions: Sessions<String>,
     pub changes: tokio::sync::broadcast::Sender<Change>,
     pub https: bool,
@@ -67,6 +82,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/edit", post(api_edit))
         .route("/api/mkdir", post(api_mkdir))
         .route("/api/mklist", post(api_mklist))
+        .route("/api/use", post(api_use))
+        .route("/api/share", post(api_share))
+        .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
@@ -99,11 +117,6 @@ fn right(st: &AppState, who: &str, path: &str) -> Option<Right> {
     st.accounts.read().ok()?.right(who, path)
 }
 
-/// Le compte a-t-il au moins `need` sur `path` ? (refus si les comptes sont illisibles)
-fn allows(st: &AppState, who: &str, path: &str, need: Right) -> bool {
-    st.accounts.read().is_ok_and(|a| a.allows(who, path, need))
-}
-
 // ─── Gabarit ──────────────────────────────────────────────────────────────────
 
 /// Page complète. `csrf` : jeton placé dans une balise meta lue par le script.
@@ -114,9 +127,10 @@ fn page(st: &AppState, title: &str, user: &str, body: &str, csrf: Option<&str>) 
         String::new()
     } else {
         format!(
-            "<nav><a href=\"/\">{home}</a><a href=\"/f\">{folders}</a><a href=\"/summary\">{summary}</a>\
+            "<nav><a href=\"/\">{home}</a><a href=\"/f/~\">{mine}</a><a href=\"/f\">{folders}</a><a href=\"/summary\">{summary}</a>\
              <form method=\"post\" action=\"/logout\" class=\"logout\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><span>{user}</span><button>{out}</button></form></nav>",
             home = esc(&t("web.home")),
+            mine = esc(&t("web.my_lists")),
             folders = esc(&t("web.folders")),
             summary = esc(&t("web.summary")),
             csrf = esc(csrf.unwrap_or("")),
@@ -209,7 +223,104 @@ async fn logout(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f)
     res
 }
 
+// ─── Espaces et droits ────────────────────────────────────────────────────────
+
+/// Un chemin d'adresse désigne l'arborescence partagée, ou l'espace personnel du compte
+/// connecté s'il commence par `~/` (copies des modèles utilisés).
+struct Target {
+    store: Arc<Store>,
+    /// Chemin dans ce magasin.
+    rel: String,
+    mine: bool,
+}
+
+impl Target {
+    /// Clé des événements en direct : l'espace personnel de chacun est séparé.
+    fn key(&self, who: &str) -> String {
+        if self.mine {
+            format!("~{}/{}", who.to_lowercase(), self.rel)
+        } else {
+            self.rel.clone()
+        }
+    }
+
+    /// Chemin d'adresse (`~/…` pour l'espace personnel).
+    fn url_path(&self) -> String {
+        if self.mine {
+            format!("~/{}", self.rel)
+        } else {
+            self.rel.clone()
+        }
+    }
+}
+
+fn target(st: &AppState, who: &str, path: &str) -> Option<Target> {
+    let path = path.trim_matches('/');
+    let (mine, rel) = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => (true, rest.trim_start_matches('/')),
+        _ => (false, path),
+    };
+    super::store::segments(rel)?;
+    let store = if mine { personal_store(st, who)? } else { st.store.clone() };
+    Some(Target { store, rel: rel.to_string(), mine })
+}
+
+/// Magasin de l'espace personnel d'un compte (créé à la première utilisation).
+fn personal_store(st: &AppState, who: &str) -> Option<Arc<Store>> {
+    let mut cache = st.personal.lock().ok()?;
+    let key = who.to_lowercase();
+    if let Some(s) = cache.get(&key) {
+        return Some(s.clone());
+    }
+    // Préfixe « u_ » : un nom de compte (« .. » compris) reste un seul segment sûr.
+    let dir = st.personal_root.join(format!("u_{key}"));
+    std::fs::create_dir_all(&dir).ok()?;
+    let s = Arc::new(Store::new(dir));
+    cache.insert(key, s.clone());
+    Some(s)
+}
+
+/// Ce qu'un compte peut faire sur une liste ou un dossier.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Access {
+    view: bool,
+    /// Changer les cases et les notes.
+    fill: bool,
+    /// En faire une copie personnelle.
+    copy: bool,
+    /// Partager un modèle, ou en refaire un modèle.
+    share: bool,
+    /// Créer des dossiers et des listes ici.
+    create: bool,
+    /// Liste partagée (sinon modèle).
+    shared: bool,
+}
+
+fn access(st: &AppState, who: &str, t: &Target) -> Access {
+    if t.mine {
+        // Son propre espace : tout, sauf partager (c'est une copie personnelle).
+        return Access { view: true, fill: true, copy: false, share: false, create: true, shared: false };
+    }
+    let Some(r) = right(st, who, &t.rel) else { return Access::default() };
+    let shared = st.shares.read().is_ok_and(|s| s.is_shared(&t.rel));
+    Access {
+        view: true,
+        // Une liste partagée se remplit avec « Collaborer » ; un modèle ne change qu'avec
+        // « Modifier les modèles » (les autres en font une copie).
+        fill: if shared { r >= Right::Collaborate } else { r >= Right::EditTemplates },
+        copy: r >= Right::Use,
+        share: r >= Right::EditTemplates,
+        create: r >= Right::Create,
+        shared,
+    }
+}
+
 // ─── Accueil, dossiers, résumé ────────────────────────────────────────────────
+
+/// Icônes des cartes (SVG en ligne : aucun script, aucune ressource externe).
+const ICON_FOLDER: &str = "<svg class=\"ico folder\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z\"/></svg>";
+const ICON_LIST: &str = "<svg class=\"ico list\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><path d=\"M7.5 8.5l1.5 1.5 3-3M14 9h3M7.5 14.5l1.5 1.5 3-3M14 15h3\"/></svg>";
+const ICON_SHARED: &str = "<svg class=\"ico list shared\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"4\" y=\"3\" width=\"16\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"10\" r=\"2\"/><circle cx=\"15\" cy=\"10\" r=\"2\"/><path d=\"M6 17c.6-2 1.8-3 3-3s2.4 1 3 3M12 17c.6-2 1.8-3 3-3s2.4 1 3 3\"/></svg>";
 
 fn progress_html(p: Option<(usize, usize, usize)>, t: &dyn Fn(&str) -> String) -> String {
     let Some((done, total, bad)) = p else { return String::new() };
@@ -218,63 +329,124 @@ fn progress_html(p: Option<(usize, usize, usize)>, t: &dyn Fn(&str) -> String) -
     format!("<div class=\"bar\"><span style=\"width:{pct}%\"></span></div><small>{done}/{total} · {pct} %{bad_html}</small>")
 }
 
+/// Badge d'une liste : modèle, liste partagée ou copie personnelle.
+fn badge(t: &dyn Fn(&str) -> String, mine: bool, shared: bool) -> String {
+    let (class, key) = if mine {
+        ("mine", "web.badge_mine")
+    } else if shared {
+        ("shared", "web.badge_shared")
+    } else {
+        ("template", "web.badge_template")
+    };
+    format!("<span class=\"badge {class}\">{}</span>", esc(&t(key)))
+}
+
+/// Carte d'une liste (`url` : chemin d'adresse, `~/…` pour l'espace personnel).
+fn list_card(st: &AppState, url: &str, name: &str, sub: &str, progress: Option<(usize, usize, usize)>, mine: bool, shared: bool) -> String {
+    let t = &st.t;
+    let icon = if shared { ICON_SHARED } else { ICON_LIST };
+    format!(
+        "<a class=\"card entry\" href=\"/l/{href}\">{icon}<div class=\"body\"><div class=\"title\"><strong>{name}</strong>{badge}</div>{sub}{prog}</div></a>",
+        href = path_url(url),
+        name = esc(name.trim_end_matches(".md")),
+        badge = badge(&**t, mine, shared),
+        sub = if sub.is_empty() { String::new() } else { format!("<small class=\"muted\">{}</small>", esc(sub)) },
+        prog = progress_html(progress, &**t),
+    )
+}
+
+fn folder_card(url: &str, name: &str) -> String {
+    format!("<a class=\"card entry dir\" href=\"/f/{}\">{ICON_FOLDER}<div class=\"body\"><strong>{}</strong></div></a>", path_url(url), esc(name))
+}
+
 async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
-    let recent: Vec<String> = st.recent.lock().ok().and_then(|r| r.get(&who).cloned()).unwrap_or_default();
+    // Mes listes : copies personnelles des modèles utilisés.
     let mut body = format!("<h1>{}</h1>", esc(&t("web.my_lists")));
-    let visible: Vec<&String> = recent.iter().filter(|p| right(&st, &who, p).is_some()).collect();
-    if visible.is_empty() {
-        body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.no_recent"))));
+    let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default();
+    if mine.is_empty() {
+        body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))));
     } else {
         body.push_str("<div class=\"grid\">");
-        for p in visible {
-            let prog = st.store.read(p).map(|(d, _)| super::store::progress_of(&d));
-            body.push_str(&format!("<a class=\"card\" href=\"/l/{}\"><strong>{}</strong>{}</a>", path_url(p), esc(p), progress_html(prog, &**t)));
+        for e in &mine {
+            body.push_str(&list_card(&st, &format!("~/{}", e.path), &e.name, "", e.progress, true, false));
         }
         body.push_str("</div>");
     }
+    // Récentes (les droits ont pu changer depuis : vérifiés à nouveau).
+    let recent: Vec<String> = st.recent.lock().ok().and_then(|r| r.get(&who).cloned()).unwrap_or_default();
+    let mut cards = String::new();
+    for p in &recent {
+        let Some(tg) = target(&st, &who, p).filter(|tg| !tg.mine) else { continue };
+        let a = access(&st, &who, &tg);
+        if !a.view {
+            continue;
+        }
+        let prog = tg.store.read(&tg.rel).map(|(d, _)| super::store::progress_of(&d));
+        let (dir, name) = tg.rel.rsplit_once('/').unwrap_or(("", &tg.rel));
+        cards.push_str(&list_card(&st, &tg.rel, name, dir, prog, false, a.shared));
+    }
+    if !cards.is_empty() {
+        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">{cards}</div>", esc(&t("web.recent"))));
+    }
+    body.push_str(&format!("<h2>{}</h2>", esc(&t("web.folders"))));
     body.push_str(&folder_html(&st, &who, ""));
     Html(page(&st, &t("web.home"), &who, &body, Some(&csrf))).into_response()
 }
 
-/// Chemin relatif → adresse (chaque segment encodé).
+/// Chemin relatif → adresse (chaque segment encodé ; `~` gardé tel quel).
 fn path_url(p: &str) -> String {
-    p.split('/').map(enc).collect::<Vec<_>>().join("/")
+    p.split('/').map(|s| if s == "~" { "~".to_string() } else { enc(s) }).collect::<Vec<_>>().join("/")
 }
 
+/// Cartes d'un dossier partagé : dossiers puis listes, selon les droits du compte.
 fn folder_html(st: &AppState, who: &str, path: &str) -> String {
     let t = &st.t;
     let entries = st.store.list_dir(path).unwrap_or_default();
-    let mut html = format!("<h2>{}</h2><ul class=\"tree\">", esc(&if path.is_empty() { t("web.folders") } else { path.to_string() }));
-    let mut any = false;
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let (mut dirs, mut lists) = (String::new(), String::new());
     for e in entries {
         // Un dossier est montré s'il contient au moins un élément accessible ; une liste, si elle est lisible.
-        let visible = if e.is_dir { right(st, who, &e.path).is_some() || subtree_visible(st, who, &e.path) } else { right(st, who, &e.path).is_some() };
-        if !visible {
-            continue;
-        }
-        any = true;
         if e.is_dir {
-            html.push_str(&format!("<li class=\"dir\"><a href=\"/f/{}\">📁 {}</a></li>", path_url(&e.path), esc(&e.name)));
-        } else {
-            html.push_str(&format!("<li class=\"list\"><a href=\"/l/{}\">{}</a>{}</li>", path_url(&e.path), esc(e.name.trim_end_matches(".md")), progress_html(e.progress, &**t)));
+            if right(st, who, &e.path).is_some() || subtree_visible(st, who, &e.path) {
+                dirs.push_str(&folder_card(&e.path, &e.name));
+            }
+        } else if right(st, who, &e.path).is_some() {
+            lists.push_str(&list_card(st, &e.path, &e.name, "", e.progress, false, shares.is_shared(&e.path)));
         }
     }
-    if !any {
-        html.push_str(&format!("<li class=\"msg\">{}</li>", esc(&t("web.empty_folder"))));
+    if dirs.is_empty() && lists.is_empty() {
+        return format!("<p class=\"msg\">{}</p>", esc(&t("web.empty_folder")));
     }
-    html.push_str("</ul>");
-    html
+    format!("<div class=\"grid\">{dirs}{lists}</div>")
 }
 
 /// Un compte a-t-il un droit sur un sous-dossier (pour montrer le chemin qui y mène) ?
 fn subtree_visible(st: &AppState, who: &str, path: &str) -> bool {
     let Ok(acc) = st.accounts.read() else { return false };
     let Some(a) = acc.find(who) else { return false };
+    if a.admin {
+        return true;
+    }
     let prefix = format!("{path}/");
     let has = |rights: &BTreeMap<String, Right>| rights.keys().any(|f| super::accounts::norm_folder(f).starts_with(&prefix));
     has(&a.rights) || acc.groups.iter().filter(|g| a.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name))).any(|g| has(&g.rights))
+}
+
+/// Fil d'Ariane d'un dossier : chaque niveau est un lien.
+fn breadcrumb(st: &AppState, path: &str, mine: bool) -> String {
+    let t = &st.t;
+    let (root_url, root_name) = if mine { ("/f/~".to_string(), t("web.my_lists")) } else { ("/f".to_string(), t("web.folders")) };
+    let mut html = format!("<nav class=\"crumbs\"><a href=\"{root_url}\">{}</a>", esc(&root_name));
+    let mut acc = String::new();
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        acc = if acc.is_empty() { seg.to_string() } else { format!("{acc}/{seg}") };
+        let url = if mine { format!("~/{acc}") } else { acc.clone() };
+        html.push_str(&format!(" / <a href=\"/f/{}\">{}</a>", path_url(&url), esc(seg)));
+    }
+    html.push_str("</nav>");
+    html
 }
 
 async fn folder_root(st: AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -283,53 +455,73 @@ async fn folder_root(st: AxState<Arc<AppState>>, headers: HeaderMap) -> Response
 
 async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(path): UrlPath<String>) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
-    let path = path.trim_matches('/').to_string();
-    if super::store::segments(&path).is_none() || st.store.list_dir(&path).is_none() {
+    let Some(tg) = target(&st, &who, &path) else { return forbidden(&st) };
+    if !tg.store.is_dir(&tg.rel) {
         return forbidden(&st);
     }
-    if !path.is_empty() && right(&st, &who, &path).is_none() && !subtree_visible(&st, &who, &path) {
+    let a = access(&st, &who, &tg);
+    if !tg.mine && !tg.rel.is_empty() && !a.view && !subtree_visible(&st, &who, &tg.rel) {
         return forbidden(&st);
     }
     let t = &st.t;
-    let mut body = folder_html(&st, &who, &path);
-    if allows(&st, &who, &path, Right::Edit) {
+    let mut body = breadcrumb(&st, &tg.rel, tg.mine);
+    if tg.mine {
+        let entries = tg.store.list_dir(&tg.rel).unwrap_or_default();
+        let cards: String = entries
+            .iter()
+            .map(|e| if e.is_dir { folder_card(&format!("~/{}", e.path), &e.name) } else { list_card(&st, &format!("~/{}", e.path), &e.name, "", e.progress, true, false) })
+            .collect();
+        body.push_str(&if cards.is_empty() { format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))) } else { format!("<div class=\"grid\">{cards}</div>") });
+    } else {
+        body.push_str(&folder_html(&st, &who, &tg.rel));
+    }
+    // Création seulement dans un vrai dossier (pas un dossier virtuel de montage).
+    if a.create && tg.store.resolve(&tg.rel).is_some_and(|d| d.is_dir()) {
         body.push_str(&format!(
             "<div class=\"actions\"><form method=\"post\" action=\"/api/mkdir\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{c}\"><input type=\"hidden\" name=\"parent\" value=\"{p}\">\
              <input name=\"name\" required maxlength=\"120\" placeholder=\"{dir_ph}\"><button>{dir}</button></form>\
              <form method=\"post\" action=\"/api/mklist\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{c}\"><input type=\"hidden\" name=\"parent\" value=\"{p}\">\
              <input name=\"name\" required maxlength=\"120\" placeholder=\"{list_ph}\"><button class=\"primary\">{list}</button></form></div>",
             c = esc(&csrf),
-            p = esc(&path),
+            p = esc(&tg.url_path()),
             dir_ph = esc(&t("web.folder_name")),
             dir = esc(&t("web.new_folder")),
             list_ph = esc(&t("web.list_name")),
             list = esc(&t("web.new_list")),
         ));
     }
-    let title = if path.is_empty() { t("web.folders") } else { path.clone() };
+    let title = if tg.rel.is_empty() { t(if tg.mine { "web.my_lists" } else { "web.folders" }) } else { tg.rel.clone() };
     Html(page(&st, &title, &who, &body, Some(&csrf))).into_response()
 }
 
 async fn summary(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
-    let lists = st.store.all_lists(&|p| right(&st, &who, p).is_some());
-    let mut body = format!("<h1>{}</h1><div class=\"grid\">", esc(&t("web.summary")));
-    for e in &lists {
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let card = |url: &str, e: &super::store::Entry, mine: bool| {
         let when = e.modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| format_date(d.as_secs())).unwrap_or_default();
-        body.push_str(&format!(
-            "<a class=\"card\" href=\"/l/{}\"><strong>{}</strong><small class=\"muted\">{}</small>{}<small class=\"muted\">{}</small></a>",
-            path_url(&e.path),
-            esc(e.name.trim_end_matches(".md")),
-            esc(e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")),
-            progress_html(e.progress, &**t),
-            esc(&when),
-        ));
+        let dir = e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let sub = if dir.is_empty() { when } else { format!("{dir} · {when}") };
+        list_card(&st, url, &e.name, &sub, e.progress, mine, !mine && shares.is_shared(&e.path))
+    };
+    let mut body = format!("<h1>{}</h1>", esc(&t("web.summary")));
+    let mine = personal_store(&st, &who).map(|s| s.all_lists(&|_| true)).unwrap_or_default();
+    if !mine.is_empty() {
+        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", esc(&t("web.my_lists"))));
+        for e in &mine {
+            body.push_str(&card(&format!("~/{}", e.path), e, true));
+        }
+        body.push_str("</div>");
     }
+    let lists = st.store.all_lists(&|p| right(&st, &who, p).is_some());
+    body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", esc(&t("web.folders"))));
+    for e in &lists {
+        body.push_str(&card(&e.path, e, false));
+    }
+    body.push_str("</div>");
     if lists.is_empty() {
         body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.empty_folder"))));
     }
-    body.push_str("</div>");
     Html(page(&st, &t("web.summary"), &who, &body, Some(&csrf))).into_response()
 }
 
@@ -375,23 +567,64 @@ fn parse_state(current: ItemKind, name: &str) -> Option<ItemKind> {
     })
 }
 
+/// Petit formulaire d'une action (bouton), avec le jeton anti-CSRF.
+fn action_form(action: &str, csrf: &str, path: &str, extra: &str, label: &str, class: &str) -> String {
+    format!(
+        "<form method=\"post\" action=\"{action}\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"path\" value=\"{}\">{extra}<button class=\"{class}\">{}</button></form>",
+        esc(csrf),
+        esc(path),
+        esc(label),
+    )
+}
+
 async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(path): UrlPath<String>) -> Response {
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
-    let Some(r) = right(&st, &who, &path) else { return forbidden(&st) };
-    let Some((doc, version)) = st.store.read(&path) else { return forbidden(&st) };
-    if let Ok(mut recent) = st.recent.lock() {
-        let list = recent.entry(who.clone()).or_default();
-        list.retain(|p| p != &path);
-        list.insert(0, path.clone());
-        list.truncate(RECENT_MAX);
+    let Some(tg) = target(&st, &who, &path) else { return forbidden(&st) };
+    let a = access(&st, &who, &tg);
+    if !a.view {
+        return forbidden(&st);
+    }
+    let Some((doc, version)) = tg.store.read(&tg.rel) else { return forbidden(&st) };
+    let url = tg.url_path();
+    if !tg.mine {
+        if let Ok(mut recent) = st.recent.lock() {
+            let list = recent.entry(who.clone()).or_default();
+            list.retain(|p| p != &url);
+            list.insert(0, url.clone());
+            list.truncate(RECENT_MAX);
+        }
     }
     let t = &st.t;
-    let can_fill = r >= Right::Fill;
     let (done, total, bad) = super::store::progress_of(&doc);
+    // Bandeau : nature de la liste et actions permises.
+    let explain = if tg.mine {
+        "web.explain_mine"
+    } else if a.shared {
+        if a.fill { "web.explain_shared" } else { "web.explain_shared_ro" }
+    } else if a.fill {
+        "web.explain_template_edit"
+    } else {
+        "web.explain_template"
+    };
+    let mut actions = String::new();
+    if a.copy {
+        actions.push_str(&action_form("/api/use", &csrf, &url, "", &t("web.use"), "primary"));
+    }
+    if a.share {
+        let (value, label) = if a.shared { ("0", "web.unshare") } else { ("1", "web.share") };
+        actions.push_str(&action_form("/api/share", &csrf, &url, &format!("<input type=\"hidden\" name=\"shared\" value=\"{value}\">"), &t(label), ""));
+    }
+    if tg.mine {
+        actions.push_str(&action_form("/api/delete", &csrf, &url, "", &t("web.delete"), "danger"));
+    }
+    let dir = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let mut body = format!(
-        "<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\"><small class=\"muted\">{p}</small>{prog}</div><div class=\"doc\">",
-        p = esc(&path),
-        fill = can_fill,
+        "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\">{badge}<p class=\"muted\">{explain}</p>{prog}<div class=\"actions\">{actions}</div></div><div class=\"doc\">",
+        crumbs = breadcrumb(&st, dir, tg.mine),
+        p = esc(&url),
+        fill = a.fill,
+        badge = badge(&**t, tg.mine, a.shared),
+        explain = esc(&t(explain)),
         prog = progress_html(Some((done, total, bad)), &**t),
     );
     for (i, line) in doc.lines.iter().enumerate() {
@@ -407,7 +640,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
                 let control = if it.kind == ItemKind::Field {
                     String::new()
                 } else {
-                    format!("<button class=\"box {kind}\" data-state=\"{s}\" title=\"{title}\"{dis}></button>", s = state_name(state), title = esc(&t(state.key())), dis = if can_fill { "" } else { " disabled" })
+                    format!("<button class=\"box {kind}\" data-state=\"{s}\" title=\"{title}\"{dis}></button>", s = state_name(state), title = esc(&t(state.key())), dis = if a.fill { "" } else { " disabled" })
                 };
                 body.push_str(&format!(
                     "<div class=\"item {kind}\" data-line=\"{i}\" data-state=\"{s}\">{control}<span class=\"label\">{label}</span>\
@@ -416,7 +649,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
                     label = esc(&it.label),
                     note = esc(&it.note),
                     ph = esc(&t(if it.kind == ItemKind::Field { "list.field_hint" } else { "list.note_hint" })),
-                    ro = if can_fill { "" } else { " readonly" },
+                    ro = if a.fill { "" } else { " readonly" },
                 ));
             }
             LineKind::Text => body.push_str(&format!("<p>{}</p>", esc(line.raw.trim()))),
@@ -426,7 +659,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
         }
     }
     body.push_str("</div>");
-    let title = doc.title().unwrap_or(&path).to_string();
+    let title = doc.title().unwrap_or(&tg.rel).to_string();
     Html(page(&st, &title, &who, &body, Some(&csrf))).into_response()
 }
 
@@ -453,10 +686,11 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
     if !csrf_ok(&csrf, given) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !allows(&st, &who, &req.path, Right::Fill) {
+    let Some(tg) = target(&st, &who, &req.path) else { return StatusCode::FORBIDDEN.into_response() };
+    if !access(&st, &who, &tg).fill {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some((doc, _)) = st.store.read(&req.path) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some((doc, _)) = tg.store.read(&tg.rel) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(item) = doc.item(req.line) else { return StatusCode::BAD_REQUEST.into_response() };
     let kind = match req.state.as_deref() {
         Some(s) => match parse_state(item.kind, s) {
@@ -465,11 +699,11 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
         },
         None => None,
     };
-    match st.store.edit(&req.path, req.line, kind, req.note.clone()) {
+    match tg.store.edit(&tg.rel, req.line, kind, req.note.clone()) {
         EditOutcome::Saved(version) => {
-            let (doc, _) = st.store.read(&req.path).unwrap_or_default();
+            let (doc, _) = tg.store.read(&tg.rel).unwrap_or_default();
             let it = doc.item(req.line).cloned().unwrap_or_else(|| item.clone());
-            let change = Change { path: req.path, line: req.line, state: state_name(it.kind.state(&it.note)).into(), note: it.note, version, by: who };
+            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: state_name(it.kind.state(&it.note)).into(), note: it.note, version, by: who };
             let _ = st.changes.send(change.clone());
             Json(change).into_response()
         }
@@ -498,26 +732,86 @@ async fn api_mklist(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
 
 fn create(st: &AppState, headers: &HeaderMap, f: CreateForm, dir: bool) -> Response {
     let Some((who, csrf)) = session(st, headers) else { return to_login() };
-    if !csrf_ok(&csrf, &f.csrf) || !allows(st, &who, &f.parent, Right::Edit) {
+    let Some(tg) = target(st, &who, &f.parent) else { return forbidden(st) };
+    if !csrf_ok(&csrf, &f.csrf) || !access(st, &who, &tg).create {
         return forbidden(st);
     }
     let name = f.name.trim();
     let result = if dir {
-        st.store.create_dir(&f.parent, name)
+        tg.store.create_dir(&tg.rel, name)
     } else {
         // Nouvelle liste : titre = nom saisi (échappé à la lecture, jamais interprété).
-        st.store.create_list(&f.parent, name, &format!("# {}\n\n- [ ] \n", name.replace(['\r', '\n'], " ")))
+        tg.store.create_list(&tg.rel, name, &format!("# {}\n\n- [ ] \n", name.replace(['\r', '\n'], " ")))
     };
     match result {
         Ok(path) => {
             log::info!("{who} a créé {path}");
-            Redirect::to(&if dir { format!("/f/{}", path_url(&path)) } else { format!("/l/{}", path_url(&path)) }).into_response()
+            let url = if tg.mine { format!("~/{path}") } else { path };
+            Redirect::to(&format!("/{}/{}", if dir { "f" } else { "l" }, path_url(&url))).into_response()
         }
         Err(e) => {
             log::info!("Création refusée ({e})");
             forbidden(st)
         }
     }
+}
+
+#[derive(Deserialize)]
+struct PathForm {
+    csrf: String,
+    path: String,
+    #[serde(default)]
+    shared: Option<String>,
+}
+
+/// Utiliser un modèle (ou une liste partagée) : copie dans l'espace personnel, original intact.
+async fn api_use(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &f.path) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).copy {
+        return forbidden(&st);
+    }
+    let (Some(text), Some(mine)) = (tg.store.read_text(&tg.rel), personal_store(&st, &who)) else { return forbidden(&st) };
+    let stem = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
+    match mine.create_list_unique("", &stem, &text) {
+        Ok(path) => {
+            log::info!("{who} utilise le modèle {}", tg.rel);
+            Redirect::to(&format!("/l/{}", path_url(&format!("~/{path}")))).into_response()
+        }
+        Err(e) => {
+            log::warn!("Copie impossible : {e}");
+            forbidden(&st)
+        }
+    }
+}
+
+/// Partager un modèle (liste commune) ou en refaire un modèle.
+async fn api_share(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &f.path).filter(|tg| !tg.mine) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, &f.csrf) || !access(&st, &who, &tg).share || tg.store.read(&tg.rel).is_none() {
+        return forbidden(&st);
+    }
+    let shared = f.shared.as_deref() == Some("1");
+    let saved = st.shares.write().map_err(|e| e.to_string()).and_then(|mut s| {
+        s.set(&tg.rel, shared);
+        s.save(&st.data_dir)
+    });
+    if let Err(e) = saved {
+        log::warn!("Partage non enregistré : {e}");
+    }
+    log::info!("{who} : {} {}", tg.rel, if shared { "partagée" } else { "redevenue modèle" });
+    Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
+}
+
+/// Supprimer une liste de son espace personnel (jamais de l'arborescence partagée).
+async fn api_delete(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(f): Form<PathForm>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, &f.path).filter(|tg| tg.mine) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, &f.csrf) || tg.store.delete_list(&tg.rel).is_err() {
+        return forbidden(&st);
+    }
+    Redirect::to("/").into_response()
 }
 
 #[derive(Deserialize)]
@@ -528,13 +822,14 @@ struct EventsQuery {
 /// Événements en direct (Server-Sent Events) d'une liste : modifications faites par les autres.
 async fn events(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<EventsQuery>) -> Response {
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
-    if right(&st, &who, &q.path).is_none() {
+    let Some(tg) = target(&st, &who, &q.path) else { return StatusCode::FORBIDDEN.into_response() };
+    if !access(&st, &who, &tg).view {
         return StatusCode::FORBIDDEN.into_response();
     }
     use tokio_stream::StreamExt;
-    let path = q.path.clone();
+    let key = tg.key(&who);
     let stream = tokio_stream::wrappers::BroadcastStream::new(st.changes.subscribe()).filter_map(move |c| match c {
-        Ok(c) if c.path == path => Some(Ok::<_, std::convert::Infallible>(SseEvent::default().json_data(&c).unwrap_or_default())),
+        Ok(c) if c.key == key => Some(Ok::<_, std::convert::Infallible>(SseEvent::default().json_data(&c).unwrap_or_default())),
         _ => None,
     });
     Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
@@ -559,6 +854,7 @@ mod tests {
         assert_eq!(format_date(0), "1970-01-01 00:00 UTC");
         assert_eq!(format_date(1_764_633_600), "2025-12-02 00:00 UTC");
         assert_eq!(path_url("Clients/A B/é.md"), "Clients/A%20B/%C3%A9%2Emd");
+        assert_eq!(path_url("~/audit.md"), "~/audit%2Emd");
     }
 
     #[test]

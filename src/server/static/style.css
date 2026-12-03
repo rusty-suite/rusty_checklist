@@ -45,3 +45,21 @@ a.card:hover { border-color: var(--rust); }
 pre { margin: 0; color: var(--teal); }
 body.offline::after { content: "⚠"; position: fixed; bottom: 12px; right: 12px; background: var(--warn); color: #000; border-radius: 50%; width: 28px; height: 28px; text-align: center; line-height: 28px; }
 @media (max-width: 640px) { .item { flex-wrap: wrap; } .item .note { flex-basis: 100%; margin-left: 32px; } }
+/* Cartes des dossiers et des listes : icône à gauche, dossiers orange, listes turquoise. */
+.card.entry { display: flex; gap: 12px; align-items: flex-start; }
+.card.entry .body { flex: 1; min-width: 0; }
+.card.entry .title { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.card.entry.dir { align-items: center; background: var(--raised); }
+.card.entry.dir strong { font-size: 1.05em; }
+.ico { width: 30px; height: 30px; flex: 0 0 30px; }
+.ico.folder { fill: var(--rust); }
+.ico.list { fill: none; stroke: var(--teal); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ico.list.shared { stroke: var(--ok); }
+.badge { font-size: .75em; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.badge.template { border-color: var(--teal); color: var(--teal); }
+.badge.shared { border-color: var(--ok); color: var(--ok); }
+.badge.mine { border-color: var(--rust); color: var(--rust); }
+.crumbs { display: flex; gap: 4px; flex-wrap: wrap; color: var(--muted); margin-bottom: 12px; flex: none; }
+.crumbs a { color: var(--teal); }
+button.danger { border-color: var(--bad); color: var(--bad); }
+.listhead .actions { margin-top: 8px; }

@@ -1,8 +1,9 @@
 //! Tests de la vue web, requêtes envoyées directement au routeur (sans réseau) : connexion,
-//! droits, jeton anti-CSRF, échappement, chemins, modifications et création.
+//! droits, jeton anti-CSRF, échappement, chemins, modifications, création, modèles et
+//! copies personnelles, listes partagées, dossiers montés.
 
 use super::accounts::{Accounts, Right};
-use super::store::Store;
+use super::store::{Mount, Store};
 use super::web::{router, AppState};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -14,6 +15,7 @@ use tower::ServiceExt;
 struct Fixture {
     app: axum::Router,
     root: std::path::PathBuf,
+    data: std::path::PathBuf,
 }
 
 fn fixture(name: &str) -> Fixture {
@@ -23,21 +25,58 @@ fn fixture(name: &str) -> Fixture {
     std::fs::create_dir_all(root.join("Interne")).unwrap();
     std::fs::write(root.join("Clients/audit.md"), "# Audit <script>alert(1)</script>\n- [ ] Vérifier <b>tout</b>\n- (OK) Sauvegarde\n").unwrap();
     std::fs::write(root.join("Interne/secret.md"), "# Secret\n- [ ] x\n").unwrap();
+    std::fs::write(root.join("Clients/visite.md"), "# Visite\n- [ ] Accueil\n").unwrap();
+    // Second dossier monté dans un dossier virtuel « Technique ».
+    let extra = root.with_extension("audits");
+    let _ = std::fs::remove_dir_all(&extra);
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::write(extra.join("reseau.md"), "# Réseau\n- [ ] Pare-feu\n").unwrap();
+    let data = root.with_extension("data");
+    let _ = std::fs::remove_dir_all(&data);
     let mut acc = Accounts::default();
     acc.set_password("alice", "mot-de-passe-long").unwrap();
     acc.set_password("lecteur", "mot-de-passe-long").unwrap();
-    acc.accounts[0].rights.insert("Clients".into(), Right::Fill);
+    acc.set_password("chef", "mot-de-passe-long").unwrap();
+    acc.set_password("bob", "mot-de-passe-long").unwrap();
+    acc.accounts[0].rights.insert("Clients".into(), Right::Collaborate);
+    acc.accounts[0].rights.insert("Technique".into(), Right::Use);
     acc.accounts[1].rights.insert("Clients".into(), Right::Read);
+    acc.accounts[2].rights.insert("Clients".into(), Right::EditTemplates);
+    acc.accounts[3].rights.insert("".into(), Right::Use);
+    // « audit » est une liste partagée ; « visite » reste un modèle.
+    let mut shares = super::shares::Shares::default();
+    shares.set("Clients/audit.md", true);
+    let mounts = [Mount { at: String::new(), path: root.clone() }, Mount { at: "Technique/Audits".into(), path: extra }];
     let state = Arc::new(AppState {
         accounts: Arc::new(RwLock::new(acc)),
-        store: Store::new(root.clone()),
+        store: Arc::new(Store::with_mounts(&mounts)),
+        shares: RwLock::new(shares),
+        data_dir: data.clone(),
+        personal_root: data.join("personal"),
+        personal: Default::default(),
         sessions: Default::default(),
         changes: tokio::sync::broadcast::channel(16).0,
         https: true,
         recent: Default::default(),
         t: Arc::new(|k: &str| k.to_string()),
     });
-    Fixture { app: router(state), root }
+    Fixture { app: router(state), root, data }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.data);
+        let _ = std::fs::remove_dir_all(self.root.with_extension("audits"));
+    }
+}
+
+fn get(path: &str, cookie: &str) -> Request<Body> {
+    Request::get(path).header(header::COOKIE, cookie).body(Body::empty()).unwrap()
+}
+
+fn form(path: &str, cookie: &str, body: &str) -> Request<Body> {
+    Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").header(header::COOKIE, cookie).body(Body::from(body.to_string())).unwrap()
 }
 
 fn addr() -> ConnectInfo<SocketAddr> {
@@ -143,12 +182,12 @@ async fn creation_needs_edit_right() {
         Request::post("/api/mklist")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::COOKIE, &cookie)
-            .body(Body::from(format!("csrf={csrf}&parent=Clients&name=Visite")))
+            .body(Body::from(format!("csrf={csrf}&parent=Clients&name=Rapport")))
             .unwrap()
     };
     // Alice peut remplir mais pas créer.
     assert_eq!(call(&f.app, form(&csrf)).await.0, StatusCode::FORBIDDEN);
-    assert!(!f.root.join("Clients/Visite.md").exists());
+    assert!(!f.root.join("Clients/Rapport.md").exists());
     let _ = std::fs::remove_dir_all(&f.root);
 }
 
@@ -160,7 +199,7 @@ fn live_https_server() {
     let dir = std::env::temp_dir().join(format!("rcl_live_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("listes")).unwrap();
-    let settings = super::ServerSettings { root: dir.join("listes"), port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false, loopback_only: true };
+    let settings = super::ServerSettings { root: dir.join("listes"), mounts: vec![], port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false, loopback_only: true };
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(800));
     let out = std::process::Command::new("curl").args(["-sk", "-D", "-", "https://127.0.0.1:18445/login"]).output().unwrap();
@@ -186,7 +225,7 @@ fn live_discovery() {
     let dir = std::env::temp_dir().join(format!("rcl_disc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("listes")).unwrap();
-    let settings = super::ServerSettings { root: dir.join("listes"), port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true, loopback_only: false };
+    let settings = super::ServerSettings { root: dir.join("listes"), mounts: vec![], port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true, loopback_only: false };
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
     let found = rusty_server::mdns::browse(super::SERVICE_TYPE, std::time::Duration::from_secs(4)).unwrap();
     let fp = server.info.fingerprint.clone();
@@ -195,4 +234,82 @@ fn live_discovery() {
     let mine = found.iter().find(|f| f.port == 18446).expect("serveur non trouvé");
     assert!(mine.instance.starts_with("Rusty Checklist (rcl-disc-test)"), "{}", mine.instance);
     assert!(mine.properties.iter().any(|(k, v)| k == "fingerprint" && *v == fp));
+}
+
+#[tokio::test]
+async fn templates_are_copied_never_changed() {
+    let f = fixture("templates");
+    let (cookie, csrf) = login(&f.app, "alice").await;
+    // Collaborer ne suffit pas pour changer un modèle.
+    let body = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
+    assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), body)).await.0, StatusCode::FORBIDDEN);
+    let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &cookie)).await;
+    assert!(page.contains("web.badge_template") && page.contains("action=\"/api/use\""), "{page}");
+    // Utiliser : copie personnelle, puis remplie ; l'original ne change pas.
+    let (status, headers, _) = call(&f.app, form("/api/use", &cookie, &format!("csrf={csrf}&path=Clients%2Fvisite.md"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers.get(header::LOCATION).unwrap(), "/l/~/visite%2Emd");
+    let mine = r#"{"path":"~/visite.md","line":1,"state":"done"}"#;
+    assert_eq!(call(&f.app, edit(&cookie, Some(&csrf), mine)).await.0, StatusCode::OK);
+    assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Accueil"));
+    let copy = std::fs::read_to_string(f.data.join("personal/u_alice/visite.md")).unwrap();
+    assert!(copy.contains("- [Validé] Accueil"), "{copy}");
+    // Une seconde utilisation ne remplace pas la première copie.
+    let (_, headers, _) = call(&f.app, form("/api/use", &cookie, &format!("csrf={csrf}&path=Clients%2Fvisite.md"))).await;
+    assert_eq!(headers.get(header::LOCATION).unwrap(), "/l/~/visite%20%282%29%2Emd");
+    // L'accueil montre « Mes listes ».
+    let (_, _, home) = call(&f.app, get("/", &cookie)).await;
+    assert!(home.contains("/l/~/visite%2Emd") && home.contains("web.badge_mine"));
+}
+
+#[tokio::test]
+async fn personal_spaces_are_private() {
+    let f = fixture("private");
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    call(&f.app, form("/api/use", &alice, &format!("csrf={acsrf}&path=Clients%2Fvisite.md"))).await;
+    // Bob n'a pas de copie : « ~/visite.md » désigne son propre espace, vide.
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    assert_eq!(call(&f.app, get("/l/~/visite.md", &bob)).await.0, StatusCode::FORBIDDEN);
+    let body = r#"{"path":"~/visite.md","line":1,"state":"done"}"#;
+    assert_eq!(call(&f.app, edit(&bob, Some(&bcsrf), body)).await.0, StatusCode::NOT_FOUND);
+    // Supprimer : seulement dans son espace, jamais dans l'arborescence partagée.
+    assert_eq!(call(&f.app, form("/api/delete", &alice, &format!("csrf={acsrf}&path=Clients%2Fvisite.md"))).await.0, StatusCode::FORBIDDEN);
+    assert!(f.root.join("Clients/visite.md").exists());
+    assert_eq!(call(&f.app, form("/api/delete", &alice, &format!("csrf={acsrf}&path=~%2Fvisite.md"))).await.0, StatusCode::SEE_OTHER);
+    assert!(!f.data.join("personal/u_alice/visite.md").exists());
+}
+
+#[tokio::test]
+async fn sharing_needs_the_edit_templates_right() {
+    let f = fixture("share");
+    let (alice, acsrf) = login(&f.app, "alice").await;
+    let share = |c: &str, csrf: &str| form("/api/share", c, &format!("csrf={csrf}&path=Clients%2Fvisite.md&shared=1"));
+    assert_eq!(call(&f.app, share(&alice, &acsrf)).await.0, StatusCode::FORBIDDEN);
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    // Le chef peut changer le modèle d'origine, puis le partager.
+    let body = r#"{"path":"Clients/visite.md","line":1,"note":"vu"}"#;
+    assert_eq!(call(&f.app, edit(&chef, Some(&ccsrf), body)).await.0, StatusCode::OK);
+    assert_eq!(call(&f.app, share(&chef, &ccsrf)).await.0, StatusCode::SEE_OTHER);
+    // Partagée : Alice (Collaborer) la remplit maintenant.
+    let fill = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
+    assert_eq!(call(&f.app, edit(&alice, Some(&acsrf), fill)).await.0, StatusCode::OK);
+    assert!(super::shares::Shares::load(&f.data).is_shared("Clients/visite.md"));
+}
+
+#[tokio::test]
+async fn mounted_folders_and_cards() {
+    let f = fixture("mounts");
+    let (alice, _) = login(&f.app, "alice").await;
+    let (_, _, root) = call(&f.app, get("/f", &alice)).await;
+    // Dossiers et listes en cartes distinctes ; « Technique » est un dossier virtuel.
+    assert!(root.contains("class=\"card entry dir\" href=\"/f/Technique\"") && root.contains("ico folder"), "{root}");
+    assert!(!root.contains("Interne"), "dossier sans droit caché");
+    let (_, _, tech) = call(&f.app, get("/f/Technique/Audits", &alice)).await;
+    assert!(tech.contains("ico list") && tech.contains("reseau"), "{tech}");
+    let (status, _, page) = call(&f.app, get("/l/Technique/Audits/reseau.md", &alice)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("web.use"), "Utiliser permis dans Technique");
+    // Rien à créer dans un dossier virtuel, même pour un administrateur de dossier.
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    assert_eq!(call(&f.app, form("/api/mkdir", &chef, &format!("csrf={ccsrf}&parent=Technique&name=x"))).await.0, StatusCode::FORBIDDEN);
 }

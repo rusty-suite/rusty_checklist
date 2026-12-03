@@ -4,7 +4,7 @@
 //!   passe), des groupes, et des droits par dossier.
 //! - Un **groupe** porte des droits par dossier, partagés par ses membres.
 //! - Un droit vaut pour le dossier indiqué et tout ce qu'il contient ; le dossier le plus
-//!   précis l'emporte (« Clients » = Lire, « Clients/ACME » = Remplir). Entre le compte et
+//!   précis l'emporte (« Clients » = Lire, « Clients/ACME » = Collaborer). Entre le compte et
 //!   ses groupes, le droit le plus élevé l'emporte. Un administrateur peut tout faire.
 //!
 //! Enregistré dans `<données>/server/accounts.toml` (aucun mot de passe en clair).
@@ -13,29 +13,53 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Droits, du plus faible au plus fort (l'ordre compte : comparaison).
+/// Droits, du plus faible au plus fort (l'ordre compte : chaque droit comprend les précédents).
+///
+/// Un fichier du dossier partagé est soit un **modèle** (par défaut), soit une **liste
+/// partagée** (voir `shares`). Utiliser un modèle en fait une copie personnelle : l'original
+/// ne change pas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Right {
-    /// Voir les listes.
+    /// Voir les modèles et les listes, sans rien changer.
     Read,
-    /// Changer les états des cases, les notes et les champs.
-    Fill,
-    /// Créer, renommer des listes et des dossiers.
-    Edit,
-    /// Tout, y compris supprimer.
+    /// Partir d'un modèle : copie personnelle, remplie dans son espace.
+    Use,
+    /// Remplir les listes partagées (travail à plusieurs). Ancien nom : `fill`.
+    #[serde(alias = "fill")]
+    Collaborate,
+    /// Créer des dossiers, des listes et des modèles. Ancien nom : `edit`.
+    #[serde(alias = "edit")]
+    Create,
+    /// Changer les modèles d'origine, les partager ou en refaire des modèles.
+    EditTemplates,
+    /// Tout.
     Manage,
 }
 
 impl Right {
-    pub const ALL: [Right; 4] = [Right::Read, Right::Fill, Right::Edit, Right::Manage];
+    pub const ALL: [Right; 6] = [Right::Read, Right::Use, Right::Collaborate, Right::Create, Right::EditTemplates, Right::Manage];
 
     pub fn key(self) -> &'static str {
         match self {
             Right::Read => "right.read",
-            Right::Fill => "right.fill",
-            Right::Edit => "right.edit",
+            Right::Use => "right.use",
+            Right::Collaborate => "right.collaborate",
+            Right::Create => "right.create",
+            Right::EditTemplates => "right.edit_templates",
             Right::Manage => "right.manage",
+        }
+    }
+
+    /// Explication courte du droit (légende de l'éditeur des droits).
+    pub fn help_key(self) -> &'static str {
+        match self {
+            Right::Read => "right.read_help",
+            Right::Use => "right.use_help",
+            Right::Collaborate => "right.collaborate_help",
+            Right::Create => "right.create_help",
+            Right::EditTemplates => "right.edit_templates_help",
+            Right::Manage => "right.manage_help",
         }
     }
 }
@@ -126,11 +150,6 @@ impl Accounts {
         rules.into_iter().filter(|(d, _)| *d == depth).map(|(_, r)| r).max()
     }
 
-    /// Le compte peut-il au moins `need` sur `path` ?
-    pub fn allows(&self, account: &str, path: &str, need: Right) -> bool {
-        self.right(account, path).is_some_and(|r| r >= need)
-    }
-
     /// Vérifie un mot de passe ; renvoie le nom exact du compte.
     pub fn login(&self, name: &str, password: &str) -> Option<String> {
         let a = self.find(name)?;
@@ -165,9 +184,9 @@ mod tests {
         acc.set_password("admin", "mot-de-passe-long").unwrap();
         acc.accounts[2].admin = true;
         acc.accounts[0].rights.insert("Clients".into(), Right::Read);
-        acc.accounts[0].rights.insert("Clients/ACME".into(), Right::Fill);
+        acc.accounts[0].rights.insert("Clients/ACME".into(), Right::Collaborate);
         acc.accounts[1].groups.push("techniciens".into());
-        acc.groups.push(Group { name: "techniciens".into(), rights: BTreeMap::from([("".into(), Right::Read), ("Interventions".into(), Right::Edit)]) });
+        acc.groups.push(Group { name: "techniciens".into(), rights: BTreeMap::from([("".into(), Right::Read), ("Interventions".into(), Right::Create)]) });
         acc
     }
 
@@ -175,7 +194,7 @@ mod tests {
     fn most_precise_folder_wins() {
         let a = sample();
         assert_eq!(a.right("alice", "Clients/Autre/liste.md"), Some(Right::Read));
-        assert_eq!(a.right("alice", "Clients/ACME/audit.md"), Some(Right::Fill));
+        assert_eq!(a.right("alice", "Clients/ACME/audit.md"), Some(Right::Collaborate));
         assert_eq!(a.right("alice", "Clients/ACMEX/audit.md"), Some(Right::Read), "préfixe de nom, pas de dossier");
         assert_eq!(a.right("alice", "Interne/x.md"), None);
     }
@@ -184,10 +203,25 @@ mod tests {
     fn groups_and_admin() {
         let a = sample();
         assert_eq!(a.right("bob", "partout.md"), Some(Right::Read));
-        assert!(a.allows("bob", "Interventions/2026/01.md", Right::Edit));
-        assert!(!a.allows("bob", "Clients/x.md", Right::Fill));
+        assert_eq!(a.right("bob", "Interventions/2026/01.md"), Some(Right::Create));
+        assert!(a.right("bob", "Clients/x.md") < Some(Right::Collaborate));
         assert_eq!(a.right("ADMIN", "n/importe/ou.md"), Some(Right::Manage));
         assert_eq!(a.right("inconnu", "x.md"), None);
+    }
+
+    #[test]
+    fn old_right_names_are_read() {
+        let a: Accounts = toml::from_str("[[accounts]]
+name = \"x\"
+password_hash = \"h\"
+[accounts.rights]
+A = \"fill\"
+B = \"edit\"
+C = \"edit_templates\"
+").unwrap();
+        let r = &a.accounts[0].rights;
+        assert_eq!((r["A"], r["B"], r["C"]), (Right::Collaborate, Right::Create, Right::EditTemplates));
+        assert!(Right::Use > Right::Read && Right::Manage > Right::EditTemplates);
     }
 
     #[test]
