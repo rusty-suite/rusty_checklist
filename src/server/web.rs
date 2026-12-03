@@ -96,6 +96,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/unshare", post(api_unshare))
         .route("/api/publish", post(api_publish))
         .route("/api/audience", post(api_audience))
+        .route("/api/revoke", post(api_revoke))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
@@ -832,6 +833,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     }
     body.push_str("</div>");
     if !tg.mine && a.shared {
+        body.push_str(&access_panel(&st, &who, &tg.rel, a.edit_audience, &csrf));
         body.push_str(&history_html(&st, &tg.rel));
     }
     let title = doc.title().unwrap_or(&tg.rel).to_string();
@@ -1142,6 +1144,113 @@ async fn api_audience(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, F
     log::info!("{who} : partage de {} changé", tg.rel);
     set_audience(&st, &tg.rel, audience);
     Redirect::to(&format!("/l/{}", path_url(&tg.rel))).into_response()
+}
+
+/// Comment un compte accède à une liste partagée.
+#[derive(Clone, Debug, PartialEq)]
+enum Via {
+    Owner,
+    Admin,
+    Named,
+    Group(String),
+    /// Droit sur le dossier (liste partagée avec tout le dossier).
+    Folder,
+}
+
+/// Comptes qui voient une liste partagée : (compte, peut remplir, d'où vient l'accès).
+fn who_has_access(st: &AppState, rel: &str) -> Vec<(String, bool, Via)> {
+    let (accounts, audience) = match (st.accounts.read(), st.shares.read()) {
+        (Ok(a), Ok(s)) => (a.clone(), s.audience(rel)),
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for acc in &accounts.accounts {
+        let a = access(st, &acc.name, &Target { store: st.store.clone(), rel: rel.to_string(), mine: false });
+        if !a.view {
+            continue;
+        }
+        let groups = accounts.group_names_of(&acc.name);
+        let via = if audience.owner.eq_ignore_ascii_case(&acc.name) {
+            Via::Owner
+        } else if audience.accounts.iter().any(|n| n.eq_ignore_ascii_case(&acc.name)) {
+            Via::Named
+        } else if let Some(g) = audience.groups.iter().find(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g))) {
+            Via::Group(g.clone())
+        } else if acc.admin {
+            Via::Admin
+        } else {
+            Via::Folder
+        };
+        out.push((acc.name.clone(), a.fill, via));
+    }
+    out
+}
+
+/// Panneau « Qui a accès » d'une liste partagée ; boutons « Retirer » pour qui règle le partage.
+fn access_panel(st: &AppState, who: &str, rel: &str, can_edit: bool, csrf: &str) -> String {
+    let t = &st.t;
+    let audience = st.shares.read().map(|s| s.audience(rel)).unwrap_or_default();
+    let mut rows = String::new();
+    for (name, fill, via) in who_has_access(st, rel) {
+        let level = t(if fill { "web.access_fill" } else { "web.access_view" });
+        let from = match &via {
+            Via::Owner => t("web.via_owner"),
+            Via::Admin => t("web.via_admin"),
+            Via::Named => t("web.via_named"),
+            Via::Group(g) => t("web.via_group").replace("{group}", g),
+            Via::Folder => t("web.via_folder"),
+        };
+        // Retirer : pas la personne qui a partagé, ni un administrateur, ni soi-même via un groupe.
+        let removable = can_edit && matches!(via, Via::Named | Via::Folder) && !name.eq_ignore_ascii_case(who);
+        let button = if removable { action_form("/api/revoke", csrf, rel, &format!("<input type=\"hidden\" name=\"account\" value=\"{}\">", esc(&name)), &t("web.revoke"), "danger") } else { String::new() };
+        rows.push_str(&format!("<li><strong>{}</strong> · {} <span class=\"muted\">({})</span>{button}</li>", esc(&name), esc(&level), esc(&from)));
+    }
+    // Groupes nommés dans le partage : retirables d'un coup.
+    if can_edit {
+        for g in &audience.groups {
+            let button = action_form("/api/revoke", csrf, rel, &format!("<input type=\"hidden\" name=\"group\" value=\"{}\">", esc(g)), &t("web.revoke"), "danger");
+            rows.push_str(&format!("<li><strong>{}</strong> <span class=\"muted\">({})</span>{button}</li>", esc(&t("web.group_named").replace("{group}", g)), esc(&t("web.via_named"))));
+        }
+    }
+    format!("<details class=\"history access\" id=\"access\"><summary>{}</summary><ol>{rows}</ol></details>", esc(&t("web.who_has_access")))
+}
+
+/// Retirer l'accès d'un compte ou d'un groupe à une liste partagée. Une liste partagée avec
+/// tout le dossier devient alors partagée avec les personnes qui y ont accès, moins celle-là.
+async fn api_revoke(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let Some(tg) = target(&st, &who, form_value(&form, "path").unwrap_or("")).filter(|tg| !tg.mine) else { return forbidden(&st) };
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || !access(&st, &who, &tg).edit_audience {
+        return forbidden(&st);
+    }
+    let mut audience = st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default();
+    if audience.owner.is_empty() {
+        audience.owner = who.clone();
+    }
+    if let Some(account) = form_value(&form, "account") {
+        if account.eq_ignore_ascii_case(&audience.owner) {
+            return forbidden(&st);
+        }
+        if !audience.restricted() {
+            // Tout le dossier → les personnes qui y ont accès (sauf administrateurs, toujours là).
+            audience.accounts = who_has_access(&st, &tg.rel).into_iter().filter(|(_, fill, via)| *fill && *via == Via::Folder).map(|(n, _, _)| n).collect();
+        }
+        audience.accounts.retain(|n| !n.eq_ignore_ascii_case(account));
+        if !audience.restricted() {
+            // Plus personne de nommé : seule la personne qui l'a partagée garde l'accès.
+            audience.accounts.push(audience.owner.clone());
+        }
+    } else if let Some(group) = form_value(&form, "group") {
+        audience.groups.retain(|g| !g.eq_ignore_ascii_case(group));
+        if !audience.restricted() {
+            audience.accounts.push(audience.owner.clone());
+        }
+    } else {
+        return forbidden(&st);
+    }
+    log::info!("{who} : accès retiré sur {}", tg.rel);
+    set_audience(&st, &tg.rel, audience);
+    Redirect::to(&format!("/l/{}#access", path_url(&tg.rel))).into_response()
 }
 
 /// Enregistre avec qui une liste est partagée.
