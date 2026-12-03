@@ -127,7 +127,7 @@ impl Server {
         let state = Arc::new(web::AppState {
             accounts,
             store: Arc::new(store::Store::with_mounts(&mounts)),
-            shares: RwLock::new(shares::Shares::load(data_dir)),
+            shares: RwLock::new(load_shares(data_dir, &mounts)),
             history: history::History::new(data_dir),
             data_dir: data_dir.to_path_buf(),
             personal_root: data_dir.join("server").join("personal"),
@@ -192,6 +192,20 @@ impl Server {
         }
         log::info!("Serveur arrêté");
     }
+}
+
+/// Listes partagées, sans celles dont le fichier a disparu (supprimées hors du programme).
+fn load_shares(data_dir: &Path, mounts: &[store::Mount]) -> shares::Shares {
+    let mut s = shares::Shares::load(data_dir);
+    let tree = store::Store::with_mounts(mounts);
+    let gone = s.retain_existing(|p| tree.resolve(p).is_some_and(|f| f.is_file()));
+    if gone > 0 {
+        log::info!("{gone} liste(s) partagée(s) supprimée(s) oubliée(s)");
+        if let Err(e) = s.save(data_dir) {
+            log::warn!("Partages non enregistrés : {e}");
+        }
+    }
+    s
 }
 
 #[cfg(test)]

@@ -33,6 +33,8 @@ pub struct RemoteUi {
     error: Option<String>,
     /// Premier contact : empreinte à confirmer (adresse, empreinte, empreinte annoncée).
     trust: Option<(String, String, Option<String>)>,
+    /// Dernière lecture des listes (relues seules toutes les 15 s quand la page est ouverte).
+    loaded_at: f64,
 }
 
 impl RemoteUi {
@@ -54,6 +56,10 @@ impl RemoteUi {
     /// Recharge l'accueil et le dossier affiché.
     pub fn reload(&mut self, ctx: &egui::Context) {
         let Some(conn) = self.conn.clone() else { return };
+        if self.task.is_some() {
+            return;
+        }
+        self.loaded_at = ctx.input(|i| i.time);
         let path = self.browse.path.clone();
         self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
     }
@@ -130,7 +136,13 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                     app.open_remote(conn, &data);
                 }
             }
-            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+            Err(e) => {
+                app.remote_ui.error = Some(error_text(&lang, &e));
+                // Plus d'accès ou liste supprimée : les listes affichées sont relues.
+                if matches!(e, RemoteError::Forbidden | RemoteError::NotFound) {
+                    app.remote_ui.reload(ctx);
+                }
+            }
         },
     }
 }
@@ -240,6 +252,12 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
 fn connected(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     let Some(conn) = app.remote_ui.conn.clone() else { return };
+    // Listes relues seules : un accès retiré ou une liste supprimée disparaît sans « Actualiser ».
+    let now = ui.input(|i| i.time);
+    if now - app.remote_ui.loaded_at > 15.0 && !app.remote_ui.busy() {
+        app.remote_ui.reload(ui.ctx());
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
     ui_kit::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::CLOUD_CHECK, 18.0).color(tk::SUCCESS));
@@ -261,20 +279,38 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut open: Option<String> = None;
     let mut go: Option<String> = None;
-    // Mes checklists : en cours et partagées avec moi.
+    // Mes checklists en cours, puis mes partages (on m'a invité / j'ai invité).
     ui.add_space(tk::SPACE_2);
     ui.label(Text::Overline.rich(lang.t("web.my_checklists")).color(tk::TEXT_SECONDARY));
-    let mine: Vec<RemoteEntry> = app.remote_ui.home.mine.iter().chain(app.remote_ui.home.shared_with_me.iter()).cloned().collect();
+    let home = app.remote_ui.home.clone();
     ui_kit::card(ui, |ui| {
-        if mine.is_empty() {
+        if home.mine.is_empty() {
             ui.label(Text::Body.rich(lang.t("web.no_mine")).color(tk::TEXT_MUTED));
         }
-        for e in &mine {
+        for e in &home.mine {
             if entry_row(ui, &lang, e) {
                 open = Some(e.path.clone());
             }
         }
     });
+    if !home.shared_with_me.is_empty() || !home.shared_by_me.is_empty() {
+        ui.add_space(tk::SPACE_2);
+        ui.label(Text::Overline.rich(lang.t("web.my_shares")).color(tk::TEXT_SECONDARY));
+        ui_kit::card(ui, |ui| {
+            for (key, list) in [("web.invited_me", &home.shared_with_me), ("web.invited_by_me", &home.shared_by_me)] {
+                if list.is_empty() {
+                    continue;
+                }
+                ui.label(Text::LabelStrong.rich(lang.t(key)).color(tk::TEXT_PRIMARY));
+                for e in list {
+                    if entry_row(ui, &lang, e) {
+                        open = Some(e.path.clone());
+                    }
+                }
+                ui.add_space(tk::SPACE_1);
+            }
+        });
+    }
     // Dossiers : fil d'Ariane puis contenu.
     ui.add_space(tk::SPACE_2);
     ui.label(Text::Overline.rich(lang.t("web.start_checklist")).color(tk::TEXT_SECONDARY));
@@ -332,6 +368,9 @@ fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> bo
         ui.label(Text::Caption.rich(lang.t(badge)).color(color));
         if let Some((done, total, _)) = e.progress.filter(|_| e.state != "start") {
             ui.label(Text::Caption.rich(format!("{done}/{total}")).color(tk::TEXT_SECONDARY));
+        }
+        if !e.sub.is_empty() {
+            ui.label(Text::Caption.rich(&e.sub).color(tk::TEXT_MUTED));
         }
         name
     });

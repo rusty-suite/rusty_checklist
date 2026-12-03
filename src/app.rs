@@ -315,8 +315,14 @@ impl App {
                 fetched.push((k, *id, r));
             }
         }
+        let mut gone = Vec::new();
         for (k, id, result) in fetched.into_iter().rev() {
             self.fetches.remove(k);
+            // Accès retiré ou liste supprimée : l'onglet se ferme (rien ne reste affiché).
+            if matches!(result, Err(crate::remote::RemoteError::Forbidden | crate::remote::RemoteError::NotFound)) {
+                gone.push(id);
+                continue;
+            }
             let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { continue };
             // Rien d'envoyé en attente ici : la version du serveur remplace l'affichage.
             if let (Ok(data), None, Some(link)) = (result, doc.dirty_since, doc.remote.as_mut()) {
@@ -328,6 +334,18 @@ impl App {
                     doc.doc = fresh;
                 }
             }
+        }
+        if !gone.is_empty() {
+            for id in &gone {
+                if let Some(i) = self.docs.iter().position(|d| d.id == *id) {
+                    let name = self.docs[i].name();
+                    self.docs.remove(i);
+                    self.toasts.push(Tone::Warning, self.lang.t("remote.closed_title"), self.lang.tf("remote.closed_text", &[("name", &name)]));
+                }
+            }
+            self.active = self.active.min(self.docs.len().saturating_sub(1));
+            // Les listes de la page Serveurs sont relues aussi.
+            self.remote_ui.reload(ctx);
         }
         // Relecture toutes les 5 s des onglets distants sans modification en cours.
         if now - self.last_refresh >= 5.0 && self.docs.iter().any(|d| d.remote.is_some()) {

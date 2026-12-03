@@ -91,6 +91,16 @@ impl Shares {
         self.audience.insert(path.to_string(), audience);
     }
 
+    /// Oublie les listes dont le fichier n'existe plus (supprimées hors du programme) ;
+    /// renvoie le nombre de listes oubliées.
+    pub fn retain_existing(&mut self, exists: impl Fn(&str) -> bool) -> usize {
+        let gone: Vec<String> = self.shared.iter().filter(|p| !exists(p)).cloned().collect();
+        for p in &gone {
+            self.set(p, false);
+        }
+        gone.len()
+    }
+
     /// Listes partagées nommément avec ce compte (pour « Partagées avec moi »).
     pub fn shared_with(&self, account: &str, groups_of_account: &[String]) -> Vec<String> {
         self.shared
@@ -120,6 +130,10 @@ mod tests {
         assert!(a.restricted() && a.includes("Alice", &[]) && a.includes("bob", &["TECHS".into()]) && !a.includes("bob", &[]));
         assert_eq!(back.shared_with("bob", &["techs".into()]), ["Clients/audit.md"]);
         assert!(back.shared_with("carla", &[]).is_empty());
+        // Liste supprimée : oubliée (partage compris).
+        let mut pruned = back.clone();
+        assert_eq!(pruned.retain_existing(|p| p != "Clients/audit.md"), 1);
+        assert!(!pruned.is_shared("Clients/audit.md") && !pruned.audience("Clients/audit.md").restricted());
         // Ancien fichier (sans partage nommé) : lu, partagé avec tout le dossier.
         let old: Shares = toml::from_str("shared = [\"a.md\"]").unwrap();
         assert!(old.is_shared("a.md") && !old.audience("a.md").restricted());

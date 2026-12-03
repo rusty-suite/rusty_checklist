@@ -381,8 +381,10 @@ fn access(st: &AppState, who: &str, t: &Target) -> Access {
 }
 
 /// La liste (de l'arborescence partagée) est-elle visible pour ce compte ?
+/// La liste (de l'arborescence partagée) existe-t-elle encore, et ce compte y a-t-il accès ?
+/// Une liste supprimée ou retirée n'apparaît plus nulle part (cartes, accueil, client).
 fn visible(st: &AppState, who: &str, rel: &str) -> bool {
-    access(st, who, &Target { store: st.store.clone(), rel: rel.to_string(), mine: false }).view
+    st.store.resolve(rel).is_some_and(|p| p.is_file()) && access(st, who, &Target { store: st.store.clone(), rel: rel.to_string(), mine: false }).view
 }
 
 /// Champs répétés d'un formulaire (cases à cocher « account » et « group »).
@@ -531,6 +533,35 @@ fn shared_tree_card(st: &AppState, who: &str, copies: &super::copies::Copies, sh
     }
 }
 
+/// Mes listes, classées : en cours (les miennes), on m'a invité, j'ai invité.
+struct MyLists {
+    progress: Vec<Card>,
+    invited: Vec<Card>,
+    by_me: Vec<Card>,
+}
+
+/// Classe « mes checklists » : une liste partagée par moi va dans « j'ai invité » (avec
+/// qui), une liste partagée par quelqu'un d'autre dans « on m'a invité » (par qui).
+fn my_lists(st: &AppState, who: &str) -> MyLists {
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let mut out = MyLists { progress: Vec::new(), invited: Vec::new(), by_me: Vec::new() };
+    for mut c in my_checklists(st, who) {
+        if c.state != CardState::Shared {
+            out.progress.push(c);
+            continue;
+        }
+        let a = shares.audience(&c.url);
+        if a.owner.eq_ignore_ascii_case(who) {
+            c.sub = audience_text(st, &a);
+            out.by_me.push(c);
+        } else {
+            c.sub = if a.owner.is_empty() { (st.t)("web.shared_everyone") } else { (st.t)("web.invited_by").replace("{name}", &a.owner) };
+            out.invited.push(c);
+        }
+    }
+    out
+}
+
 /// « Mes checklists » : mes listes en cours et les listes partagées avec moi, les plus
 /// récemment modifiées d'abord.
 fn my_checklists(st: &AppState, who: &str) -> Vec<Card> {
@@ -598,15 +629,21 @@ async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Respon
     let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
     let t = &st.t;
     let mut body = format!("<h1>{}</h1>", esc(&t("web.my_checklists")));
-    let cards = my_checklists(&st, &who);
-    if cards.is_empty() {
+    let mine = my_lists(&st, &who);
+    let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, c)).collect::<String>()) };
+    if mine.progress.is_empty() {
         body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))));
     } else {
-        body.push_str("<div class=\"grid\">");
-        for c in &cards {
-            body.push_str(&card_html(&st, c));
+        body.push_str(&grid(&mine.progress));
+    }
+    if !mine.invited.is_empty() || !mine.by_me.is_empty() {
+        body.push_str(&format!("<h2>{}</h2>", esc(&t("web.my_shares"))));
+        if !mine.invited.is_empty() {
+            body.push_str(&format!("<h3>{}</h3>{}", esc(&t("web.invited_me")), grid(&mine.invited)));
         }
-        body.push_str("</div>");
+        if !mine.by_me.is_empty() {
+            body.push_str(&format!("<h3>{}</h3>{}", esc(&t("web.invited_by_me")), grid(&mine.by_me)));
+        }
     }
     body.push_str(&format!("<h2>{}</h2>", esc(&t("web.start_checklist"))));
     body.push_str(&folder_html(&st, &who, ""));
@@ -1533,6 +1570,7 @@ fn remote_entry(c: &Card) -> crate::protocol::RemoteEntry {
         mine: c.url.starts_with('~'),
         progress: c.progress,
         state: c.state.key().to_string(),
+        sub: c.sub.clone(),
     }
 }
 
@@ -1555,7 +1593,7 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
             let shown = tg.mine || right(&st, &who, &e.path).is_some() || subtree_visible(&st, &who, &e.path);
             if shown {
                 let path = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
-                entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new() });
+                entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new(), sub: String::new() });
             }
         } else if tg.mine {
             let c = Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified: 0 };
@@ -1570,10 +1608,14 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
 /// Accueil du client : mes checklists (en cours et partagées avec moi).
 async fn api_home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
-    let cards = my_checklists(&st, &who);
-    let mine = cards.iter().filter(|c| c.state == CardState::Progress).map(remote_entry).collect();
-    let shared_with_me = cards.iter().filter(|c| c.state == CardState::Shared).map(remote_entry).collect();
-    Json(crate::protocol::Home { mine, shared_with_me, recent: Vec::new() }).into_response()
+    let lists = my_lists(&st, &who);
+    Json(crate::protocol::Home {
+        mine: lists.progress.iter().map(remote_entry).collect(),
+        shared_with_me: lists.invited.iter().map(remote_entry).collect(),
+        shared_by_me: lists.by_me.iter().map(remote_entry).collect(),
+        recent: Vec::new(),
+    })
+    .into_response()
 }
 
 /// Une liste : son Markdown, sa version et ce que le compte peut en faire.

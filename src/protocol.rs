@@ -35,6 +35,9 @@ pub struct RemoteEntry {
     /// `shared` (liste partagée) ; vide pour un dossier.
     #[serde(default)]
     pub state: String,
+    /// Précision affichée sous le nom (« Invité par … », « Partagée avec : … »).
+    #[serde(default)]
+    pub sub: String,
 }
 
 /// Contenu d'un dossier visible par le compte.
@@ -44,11 +47,13 @@ pub struct Browse {
     pub entries: Vec<RemoteEntry>,
 }
 
-/// Accueil : mes listes, partagées avec moi, récentes.
+/// Accueil : mes listes en cours, celles où l'on m'a invité, celles que j'ai partagées.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Home {
     pub mine: Vec<RemoteEntry>,
     pub shared_with_me: Vec<RemoteEntry>,
+    #[serde(default)]
+    pub shared_by_me: Vec<RemoteEntry>,
     pub recent: Vec<RemoteEntry>,
 }
 

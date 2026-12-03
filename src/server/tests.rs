@@ -600,3 +600,61 @@ fn heavy_client_talks_to_a_real_server() {
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
+
+#[tokio::test]
+async fn deleted_or_withdrawn_lists_disappear_everywhere() {
+    let f = fixture("gone");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let (bob, _) = login(&f.app, "bob").await;
+    assert!(call(&f.app, get("/", &bob)).await.2.contains(&url));
+    // Retiré du partage : plus rien chez Bob (accueil, client).
+    let revoke = form("/api/revoke", &chef, &format!("csrf={ccsrf}&path={}&account=bob", rel.replace('/', "%2F")));
+    assert_eq!(call(&f.app, revoke).await.0, StatusCode::SEE_OTHER);
+    assert!(!call(&f.app, get("/", &bob)).await.2.contains(&url));
+    let (_, _, json) = call(&f.app, get("/api/home", &bob)).await;
+    assert!(!json.contains(&rel), "{json}");
+    // Supprimée du disque (hors du programme) : plus rien nulle part, même pour Chef.
+    assert!(call(&f.app, get("/", &chef)).await.2.contains(&url));
+    std::fs::remove_file(f.root.join(&rel)).unwrap();
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    assert!(!home.contains(&url), "{home}");
+    let (_, _, folder) = call(&f.app, get("/f/Clients", &chef)).await;
+    assert!(!folder.contains(&url));
+    let (_, _, json) = call(&f.app, get("/api/home", &chef)).await;
+    assert!(!json.contains(&rel), "{json}");
+    // Le modèle redevient « à commencer » pour Chef.
+    let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &chef)).await;
+    assert!(json.contains("\"path\":\"Clients/visite.md\"") && json.contains("\"state\":\"start\""), "{json}");
+}
+
+#[tokio::test]
+async fn my_shares_show_who_invited_me_and_whom_i_invited() {
+    let f = fixture("myshares");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    call(&f.app, edit(&chef, Some(&ccsrf), r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    // Chef : « J'ai invité », avec qui.
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    let by_me = home.split("web.invited_by_me").nth(1).unwrap_or_default().to_string();
+    assert!(home.contains("web.my_shares") && by_me.contains(&url) && by_me.contains("web.shared_with_list"), "{home}");
+    // Bob : « On m'a invité », par qui.
+    let (bob, _) = login(&f.app, "bob").await;
+    let (_, _, home) = call(&f.app, get("/", &bob)).await;
+    let invited = home.split("web.invited_me").nth(1).unwrap_or_default().split("web.invited_by_me").next().unwrap_or_default().to_string();
+    assert!(invited.contains(&url) && invited.contains("web.invited_by"), "{home}");
+    // Client : mêmes catégories.
+    let (_, _, json) = call(&f.app, get("/api/home", &chef)).await;
+    let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
+    assert_eq!((h.shared_by_me.len(), h.shared_with_me.len()), (1, 0));
+    let (_, _, json) = call(&f.app, get("/api/home", &bob)).await;
+    let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
+    assert_eq!((h.shared_by_me.len(), h.shared_with_me.len()), (0, 1));
+    assert_eq!(h.shared_with_me[0].sub, "web.invited_by".to_string(), "texte traduit côté serveur (clé dans les tests)");
+}
