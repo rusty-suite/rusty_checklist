@@ -11,6 +11,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ### Ajouté
 - Page Serveur : gestion complète des **comptes et groupes**. Chaque compte a ses droits propres (dossier → droit), ses groupes (cases à cocher), son mot de passe, et un résumé des **droits effectifs** avec leur provenance (droit propre, groupe, administrateur). Chaque groupe se renomme, a ses droits et ses **membres** gérés de son côté.
 - Vue web : **partager avec des personnes choisies** (comptes et groupes) en créant une liste partagée ou en partageant sa liste ; seules elles, la personne qui l'a partagée et les administrateurs la voient et la remplissent. « Partagée avec : … » sur la liste, partage modifiable par qui l'a partagée ou un gestionnaire, section « Partagées avec moi » sur l'accueil.
+- Vue web : panneau **« Qui a accès »** sur chaque liste partagée (compte, peut voir ou remplir, provenance : nommé, groupe, droit sur le dossier, administrateur) et bouton **Retirer** pour qui règle le partage ; une liste partagée avec tout le dossier devient alors partagée avec les personnes qui la remplissaient, sauf celle retirée.
 - Choix du dossier d'un droit dans la **liste des dossiers disponibles** du serveur (dossiers montés, sous-dossiers et dossiers virtuels, racine comprise) au lieu de le taper.
 
 ### Corrigé
