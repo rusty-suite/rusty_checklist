@@ -42,6 +42,16 @@ pub fn recent(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::banner(ui, ui_kit::Tone::Info, &lang.t("home.no_recent"), None);
         return;
     }
+    // Fichiers supprimés ou déplacés : retirés de la liste (ils ne s'ouvriraient plus).
+    let before = app.settings.recent.len();
+    app.settings.recent.retain(|p| p.is_file());
+    if app.settings.recent.len() != before {
+        app.save_settings();
+    }
+    if app.settings.recent.is_empty() {
+        ui_kit::banner(ui, ui_kit::Tone::Info, &lang.t("home.no_recent"), None);
+        return;
+    }
     let (mut open, mut forget) = (None, None);
     for (i, path) in app.settings.recent.iter().enumerate() {
         let exists = path.is_file();
