@@ -203,7 +203,7 @@ fn live_https_server() {
     let dir = std::env::temp_dir().join(format!("rcl_live_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("listes")).unwrap();
-    let settings = super::ServerSettings { root: dir.join("listes"), mounts: vec![], port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false, loopback_only: true };
+    let settings = super::ServerSettings { root: dir.join("listes"), mounts: vec![], port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false, auto_start: false, loopback_only: true };
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(800));
     let out = std::process::Command::new("curl").args(["-sk", "-D", "-", "https://127.0.0.1:18445/login"]).output().unwrap();
@@ -229,7 +229,7 @@ fn live_discovery() {
     let dir = std::env::temp_dir().join(format!("rcl_disc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("listes")).unwrap();
-    let settings = super::ServerSettings { root: dir.join("listes"), mounts: vec![], port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true, loopback_only: false };
+    let settings = super::ServerSettings { root: dir.join("listes"), mounts: vec![], port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true, auto_start: false, loopback_only: false };
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
     let found = rusty_server::mdns::browse(super::SERVICE_TYPE, std::time::Duration::from_secs(4)).unwrap();
     let fp = server.info.fingerprint.clone();
