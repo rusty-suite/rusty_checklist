@@ -47,6 +47,9 @@ pub struct ServerSettings {
     /// Annonce sur le réseau local (découverte par les clients).
     #[serde(default = "yes")]
     pub announce: bool,
+    /// Démarrer le serveur à l'ouverture du programme (fenêtre principale seulement).
+    #[serde(default)]
+    pub auto_start: bool,
     /// N'écouter que sur ce poste (127.0.0.1) : tests, sans fenêtre du pare-feu.
     #[serde(skip)]
     pub loopback_only: bool,
@@ -86,7 +89,7 @@ impl ServerSettings {
 
 impl Default for ServerSettings {
     fn default() -> Self {
-        Self { root: PathBuf::new(), mounts: Vec::new(), port: default_port(), machine_name: default_machine(), extra_names: Vec::new(), announce: true, loopback_only: false }
+        Self { root: PathBuf::new(), mounts: Vec::new(), port: default_port(), machine_name: default_machine(), extra_names: Vec::new(), announce: true, auto_start: false, loopback_only: false }
     }
 }
 

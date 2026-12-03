@@ -158,6 +158,7 @@ impl App {
         args_rx: Receiver<Vec<String>>,
         rolled_back: Option<String>,
         args: Vec<String>,
+        primary: bool,
     ) -> Self {
         ui_kit::install(&cc.egui_ctx);
         let tr = lang.clone();
@@ -203,6 +204,11 @@ impl App {
         app.migrate_settings();
         app.accounts = std::sync::Arc::new(std::sync::RwLock::new(crate::server::accounts::Accounts::load(&app.work_dir)));
         app.templates = crate::templates::load(&app.work_dir);
+        // Serveur démarré à l'ouverture : seulement par la fenêtre principale (une fenêtre
+        // supplémentaire voudrait le même port).
+        if primary && app.settings.server.auto_start {
+            app.start_server();
+        }
         if let Some(v) = rolled_back {
             let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
             app.toasts.push(Tone::Warning, app.lang.t("kit.update_restored"), text);
