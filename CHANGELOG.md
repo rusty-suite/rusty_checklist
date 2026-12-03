@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.4.0] - 2026-12-03
+
 ### Ajouté
 - **Mode Éditer** (sélecteur Remplir / Éditer en haut de chaque liste) : une rangée par ligne pour choisir son type (titre, section, sous-section, tâche, OK / Pas OK, champ de texte, paragraphe, séparateur, ligne vide), taper son texte, la déplacer, ajouter une ligne dessous, la supprimer ou la retirer du rapport. Les cases déjà remplies gardent leur état ; tableaux et blocs de code restent modifiables en Markdown.
 - **Nouvelle checklist** vierge (accueil et bouton + des onglets), ouverte directement en mode Éditer.
