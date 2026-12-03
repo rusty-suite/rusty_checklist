@@ -21,7 +21,7 @@ button.primary { background: var(--rust); border-color: var(--rust); color: #fff
 a.card:hover { border-color: var(--rust); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .login { max-width: 380px; margin: 60px auto; display: grid; gap: 12px; }
-.login label { display: grid; gap: 4px; color: var(--muted); }
+.login label { color: var(--muted); margin-bottom: -8px; }
 .error { color: var(--bad); } .msg, .muted { color: var(--muted); }
 .bar { height: 6px; background: var(--raised); border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
 .bar span { display: block; height: 100%; background: var(--ok); }

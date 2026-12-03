@@ -12,6 +12,7 @@
 mod app;
 mod document;
 mod editor;
+mod highlight;
 mod export;
 mod keys;
 mod lang;

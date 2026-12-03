@@ -143,15 +143,20 @@ pub fn parse(source: &str) -> Document {
             }
             continue;
         }
-        let (content, noprint) = match raw.trim_end().strip_suffix(NOPRINT) {
-            Some(c) => (c.trim_end(), true),
-            None => (raw, false),
-        };
-        let kind = classify(content, noprint);
+        let kind = line_kind(raw);
         owner = matches!(kind, LineKind::Item(Item { kind: ItemKind::Task(_) | ItemKind::Choice(_), .. })).then_some(lines.len());
         lines.push(Line { raw: raw.to_string(), kind, changed: false });
     }
     Document { lines, newline, trailing_newline }
+}
+
+/// Sens d'une ligne seule, hors bloc de code (la marque `noprint` finale est lue ici).
+pub fn line_kind(raw: &str) -> LineKind {
+    let (content, noprint) = match raw.trim_end().strip_suffix(NOPRINT) {
+        Some(c) => (c.trim_end(), true),
+        None => (raw, false),
+    };
+    classify(content, noprint)
 }
 
 fn classify(content: &str, noprint: bool) -> LineKind {

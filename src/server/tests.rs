@@ -56,7 +56,7 @@ async fn call(app: &axum::Router, mut req: Request<Body>) -> (StatusCode, axum::
 async fn login(app: &axum::Router, name: &str) -> (String, String) {
     let req = Request::post("/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(format!("name={name}&password=mot-de-passe-long")))
+        .body(Body::from(format!("username={name}&password=mot-de-passe-long")))
         .unwrap();
     let (status, headers, _) = call(app, req).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -85,7 +85,14 @@ async fn pages_require_login_and_security_headers() {
     assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
     // Mauvais mot de passe : refusé.
     let bad = Request::post("/login").header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(Body::from("name=alice&password=faux")).unwrap();
-    assert_eq!(call(&f.app, bad).await.0, StatusCode::UNAUTHORIZED);
+    let (status, _, page) = call(&f.app, bad).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Ancien nom de champ (« name ») accepté, nom gardé après l'échec, champs reconnus des
+    // gestionnaires de mots de passe.
+    assert!(page.contains("value=\"alice\""), "{page}");
+    assert!(page.contains("id=\"username\" name=\"username\"") && page.contains("autocomplete=\"username\""));
+    assert!(page.contains("id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\""));
+    assert!(page.contains("for=\"username\"") && page.contains("for=\"password\""));
     let _ = std::fs::remove_dir_all(&f.root);
 }
 

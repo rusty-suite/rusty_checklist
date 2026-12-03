@@ -136,17 +136,24 @@ fn page(st: &AppState, title: &str, user: &str, body: &str, csrf: Option<&str>) 
 // ─── Connexion ────────────────────────────────────────────────────────────────
 
 async fn login_page(AxState(st): AxState<Arc<AppState>>) -> Html<String> {
-    Html(login_html(&st, None))
+    Html(login_html(&st, None, ""))
 }
 
-fn login_html(st: &AppState, error: Option<&str>) -> String {
+/// Formulaire de connexion. Champs nommés et marqués selon les conventions (`id`/`name`
+/// « username » et « password », `autocomplete`, étiquettes liées) pour que les
+/// gestionnaires de mots de passe les reconnaissent, les remplissent et proposent de les
+/// enregistrer ; après un échec, le nom reste rempli.
+fn login_html(st: &AppState, error: Option<&str>, username: &str) -> String {
     let t = &st.t;
-    let err = error.map(|e| format!("<p class=\"error\">{}</p>", esc(e))).unwrap_or_default();
+    let err = error.map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", esc(e))).unwrap_or_default();
     let body = format!(
-        "<form method=\"post\" action=\"/login\" class=\"card login\"><h1>{title}</h1>{err}\
-         <label>{user}<input name=\"name\" autocomplete=\"username\" required maxlength=\"64\"></label>\
-         <label>{pass}<input name=\"password\" type=\"password\" autocomplete=\"current-password\" required maxlength=\"256\"></label>\
-         <button class=\"primary\">{go}</button></form>",
+        "<form id=\"login\" name=\"login\" method=\"post\" action=\"/login\" autocomplete=\"on\" class=\"card login\"><h1>{title}</h1>{err}\
+         <label for=\"username\">{user}</label>\
+         <input id=\"username\" name=\"username\" type=\"text\" value=\"{name}\" autocomplete=\"username\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" required maxlength=\"64\" autofocus>\
+         <label for=\"password\">{pass}</label>\
+         <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required maxlength=\"256\">\
+         <button type=\"submit\" class=\"primary\">{go}</button></form>",
+        name = esc(username),
         title = esc(&t("web.login")),
         user = esc(&t("web.user")),
         pass = esc(&t("web.password")),
@@ -157,20 +164,22 @@ fn login_html(st: &AppState, error: Option<&str>) -> String {
 
 #[derive(Deserialize)]
 struct LoginForm {
-    name: String,
+    /// `name` : nom du champ des versions 0.3 et 0.4 (page restée ouverte dans un navigateur).
+    #[serde(alias = "name")]
+    username: String,
     password: String,
 }
 
 async fn login(AxState(st): AxState<Arc<AppState>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Form(f): Form<LoginForm>) -> Response {
     let ip = addr.ip();
     if st.sessions.locked(ip) {
-        return (StatusCode::TOO_MANY_REQUESTS, Html(login_html(&st, Some(&(st.t)("web.locked"))))).into_response();
+        return (StatusCode::TOO_MANY_REQUESTS, Html(login_html(&st, Some(&(st.t)("web.locked")), &f.username))).into_response();
     }
-    let who = st.accounts.read().ok().and_then(|a| a.login(&f.name, &f.password));
+    let who = st.accounts.read().ok().and_then(|a| a.login(&f.username, &f.password));
     let Some(who) = who else {
         st.sessions.failed(ip);
         log::warn!("Connexion refusée depuis {ip}");
-        return (StatusCode::UNAUTHORIZED, Html(login_html(&st, Some(&(st.t)("web.login_failed"))))).into_response();
+        return (StatusCode::UNAUTHORIZED, Html(login_html(&st, Some(&(st.t)("web.login_failed")), &f.username))).into_response();
     };
     st.sessions.succeeded(ip);
     log::info!("Connexion de {who} depuis {ip}");
