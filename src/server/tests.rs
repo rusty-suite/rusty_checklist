@@ -854,3 +854,21 @@ async fn folders_without_access_are_never_shown() {
     assert!(browse.contains("Clients") && !browse.contains("Interne") && !browse.contains("Technique"), "{browse}");
     assert_eq!(call(&f.app, get("/f/Interne", &cookie)).await.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn search_finds_lists_by_words_with_typos_and_respects_rights() {
+    let f = fixture("search");
+    let (alice, _) = login(&f.app, "alice").await;
+    // « Visite » (modèle de Clients) avec une faute ; « Accueil » est dans son contenu.
+    let (status, _, page) = call(&f.app, get("/s?q=vsite%20acceuil", &alice)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("/l/Clients/visite%2Emd") && page.contains("web.search_count"), "{page}");
+    // Liste d'un dossier sans droit (Interne/secret.md) : jamais dans les résultats.
+    let (_, _, page) = call(&f.app, get("/s?q=secret", &alice)).await;
+    assert!(!page.contains("Interne/secret") && page.contains("web.search_none"), "{page}");
+    // API du programme client : mêmes résultats.
+    let (_, _, json) = call(&f.app, get("/api/search?q=pare-fe", &alice)).await;
+    let s: crate::protocol::Search = serde_json::from_str(&json).unwrap();
+    assert_eq!(s.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["reseau"], "{json}");
+    assert_eq!(call(&f.app, Request::get("/api/search?q=x").body(Body::empty()).unwrap()).await.0, StatusCode::UNAUTHORIZED);
+}

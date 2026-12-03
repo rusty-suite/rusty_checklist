@@ -1,12 +1,13 @@
 //! Page « Serveurs » : se connecter à un serveur Rusty Checklist (trouvé sur le réseau ou
 //! adresse saisie), confirmer son empreinte au premier contact, puis voir **mes checklists**
-//! et les dossiers, et ouvrir une liste dans un onglet. Mêmes états que la page web :
-//! à commencer, en cours, partagée.
+//! et les dossiers, chercher une checklist, et ouvrir une liste dans un onglet du programme
+//! (mode client : les modifications partent au serveur). Mêmes états que la page web :
+//! à commencer, en cours, partagée. Le site peut aussi s'ouvrir dans le navigateur.
 //!
 //! Les appels réseau tournent dans un fil séparé ; la page relève leurs résultats.
 
 use crate::app::App;
-use crate::protocol::{Browse, Home, ListData, RemoteEntry};
+use crate::protocol::{Browse, Home, ListData, RemoteEntry, Search};
 use crate::remote::{self, Connection, RemoteError};
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 use std::sync::mpsc::{channel, Receiver};
@@ -18,6 +19,7 @@ enum Task {
     Connected(Result<Connection, RemoteError>),
     Loaded(Result<(Home, Browse), RemoteError>),
     Opened(Result<ListData, RemoteError>),
+    Searched(Result<Search, RemoteError>),
 }
 
 /// État de la page (pas enregistré, sauf l'adresse et le compte dans les réglages).
@@ -35,6 +37,9 @@ pub struct RemoteUi {
     trust: Option<(String, String, Option<String>)>,
     /// Dernière lecture des listes (relues seules toutes les 15 s quand la page est ouverte).
     loaded_at: f64,
+    /// Recherche saisie et ses derniers résultats.
+    search: String,
+    results: Option<Search>,
 }
 
 impl RemoteUi {
@@ -67,6 +72,16 @@ impl RemoteUi {
     fn navigate(&mut self, ctx: &egui::Context, path: String) {
         let Some(conn) = self.conn.clone() else { return };
         self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
+    }
+
+    fn search(&mut self, ctx: &egui::Context) {
+        let Some(conn) = self.conn.clone() else { return };
+        let q = self.search.trim().to_string();
+        if q.is_empty() {
+            self.results = None;
+            return;
+        }
+        self.run(ctx, move || Task::Searched(conn.search(&q)));
     }
 
     fn open(&mut self, ctx: &egui::Context, path: String) {
@@ -130,6 +145,11 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
             Err(RemoteError::Session) => disconnect(app, Some(lang.t("remote.err_session"))),
             Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
         },
+        Task::Searched(result) => match result {
+            Ok(s) => app.remote_ui.results = Some(s),
+            Err(RemoteError::Session) => disconnect(app, Some(lang.t("remote.err_session"))),
+            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+        },
         Task::Opened(result) => match result {
             Ok(data) => {
                 if let Some(conn) = app.remote_ui.conn.clone() {
@@ -156,6 +176,7 @@ fn disconnect(app: &mut App, message: Option<String>) {
     app.remote_ui.conn = None;
     app.remote_ui.home = Home::default();
     app.remote_ui.browse = Browse::default();
+    app.remote_ui.results = None;
     app.remote_ui.error = message;
 }
 
@@ -266,6 +287,10 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
                 if ui_kit::button(ui, &lang.t("remote.disconnect"), ButtonKind::Quiet).clicked() {
                     disconnect(app, None);
                 }
+                // Le même serveur dans le navigateur (gestion des partages, modèles…).
+                if ui_kit::button(ui, &lang.t("remote.open_site"), ButtonKind::Secondary).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&conn.base));
+                }
                 if app.remote_ui.busy() {
                     ui.spinner();
                 } else if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_CLOCKWISE, &lang.t("remote.refresh")).clicked() {
@@ -279,6 +304,39 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut open: Option<String> = None;
     let mut go: Option<String> = None;
+    // Recherche : mots, fautes de frappe tolérées (calculée par le serveur, selon les droits).
+    ui.add_space(tk::SPACE_2);
+    let mut do_search = false;
+    ui.horizontal(|ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut app.remote_ui.search).desired_width(320.0).hint_text(lang.t("web.search_placeholder")).char_limit(200));
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            do_search = true;
+        }
+        if ui_kit::button(ui, &lang.t("web.search"), ButtonKind::Secondary).clicked() {
+            do_search = true;
+        }
+        if app.remote_ui.results.is_some() && ui_kit::button(ui, &lang.t("remote.search_clear"), ButtonKind::Quiet).clicked() {
+            app.remote_ui.results = None;
+            app.remote_ui.search.clear();
+        }
+    });
+    if do_search {
+        app.remote_ui.search(ui.ctx());
+    }
+    if let Some(res) = app.remote_ui.results.clone() {
+        ui_kit::card(ui, |ui| {
+            if res.entries.is_empty() {
+                ui.label(Text::Body.rich(lang.t("web.search_none").replace("{q}", &res.query)).color(tk::TEXT_MUTED));
+            } else {
+                ui.label(Text::Caption.rich(lang.t("web.search_count").replace("{n}", &res.entries.len().to_string())).color(tk::TEXT_SECONDARY));
+            }
+            for e in &res.entries {
+                if entry_row(ui, &lang, e) {
+                    open = Some(e.path.clone());
+                }
+            }
+        });
+    }
     // Mes checklists en cours, puis mes partages (on m'a invité / j'ai invité).
     ui.add_space(tk::SPACE_2);
     ui.label(Text::Overline.rich(lang.t("web.my_checklists")).color(tk::TEXT_SECONDARY));

@@ -115,6 +115,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/browse", get(api_browse))
         .route("/api/home", get(api_home))
         .route("/api/list", get(api_list))
+        .route("/api/search", get(api_search))
+        .route("/s", get(search_page))
         .route("/static/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
         .route("/static/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS) }))
         .route("/static/logo.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], LOGO_SVG) }))
@@ -166,11 +168,13 @@ fn page_full(st: &AppState, title: &str, user: &str, body: &str, csrf: Option<&s
     } else {
         format!(
             "<nav><a href=\"/\">{home}</a><a href=\"/f/~\">{mine}</a><a href=\"/f\">{folders}</a><a href=\"/summary\">{summary}</a>\
+             <form method=\"get\" action=\"/s\" class=\"search\" role=\"search\"><input type=\"search\" name=\"q\" maxlength=\"200\" placeholder=\"{search}\" aria-label=\"{search}\"></form>\
              <form method=\"post\" action=\"/logout\" class=\"logout\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><span>{user}</span><button>{out}</button></form></nav>",
             home = esc(&t("web.home")),
             mine = esc(&t("web.my_lists")),
             folders = esc(&t("web.folders")),
             summary = esc(&t("web.summary")),
+            search = esc(&t("web.search_placeholder")),
             csrf = esc(csrf.unwrap_or("")),
             user = esc(user),
             out = esc(&t("web.logout")),
@@ -1829,6 +1833,95 @@ fn remote_entry(c: &Card) -> crate::protocol::RemoteEntry {
         state: c.state.key().to_string(),
         sub: c.sub.clone(),
     }
+}
+
+// ─── Recherche ────────────────────────────────────────────────────────────────
+
+/// Nombre maximal de résultats montrés.
+const SEARCH_MAX: usize = 50;
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// Checklists du compte qui correspondent à la recherche (voir `crate::search`), les plus
+/// pertinentes d'abord : ses listes, celles partagées avec lui, et les modèles et listes
+/// partagées des dossiers où il a un droit. Jamais une liste qu'il ne peut pas voir.
+fn search_cards(st: &AppState, who: &str, query: &str) -> Vec<Card> {
+    use crate::search::{query_words, score, words, MAX_CONTENT, WEIGHT_CONTENT, WEIGHT_FOLDER, WEIGHT_NAME};
+    let q = query_words(query);
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let shares = st.shares.read().map(|s| s.clone()).unwrap_or_default();
+    let copies = copies_of(st, who);
+    let mut cards = my_checklists(st, who);
+    for e in st.store.all_lists(&|p| visible(st, who, p)) {
+        if let Some(c) = shared_tree_card(st, who, &copies, &shares, &e.path, e.progress) {
+            cards.push(c);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    cards.retain(|c| seen.insert(c.url.clone()));
+    let mine_label = (st.t)("web.my_lists");
+    let mut found: Vec<(u32, Card)> = cards
+        .into_iter()
+        .filter_map(|mut c| {
+            let tg = target(st, who, &c.url)?;
+            // Dossier montré sous le nom : celui de la liste, ou « Mes listes ».
+            let folder = if tg.mine { mine_label.clone() } else { tg.rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default() };
+            let mut text = tg.store.read_text(&tg.rel).unwrap_or_default();
+            if text.len() > MAX_CONTENT {
+                let mut cut = MAX_CONTENT;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                text.truncate(cut);
+            }
+            let (n, f, b) = (words(&c.name), words(&folder), words(&text));
+            let s = score(&q, &[(&n, WEIGHT_NAME), (&f, WEIGHT_FOLDER), (&b, WEIGHT_CONTENT)])?;
+            if c.sub.is_empty() {
+                c.sub = if folder.is_empty() { "/".into() } else { folder };
+            }
+            Some((s, c))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+    found.into_iter().take(SEARCH_MAX).map(|(_, c)| c).collect()
+}
+
+/// Page de résultats : la recherche reprise dans un grand champ, puis les cartes.
+async fn search_page(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let t = &st.t;
+    let query: String = q.q.chars().take(200).collect();
+    let mut body = format!(
+        "<h1>{title}</h1><form method=\"get\" action=\"/s\" class=\"search big\" role=\"search\"><input type=\"search\" name=\"q\" value=\"{value}\" maxlength=\"200\" placeholder=\"{ph}\" aria-label=\"{ph}\" autofocus><button type=\"submit\" class=\"primary\">{go}</button></form><p class=\"muted\">{hint}</p>",
+        title = esc(&t("web.search")),
+        value = esc(&query),
+        ph = esc(&t("web.search_placeholder")),
+        go = esc(&t("web.search")),
+        hint = esc(&t("web.search_hint")),
+    );
+    if !query.trim().is_empty() {
+        let cards = search_cards(&st, &who, &query);
+        if cards.is_empty() {
+            body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.search_none").replace("{q}", &query))));
+        } else {
+            body.push_str(&format!("<p class=\"muted\">{}</p><div class=\"grid\">{}</div>", esc(&t("web.search_count").replace("{n}", &cards.len().to_string())), cards.iter().map(|c| card_html(&st, c)).collect::<String>()));
+        }
+    }
+    Html(page(&st, &t("web.search"), &who, &body, Some(&csrf))).into_response()
+}
+
+/// Recherche pour le programme client (mêmes résultats que la page web).
+async fn api_search(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Response {
+    let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
+    let query: String = q.q.chars().take(200).collect();
+    let entries = search_cards(&st, &who, &query).iter().map(remote_entry).collect();
+    Json(crate::protocol::Search { query, entries }).into_response()
 }
 
 /// Contenu d'un dossier (arborescence partagée, ou `~` : espace personnel), selon les droits,

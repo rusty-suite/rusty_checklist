@@ -180,6 +180,11 @@ impl Connection {
         self.get("/api/home")
     }
 
+    /// Recherche de checklists (mots, fautes de frappe tolérées), comme sur le site.
+    pub fn search(&self, query: &str) -> Result<crate::protocol::Search, RemoteError> {
+        self.get(&format!("/api/search?q={}", rusty_server::web::enc(query)))
+    }
+
     pub fn list(&self, path: &str) -> Result<ListData, RemoteError> {
         self.get(&format!("/api/list?path={}", rusty_server::web::enc(path)))
     }
