@@ -320,6 +320,12 @@ impl App {
         if self.server.is_some() {
             return;
         }
+        // Nom saisi librement (tirets compris) : mis en forme DNS seulement au démarrage.
+        let name = rusty_server::net::dns_label(&self.settings.server.machine_name);
+        if name != self.settings.server.machine_name {
+            self.settings.server.machine_name = if name.is_empty() { crate::server::ServerSettings::default().machine_name } else { name };
+            self.save_settings();
+        }
         let lang = self.lang.clone();
         let texts: crate::server::web::Texts = std::sync::Arc::new(move |k: &str| lang.t(k));
         match crate::server::Server::start(&self.settings.server, &self.work_dir, self.accounts.clone(), texts) {
@@ -701,7 +707,7 @@ impl eframe::App for App {
             Section::Lists => crate::ui::list::show(self, ctx, now),
             Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
-            Section::Server => ui_kit::content(ctx, false, |ui| crate::ui::server::show(self, ui)),
+            Section::Server => ui_kit::content(ctx, true, |ui| crate::ui::server::show(self, ui)),
         }
 
         crate::ui::confirm(self, ctx);

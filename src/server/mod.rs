@@ -40,6 +40,9 @@ pub struct ServerSettings {
     /// Annonce sur le réseau local (découverte par les clients).
     #[serde(default = "yes")]
     pub announce: bool,
+    /// N'écouter que sur ce poste (127.0.0.1) : tests, sans fenêtre du pare-feu.
+    #[serde(skip)]
+    pub loopback_only: bool,
 }
 
 fn default_port() -> u16 {
@@ -56,7 +59,7 @@ fn yes() -> bool {
 
 impl Default for ServerSettings {
     fn default() -> Self {
-        Self { root: PathBuf::new(), port: default_port(), machine_name: default_machine(), extra_names: Vec::new(), announce: true }
+        Self { root: PathBuf::new(), port: default_port(), machine_name: default_machine(), extra_names: Vec::new(), announce: true, loopback_only: false }
     }
 }
 
@@ -98,7 +101,8 @@ impl Server {
         });
         let app = web::router(state);
         let handle = axum_server::Handle::new();
-        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), settings.port);
+        let ip = if settings.loopback_only { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+        let addr = SocketAddr::new(IpAddr::V4(ip), settings.port);
         let (cert, key) = (tls.cert_pem.clone().into_bytes(), tls.key_pem.clone().into_bytes());
         let h = handle.clone();
         let thread = std::thread::Builder::new()

@@ -81,9 +81,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
             ui_kit::setting_row(ui, &lang.t("server.machine"), Some(&lang.t("server.machine_help")), |ui| {
                 let mut name = s.machine_name.clone();
-                if ui.add(egui::TextEdit::singleline(&mut name).desired_width(180.0).char_limit(63)).changed() {
-                    s.machine_name = rusty_server::net::dns_label(&name);
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(180.0).char_limit(63));
+                if r.changed() {
+                    s.machine_name = machine_input(&name);
                     changed = true;
+                }
+                // Tirets en bord de nom retirés seulement en quittant le champ (sinon « mon- »
+                // perdrait son tiret avant qu'on tape la suite).
+                if r.lost_focus() {
+                    let clean = rusty_server::net::dns_label(&s.machine_name);
+                    if !clean.is_empty() && clean != s.machine_name {
+                        s.machine_name = clean;
+                        changed = true;
+                    }
                 }
             });
             let domains = app.server_form.domains.get_or_insert_with(|| s.extra_names.join(", "));
@@ -161,6 +171,16 @@ fn network(app: &mut App, ui: &mut egui::Ui) {
         });
     });
     ui.add_space(tk::SPACE_3);
+}
+
+/// Saisie du nom de machine : minuscules, chiffres et tirets (espace et `_` deviennent `-`),
+/// sans retirer les tirets en bord pendant la frappe.
+fn machine_input(text: &str) -> String {
+    text.to_ascii_lowercase().chars().filter_map(|c| match c {
+        'a'..='z' | '0'..='9' | '-' => Some(c),
+        ' ' | '_' | '.' => Some('-'),
+        _ => None,
+    }).collect()
 }
 
 /// Comptes, groupes et droits par dossier.

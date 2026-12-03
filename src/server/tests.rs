@@ -153,7 +153,7 @@ fn live_https_server() {
     let dir = std::env::temp_dir().join(format!("rcl_live_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("listes")).unwrap();
-    let settings = super::ServerSettings { root: dir.join("listes"), port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false };
+    let settings = super::ServerSettings { root: dir.join("listes"), port: 18445, machine_name: "rcl-test".into(), extra_names: vec![], announce: false, loopback_only: true };
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(800));
     let out = std::process::Command::new("curl").args(["-sk", "-D", "-", "https://127.0.0.1:18445/login"]).output().unwrap();
@@ -166,15 +166,20 @@ fn live_https_server() {
     assert_eq!(fp.len(), 95);
 }
 
-/// Annonce mDNS réelle puis recherche comme le client lourd (lancé à la main :
-/// `cargo test live_discovery -- --ignored`).
+/// Annonce mDNS réelle puis recherche comme le client lourd. Le multicast passe par le
+/// réseau (fenêtre du pare-feu Windows) : seulement si `RCL_LIVE_MDNS=1`, par exemple
+/// `RCL_LIVE_MDNS=1 cargo test live_discovery -- --ignored`.
 #[test]
 #[ignore]
 fn live_discovery() {
+    if std::env::var("RCL_LIVE_MDNS").as_deref() != Ok("1") {
+        eprintln!("live_discovery ignoré (RCL_LIVE_MDNS=1 pour le lancer)");
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("rcl_disc_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("listes")).unwrap();
-    let settings = super::ServerSettings { root: dir.join("listes"), port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true };
+    let settings = super::ServerSettings { root: dir.join("listes"), port: 18446, machine_name: "rcl-disc-test".into(), extra_names: vec![], announce: true, loopback_only: false };
     let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(Accounts::default())), Arc::new(|k: &str| k.to_string())).unwrap();
     let found = rusty_server::mdns::browse(super::SERVICE_TYPE, std::time::Duration::from_secs(4)).unwrap();
     let fp = server.info.fingerprint.clone();
