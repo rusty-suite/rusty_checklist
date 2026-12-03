@@ -24,6 +24,17 @@ pub struct ServerForm {
     /// Dossiers de l'arborescence du serveur proposés dans les listes, et quand ils ont été lus.
     pub folders: Vec<String>,
     pub folders_at: f64,
+    /// Suppression d'un compte en cours (fenêtre de confirmation).
+    pub delete_flow: Option<DeleteFlow>,
+}
+
+/// Suppression d'un compte : espace personnel à supprimer ou non, export, mot à recopier.
+pub struct DeleteFlow {
+    pub name: String,
+    pub delete_space: bool,
+    pub word: String,
+    pub typed: String,
+    pub exported: Option<usize>,
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -352,6 +363,7 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut save = false;
     let mut error: Option<String> = None;
+    let app_dir = app.work_dir.clone();
     {
         let Ok(mut acc) = app.accounts.write() else { return };
         let form = &mut app.server_form;
@@ -429,11 +441,19 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
                         });
                     }
                     effective_rights(ui, &effective, &lang);
+                    let lists = crate::server::offboard::personal_lists(&app_dir, name);
+                    ui.horizontal(|ui| {
+                        ui.label(Text::LabelStrong.rich(lang.t("accounts_page.space")).color(tk::TEXT_PRIMARY));
+                        ui.label(Text::Caption.rich(lang.tf("accounts_page.space_count", &[("n", &lists.len().to_string())])).color(tk::TEXT_SECONDARY));
+                        let dir = crate::server::offboard::personal_dir(&app_dir, name);
+                        if dir.is_dir() && ui_kit::button(ui, &lang.t("accounts_page.open_space"), ButtonKind::Quiet).clicked() {
+                            ui_kit::open_path(&dir.display().to_string());
+                        }
+                    });
                 });
             }
             if let Some(name) = delete {
-                acc.accounts.retain(|a| a.name != name);
-                save = true;
+                form.delete_flow = Some(DeleteFlow { name, delete_space: false, word: crate::server::offboard::confirmation_word(), typed: String::new(), exported: None });
             }
             ui_kit::row_separator(ui);
             // Nouveau compte.
@@ -545,6 +565,93 @@ fn accounts(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(e) = error {
         app.toasts.push(Tone::Error, lang.t("server.error"), e);
+    }
+    delete_dialog(app, ui.ctx());
+}
+
+/// Fenêtre de suppression d'un compte : listes transmises (à la première personne invitée),
+/// espace personnel supprimé ou non (export proposé avant), mot aléatoire à recopier.
+fn delete_dialog(app: &mut App, ctx: &egui::Context) {
+    let lang = app.lang.clone();
+    let Some(flow) = app.server_form.delete_flow.as_mut() else { return };
+    let name = flow.name.clone();
+    let planned = {
+        let acc = app.accounts.read().map(|a| a.clone()).unwrap_or_default();
+        let shares = match &app.server {
+            Some(s) => s.shares().read().map(|s| s.clone()).unwrap_or_default(),
+            None => crate::server::shares::Shares::load(&app.work_dir),
+        };
+        crate::server::offboard::owned_lists(&shares, &name, &acc)
+    };
+    let lists = crate::server::offboard::personal_lists(&app.work_dir, &name);
+    let mut open = true;
+    let (mut confirm, mut export) = (false, false);
+    // Mot recopié (lu avant la fenêtre : les deux parties de la fenêtre ne peuvent pas le tenir).
+    let word_ok = flow.typed.trim() == flow.word;
+    ui_kit::dialog(
+        ctx,
+        "delete_account",
+        ui_kit::icons::phosphor::WARNING,
+        &lang.tf("accounts_page.delete_title", &[("name", &name)]),
+        &mut open,
+        |ui| {
+            ui.label(Text::LabelStrong.rich(lang.t("accounts_page.transfer_title")).color(tk::TEXT_PRIMARY));
+            if planned.is_empty() {
+                ui.label(Text::Caption.rich(lang.t("accounts_page.transfer_none")).color(tk::TEXT_SECONDARY));
+            }
+            for (_, list, heir) in &planned {
+                let to = if heir.is_empty() { lang.t("accounts_page.no_heir") } else { heir.clone() };
+                ui.label(Text::Body.rich(format!("{list} → {to}")).color(tk::TEXT_SECONDARY));
+            }
+            ui_kit::row_separator(ui);
+            ui.checkbox(&mut flow.delete_space, lang.tf("accounts_page.delete_space", &[("n", &lists.len().to_string())]));
+            if flow.delete_space && !lists.is_empty() {
+                ui.horizontal(|ui| {
+                    if ui_kit::button(ui, &lang.t("accounts_page.export_first"), ButtonKind::Secondary).clicked() {
+                        export = true;
+                    }
+                    if let Some(n) = flow.exported {
+                        ui.label(Text::Caption.rich(lang.tf("accounts_page.exported", &[("n", &n.to_string())])).color(tk::SUCCESS));
+                    }
+                });
+            }
+            ui_kit::row_separator(ui);
+            ui.label(Text::Body.rich(lang.tf("accounts_page.type_word", &[("word", &flow.word)])).color(tk::TEXT_PRIMARY));
+            ui.label(Text::Mono.rich(&flow.word).color(tk::ACCENT_RUST));
+            ui.add(egui::TextEdit::singleline(&mut flow.typed).desired_width(220.0).char_limit(40));
+        },
+        |ui| {
+            if ui_kit::button_enabled(ui, word_ok, &lang.t("accounts_page.delete_confirm"), ButtonKind::Destructive).clicked() {
+                confirm = true;
+            }
+        },
+    );
+    if export {
+        if let Some(dest) = rfd::FileDialog::new().pick_folder() {
+            match crate::server::offboard::export_space(&app.work_dir, &name, &dest) {
+                Ok(n) => flow.exported = Some(n),
+                Err(e) => {
+                    app.toasts.push(Tone::Error, lang.t("server.error"), e);
+                }
+            }
+        }
+    }
+    if !open {
+        app.server_form.delete_flow = None;
+        return;
+    }
+    if confirm {
+        let delete_space = flow.delete_space;
+        let shares = app.server.as_ref().map(|s| s.shares());
+        match crate::server::offboard::delete_account(&app.work_dir, &app.accounts, shares, &name, delete_space) {
+            Ok(r) => {
+                app.toasts.push(Tone::Success, lang.t("accounts_page.deleted"), lang.tf("accounts_page.deleted_text", &[("name", &name), ("n", &r.transferred.len().to_string())]));
+            }
+            Err(e) => {
+                app.toasts.push(Tone::Error, lang.t("server.error"), e);
+            }
+        }
+        app.server_form.delete_flow = None;
     }
 }
 

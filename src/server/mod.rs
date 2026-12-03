@@ -17,6 +17,7 @@ pub mod accounts;
 pub mod copies;
 pub mod discovery;
 pub mod history;
+pub mod offboard;
 pub mod reconcile;
 pub mod shares;
 pub mod store;
@@ -108,6 +109,8 @@ pub struct Server {
     thread: Option<std::thread::JoinHandle<()>>,
     announcer: Option<rusty_server::mdns::Announcer>,
     pub info: Running,
+    /// État du serveur en marche (partages en mémoire, changés par la page Comptes).
+    state: Arc<web::AppState>,
 }
 
 impl Server {
@@ -143,6 +146,7 @@ impl Server {
         });
         let app = web::router(state.clone());
         let watcher = state.clone();
+        let keep = state.clone();
         let handle = axum_server::Handle::new();
         let ip = if settings.loopback_only { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
         let addr = SocketAddr::new(IpAddr::V4(ip), settings.port);
@@ -191,7 +195,12 @@ impl Server {
             None
         };
         log::info!("Serveur démarré sur le port {port}");
-        Ok(Self { handle, thread: Some(thread), announcer, info: Running { urls, fingerprint: tls.fingerprint } })
+        Ok(Self { handle, thread: Some(thread), announcer, info: Running { urls, fingerprint: tls.fingerprint }, state: keep })
+    }
+
+    /// Partages du serveur en marche (à changer ici plutôt que sur le disque).
+    pub fn shares(&self) -> &RwLock<shares::Shares> {
+        &self.state.shares
     }
 
     pub fn stop(mut self) {
