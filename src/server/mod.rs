@@ -5,6 +5,7 @@
 //! - [`discovery`] : recherche des serveurs du réseau (côté client) ;
 //! - [`store`] : dossiers montés dans une arborescence, chemins vérifiés, modifications sous verrou ;
 //! - [`shares`] : listes partagées (les autres fichiers sont des modèles) ;
+//! - [`history`] : qui a changé quoi, et quand, dans les listes partagées ;
 //! - [`web`] : routes, pages et événements en direct ;
 //! - [`Server`] : démarrage dans un fil séparé (environnement tokio), arrêt, adresses.
 //!
@@ -13,6 +14,7 @@
 
 pub mod accounts;
 pub mod discovery;
+pub mod history;
 pub mod shares;
 pub mod store;
 pub mod web;
@@ -122,6 +124,7 @@ impl Server {
             accounts,
             store: Arc::new(store::Store::with_mounts(&mounts)),
             shares: RwLock::new(shares::Shares::load(data_dir)),
+            history: history::History::new(data_dir),
             data_dir: data_dir.to_path_buf(),
             personal_root: data_dir.join("server").join("personal"),
             personal: Default::default(),
