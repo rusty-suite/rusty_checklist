@@ -21,6 +21,7 @@ mod markdown;
 mod model;
 mod pdf;
 mod protocol;
+mod remote;
 mod server;
 mod stats;
 mod templates;

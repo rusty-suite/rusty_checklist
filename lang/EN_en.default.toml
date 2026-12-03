@@ -6,9 +6,32 @@ description = "Fill in Markdown checklists: statuses, notes, fields, progress an
 
 [nav]
 lists = "Checklists"
+remote = "Servers"
 recent = "Recent"
 templates = "Templates"
 server = "Server"
+
+[remote]
+title = "Lists of a server"
+intro = "Connect to a Rusty Checklist server to fill in your checklists in this program. Changes are sent to the server, which checks rights, keeps the history and protects against conflicts."
+address = "Server address"
+connect = "Connect"
+disconnect = "Disconnect"
+refresh = "Refresh"
+connected = "Connected to {server} as {user}"
+trust_title = "First connection to this server"
+trust_text = "{server} presents this certificate fingerprint. Compare it with the one shown on the server's Server page, then trust it: it will be required at every connection."
+trust_ok = "Trust and connect"
+trust_announced_same = "Same fingerprint as the one announced on the local network."
+trust_announced_diff = "Warning: different from the fingerprint announced on the local network. Do not connect unless you are sure."
+trust_check = "Check it with the server administrator if in doubt."
+err_certificate = "The server's certificate does not match the known fingerprint: connection refused."
+err_changed = "This server presents a different certificate than last time: connection refused. If the server was reinstalled, ask its administrator."
+err_login = "Wrong account name or password (or too many attempts)."
+err_session = "Session expired: connect again."
+err_network = "Server unreachable"
+conflict = "Changed by someone else"
+tab_note = "List of a server: changes are sent automatically"
 
 [templates]
 title = "Templates"

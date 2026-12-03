@@ -15,7 +15,8 @@
 
 use super::accounts::{Accounts, Right};
 use super::store::{EditOutcome, Expect, Store};
-use crate::model::{ChoiceStatus, ItemKind, LineKind, State, TaskStatus};
+use crate::model::{ItemKind, LineKind, State};
+use crate::protocol::{parse_state, state_name};
 use axum::extract::{ConnectInfo, Form, Path as UrlPath, Query, State as AxState};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -763,31 +764,6 @@ fn format_date(secs: u64) -> String {
 }
 
 // ─── Liste ────────────────────────────────────────────────────────────────────
-
-fn state_name(s: State) -> &'static str {
-    match s {
-        State::Todo => "todo",
-        State::Progress => "progress",
-        State::Done => "done",
-        State::Cancel => "cancel",
-        State::Ok => "ok",
-        State::Nok => "nok",
-    }
-}
-
-/// État demandé par la page → nouvel état de la case (même type de case seulement).
-fn parse_state(current: ItemKind, name: &str) -> Option<ItemKind> {
-    Some(match (current, name) {
-        (ItemKind::Task(_), "todo") => ItemKind::Task(TaskStatus::Todo),
-        (ItemKind::Task(_), "progress") => ItemKind::Task(TaskStatus::Progress),
-        (ItemKind::Task(_), "done") => ItemKind::Task(TaskStatus::Done),
-        (ItemKind::Task(_), "cancel") => ItemKind::Task(TaskStatus::Cancel),
-        (ItemKind::Choice(_), "todo") => ItemKind::Choice(ChoiceStatus::Todo),
-        (ItemKind::Choice(_), "ok") => ItemKind::Choice(ChoiceStatus::Ok),
-        (ItemKind::Choice(_), "nok") => ItemKind::Choice(ChoiceStatus::Nok),
-        _ => return None,
-    })
-}
 
 /// Petit formulaire d'une action (bouton), avec le jeton anti-CSRF.
 fn action_form(action: &str, csrf: &str, path: &str, extra: &str, label: &str, class: &str) -> String {
@@ -1640,6 +1616,8 @@ async fn events(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::model::{ChoiceStatus, TaskStatus};
 
     #[test]
     fn states_keep_the_kind_of_box() {

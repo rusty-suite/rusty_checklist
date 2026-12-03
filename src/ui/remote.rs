@@ -1,0 +1,339 @@
+//! Page « Serveurs » : se connecter à un serveur Rusty Checklist (trouvé sur le réseau ou
+//! adresse saisie), confirmer son empreinte au premier contact, puis voir **mes checklists**
+//! et les dossiers, et ouvrir une liste dans un onglet. Mêmes états que la page web :
+//! à commencer, en cours, partagée.
+//!
+//! Les appels réseau tournent dans un fil séparé ; la page relève leurs résultats.
+
+use crate::app::App;
+use crate::protocol::{Browse, Home, ListData, RemoteEntry};
+use crate::remote::{self, Connection, RemoteError};
+use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
+
+/// Résultat d'un appel réseau de la page.
+enum Task {
+    Probed { base: String, fingerprint: Result<String, RemoteError> },
+    Connected(Result<Connection, RemoteError>),
+    Loaded(Result<(Home, Browse), RemoteError>),
+    Opened(Result<ListData, RemoteError>),
+}
+
+/// État de la page (pas enregistré, sauf l'adresse et le compte dans les réglages).
+#[derive(Default)]
+pub struct RemoteUi {
+    pub address: String,
+    pub user: String,
+    pub password: String,
+    pub conn: Option<Arc<Connection>>,
+    home: Home,
+    browse: Browse,
+    task: Option<Receiver<Task>>,
+    error: Option<String>,
+    /// Premier contact : empreinte à confirmer (adresse, empreinte, empreinte annoncée).
+    trust: Option<(String, String, Option<String>)>,
+}
+
+impl RemoteUi {
+    pub fn busy(&self) -> bool {
+        self.task.is_some()
+    }
+
+    fn run(&mut self, ctx: &egui::Context, f: impl FnOnce() -> Task + Send + 'static) {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+            ctx.request_repaint();
+        });
+        self.task = Some(rx);
+        self.error = None;
+    }
+
+    /// Recharge l'accueil et le dossier affiché.
+    pub fn reload(&mut self, ctx: &egui::Context) {
+        let Some(conn) = self.conn.clone() else { return };
+        let path = self.browse.path.clone();
+        self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
+    }
+
+    fn navigate(&mut self, ctx: &egui::Context, path: String) {
+        let Some(conn) = self.conn.clone() else { return };
+        self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
+    }
+
+    fn open(&mut self, ctx: &egui::Context, path: String) {
+        let Some(conn) = self.conn.clone() else { return };
+        self.run(ctx, move || Task::Opened(conn.list(&path)));
+    }
+}
+
+/// Texte d'une erreur réseau.
+pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
+    match e {
+        RemoteError::Certificate { .. } => lang.t("remote.err_certificate"),
+        RemoteError::Login => lang.t("remote.err_login"),
+        RemoteError::Session => lang.t("remote.err_session"),
+        RemoteError::Forbidden => lang.t("web.msg_refused"),
+        RemoteError::NotFound => lang.t("web.msg_missing"),
+        RemoteError::Refused(r) => lang.t(&format!("web.msg_{}", if r.error.is_empty() { "error" } else { &r.error })),
+        RemoteError::Network(detail) => format!("{} ({detail})", lang.t("remote.err_network")),
+    }
+}
+
+/// Relève le résultat d'un appel réseau terminé.
+pub fn poll(app: &mut App, ctx: &egui::Context) {
+    let Some(rx) = &app.remote_ui.task else { return };
+    let Ok(task) = rx.try_recv() else { return };
+    app.remote_ui.task = None;
+    let lang = app.lang.clone();
+    match task {
+        Task::Probed { base, fingerprint } => match fingerprint {
+            Ok(fp) => {
+                let key = remote::host_key(&base);
+                match app.settings.known_servers.get(&key) {
+                    Some(known) if known.eq_ignore_ascii_case(&fp) => login(app, ctx, base, fp),
+                    // Empreinte différente de celle déjà connue : refus (serveur remplacé ou usurpé).
+                    Some(_) => app.remote_ui.error = Some(lang.t("remote.err_changed")),
+                    None => {
+                        let announced = app.discovery.found.iter().find(|r| r.urls.iter().any(|u| remote::host_key(&remote::normalize(u)) == key)).map(|r| r.fingerprint.clone());
+                        app.remote_ui.trust = Some((base, fp, announced));
+                    }
+                }
+            }
+            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+        },
+        Task::Connected(result) => match result {
+            Ok(conn) => {
+                app.remote_ui.password.clear();
+                app.settings.last_server = app.remote_ui.address.clone();
+                app.settings.last_user = conn.user.clone();
+                app.save_settings();
+                app.remote_ui.conn = Some(Arc::new(conn));
+                app.remote_ui.browse = Browse::default();
+                app.remote_ui.reload(ctx);
+            }
+            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+        },
+        Task::Loaded(result) => match result {
+            Ok((home, browse)) => {
+                app.remote_ui.home = home;
+                app.remote_ui.browse = browse;
+            }
+            Err(RemoteError::Session) => disconnect(app, Some(lang.t("remote.err_session"))),
+            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+        },
+        Task::Opened(result) => match result {
+            Ok(data) => {
+                if let Some(conn) = app.remote_ui.conn.clone() {
+                    app.open_remote(conn, &data);
+                }
+            }
+            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+        },
+    }
+}
+
+fn login(app: &mut App, ctx: &egui::Context, base: String, fp: String) {
+    let (user, password) = (app.remote_ui.user.trim().to_string(), app.remote_ui.password.clone());
+    app.remote_ui.run(ctx, move || Task::Connected(remote::connect(&base, &fp, &user, &password)));
+}
+
+fn disconnect(app: &mut App, message: Option<String>) {
+    app.remote_ui.conn = None;
+    app.remote_ui.home = Home::default();
+    app.remote_ui.browse = Browse::default();
+    app.remote_ui.error = message;
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    ui.label(Text::Title.rich(lang.t("remote.title")).color(tk::TEXT_PRIMARY));
+    ui.label(Text::Body.rich(lang.t("remote.intro")).color(tk::TEXT_SECONDARY));
+    ui.add_space(tk::SPACE_3);
+    if let Some(e) = app.remote_ui.error.clone() {
+        ui_kit::banner(ui, Tone::Error, &e, None);
+    }
+    if app.remote_ui.conn.is_none() {
+        connect_form(app, ui);
+    } else {
+        connected(app, ui);
+    }
+}
+
+fn connect_form(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    if app.remote_ui.address.is_empty() && !app.settings.last_server.is_empty() {
+        app.remote_ui.address = app.settings.last_server.clone();
+        app.remote_ui.user = app.settings.last_user.clone();
+    }
+    // Premier contact : l'empreinte est montrée avant d'envoyer le mot de passe.
+    if let Some((base, fp, announced)) = app.remote_ui.trust.clone() {
+        ui_kit::card(ui, |ui| {
+            ui.label(Text::LabelStrong.rich(lang.t("remote.trust_title")).color(tk::TEXT_PRIMARY));
+            ui.label(Text::Body.rich(lang.tf("remote.trust_text", &[("server", &base)])).color(tk::TEXT_SECONDARY));
+            ui_kit::copy_value(ui, "remote_fp", &fp);
+            match &announced {
+                Some(a) if a.eq_ignore_ascii_case(&fp) => ui_kit::banner(ui, Tone::Success, &lang.t("remote.trust_announced_same"), None),
+                Some(_) => ui_kit::banner(ui, Tone::Error, &lang.t("remote.trust_announced_diff"), None),
+                None => {
+                    ui.label(Text::Caption.rich(lang.t("remote.trust_check")).color(tk::TEXT_MUTED));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui_kit::button(ui, &lang.t("remote.trust_ok"), ButtonKind::Primary).clicked() {
+                    app.settings.known_servers.insert(remote::host_key(&base), fp.clone());
+                    app.save_settings();
+                    app.remote_ui.trust = None;
+                    login(app, ui.ctx(), base.clone(), fp.clone());
+                }
+                if ui_kit::button(ui, &lang.t("web.cancel"), ButtonKind::Quiet).clicked() {
+                    app.remote_ui.trust = None;
+                }
+            });
+        });
+        return;
+    }
+    ui_kit::card(ui, |ui| {
+        // Serveurs trouvés sur le réseau : un clic remplit l'adresse.
+        app.discovery.poll();
+        if !app.discovery.done && !app.discovery.searching() {
+            app.discovery.start(ui.ctx());
+        }
+        if !app.discovery.found.is_empty() {
+            ui.label(Text::Label.rich(lang.t("server.network")).color(tk::TEXT_SECONDARY));
+            ui.horizontal_wrapped(|ui| {
+                for r in app.discovery.found.clone() {
+                    if let Some(url) = r.urls.first() {
+                        if ui_kit::button(ui, &r.name, ButtonKind::Secondary).on_hover_text(url).clicked() {
+                            app.remote_ui.address = remote::normalize(url);
+                        }
+                    }
+                }
+            });
+        }
+        ui_kit::setting_row(ui, &lang.t("remote.address"), None, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.remote_ui.address).desired_width(260.0).hint_text("https://poste.local:8445"));
+        });
+        ui_kit::setting_row(ui, &lang.t("web.user"), None, |ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.remote_ui.user).desired_width(200.0).char_limit(64));
+        });
+        ui_kit::setting_row(ui, &lang.t("web.password"), None, |ui| {
+            ui_kit::password_field(ui, &mut app.remote_ui.password, None, None);
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if app.remote_ui.busy() {
+                ui.spinner();
+            } else if ui_kit::button(ui, &lang.t("remote.connect"), ButtonKind::Primary).clicked() && !app.remote_ui.address.trim().is_empty() {
+                let base = remote::normalize(&app.remote_ui.address);
+                app.remote_ui.address = base.clone();
+                app.remote_ui.run(ui.ctx(), move || {
+                    let fingerprint = remote::probe(&base);
+                    Task::Probed { base, fingerprint }
+                });
+            }
+        });
+    });
+}
+
+fn connected(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    let Some(conn) = app.remote_ui.conn.clone() else { return };
+    ui_kit::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::CLOUD_CHECK, 18.0).color(tk::SUCCESS));
+            ui.label(Text::Body.rich(lang.tf("remote.connected", &[("server", &remote::host_key(&conn.base)), ("user", &conn.user)])).color(tk::TEXT_PRIMARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui_kit::button(ui, &lang.t("remote.disconnect"), ButtonKind::Quiet).clicked() {
+                    disconnect(app, None);
+                }
+                if app.remote_ui.busy() {
+                    ui.spinner();
+                } else if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_CLOCKWISE, &lang.t("remote.refresh")).clicked() {
+                    app.remote_ui.reload(ui.ctx());
+                }
+            });
+        });
+    });
+    if app.remote_ui.conn.is_none() {
+        return;
+    }
+    let mut open: Option<String> = None;
+    let mut go: Option<String> = None;
+    // Mes checklists : en cours et partagées avec moi.
+    ui.add_space(tk::SPACE_2);
+    ui.label(Text::Overline.rich(lang.t("web.my_checklists")).color(tk::TEXT_SECONDARY));
+    let mine: Vec<RemoteEntry> = app.remote_ui.home.mine.iter().chain(app.remote_ui.home.shared_with_me.iter()).cloned().collect();
+    ui_kit::card(ui, |ui| {
+        if mine.is_empty() {
+            ui.label(Text::Body.rich(lang.t("web.no_mine")).color(tk::TEXT_MUTED));
+        }
+        for e in &mine {
+            if entry_row(ui, &lang, e) {
+                open = Some(e.path.clone());
+            }
+        }
+    });
+    // Dossiers : fil d'Ariane puis contenu.
+    ui.add_space(tk::SPACE_2);
+    ui.label(Text::Overline.rich(lang.t("web.start_checklist")).color(tk::TEXT_SECONDARY));
+    ui_kit::card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui.link(lang.t("web.folders")).clicked() {
+                go = Some(String::new());
+            }
+            let mut acc = String::new();
+            for seg in app.remote_ui.browse.path.split('/').filter(|s| !s.is_empty()) {
+                acc = if acc.is_empty() { seg.to_string() } else { format!("{acc}/{seg}") };
+                ui.label("/");
+                if ui.link(seg).clicked() {
+                    go = Some(acc.clone());
+                }
+            }
+        });
+        ui_kit::row_separator(ui);
+        if app.remote_ui.browse.entries.is_empty() {
+            ui.label(Text::Body.rich(lang.t("web.empty_folder")).color(tk::TEXT_MUTED));
+        }
+        for e in app.remote_ui.browse.entries.clone() {
+            if e.is_dir {
+                let r = ui.horizontal(|ui| {
+                    ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::FOLDER, 18.0).color(tk::ACCENT_RUST));
+                    ui.add(egui::Label::new(Text::BodyStrong.rich(&e.name).color(tk::TEXT_PRIMARY)).sense(egui::Sense::click()))
+                });
+                if r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    go = Some(e.path.clone());
+                }
+            } else if entry_row(ui, &lang, &e) {
+                open = Some(e.path.clone());
+            }
+        }
+    });
+    let ctx = ui.ctx().clone();
+    if let Some(p) = go {
+        app.remote_ui.navigate(&ctx, p);
+    }
+    if let Some(p) = open {
+        app.remote_ui.open(&ctx, p);
+    }
+}
+
+/// Rangée d'une checklist (nom, état, progression) ; `true` si on clique dessus.
+fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> bool {
+    let (badge, color, icon) = match e.state.as_str() {
+        "progress" => ("web.badge_mine", tk::ACCENT_RUST, ui_kit::icons::phosphor::LIST_CHECKS),
+        "shared" => ("web.badge_shared", tk::SUCCESS, ui_kit::icons::phosphor::USERS),
+        _ => ("web.badge_template", tk::ACCENT_TEAL_TEXT, ui_kit::icons::phosphor::CLIPBOARD_TEXT),
+    };
+    let r = ui.horizontal(|ui| {
+        ui.label(ui_kit::icons::rich(icon, 18.0).color(color));
+        let name = ui.add(egui::Label::new(Text::BodyStrong.rich(&e.name).color(tk::TEXT_PRIMARY)).sense(egui::Sense::click()));
+        ui.label(Text::Caption.rich(lang.t(badge)).color(color));
+        if let Some((done, total, _)) = e.progress.filter(|_| e.state != "start") {
+            ui.label(Text::Caption.rich(format!("{done}/{total}")).color(tk::TEXT_SECONDARY));
+        }
+        name
+    });
+    r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}

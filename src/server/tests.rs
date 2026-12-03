@@ -552,3 +552,51 @@ async fn heavy_client_api_follows_the_same_rights() {
     let refusal: crate::protocol::EditRefusal = serde_json::from_str(&json).unwrap();
     assert_eq!((refusal.error.as_str(), refusal.state.as_deref()), ("conflict", Some("done")));
 }
+
+/// Client lourd contre un vrai serveur HTTPS (sur ce poste seulement : pas de pare-feu).
+#[test]
+fn heavy_client_talks_to_a_real_server() {
+    use crate::remote::{self, RemoteError};
+    let dir = std::env::temp_dir().join(format!("rcl_client_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("listes/Equipe")).unwrap();
+    std::fs::write(dir.join("listes/Equipe/tour.md"), "# Tour\n- [ ] Portes\n").unwrap();
+    let mut acc = Accounts::default();
+    acc.set_password("tech", "mot-de-passe-long").unwrap();
+    acc.accounts[0].rights.insert("Equipe".into(), Right::Collaborate);
+    let mut settings = super::ServerSettings { mounts: vec![Mount { at: String::new(), path: dir.join("listes") }], port: 18447, loopback_only: true, announce: false, ..Default::default() };
+    settings.machine_name = "rcl-client-test".into();
+    let server = super::Server::start(&settings, &dir, Arc::new(RwLock::new(acc)), Arc::new(|k: &str| k.to_string())).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let base = remote::normalize("127.0.0.1:18447");
+    let result = (|| {
+        // Empreinte vue au premier contact = celle du serveur.
+        let fp = remote::probe(&base).unwrap();
+        assert_eq!(fp, server.info.fingerprint);
+        // Mauvaise empreinte : refusé, rien envoyé.
+        let wrong = fp.replace(&fp[..2], if &fp[..2] == "00" { "11" } else { "00" });
+        assert!(matches!(remote::connect(&base, &wrong, "tech", "mot-de-passe-long"), Err(RemoteError::Certificate { .. })));
+        assert!(matches!(remote::connect(&base, &fp, "tech", "faux"), Err(RemoteError::Login)));
+        let c = remote::connect(&base, &fp, "tech", "mot-de-passe-long").unwrap();
+        assert_eq!(c.user, "tech");
+        let b = c.browse("Equipe").unwrap();
+        assert!(b.entries.iter().any(|e| e.path == "Equipe/tour.md" && e.state == "start"), "{b:?}");
+        // Modèle : la première instruction crée sa liste.
+        let l = c.list("Equipe/tour.md").unwrap();
+        assert!(l.copy && l.text.contains("- [ ] Portes"));
+        let r = c.edit("Equipe/tour.md", 1, Some("done"), None, Some("todo"), None).unwrap();
+        let mine = r.moved.clone().expect("copie");
+        assert!(mine.starts_with("~/c-"));
+        // Conflit : la valeur vue n'est plus la bonne.
+        match c.edit(&mine, 1, Some("cancel"), None, Some("todo"), None) {
+            Err(RemoteError::Refused(rf)) => assert_eq!((rf.error.as_str(), rf.state.as_deref()), ("conflict", Some("done"))),
+            other => panic!("{other:?}"),
+        }
+        let h = c.home().unwrap();
+        assert!(h.mine.iter().any(|e| e.path == mine && e.name == "tour"));
+        assert!(matches!(c.list("Autre/x.md"), Err(RemoteError::Forbidden | RemoteError::NotFound)));
+    })();
+    server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}

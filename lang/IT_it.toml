@@ -6,9 +6,32 @@ description = "Compila checklist Markdown: stati, note, campi, avanzamento e rap
 
 [nav]
 lists = "Checklist"
+remote = "Server"
 recent = "Recenti"
 templates = "Modelli"
 server = "Server"
+
+[remote]
+title = "Liste di un server"
+intro = "Connettiti a un server Rusty Checklist per compilare le tue checklist in questo programma. Le modifiche vanno al server, che controlla i diritti, tiene la cronologia e protegge dai conflitti."
+address = "Indirizzo del server"
+connect = "Connetti"
+disconnect = "Disconnetti"
+refresh = "Aggiorna"
+connected = "Connesso a {server} come {user}"
+trust_title = "Prima connessione a questo server"
+trust_text = "{server} presenta questa impronta del certificato. Confrontala con quella mostrata nella pagina Server del server, poi fidati: sarà richiesta a ogni connessione."
+trust_ok = "Fidati e connetti"
+trust_announced_same = "Stessa impronta di quella annunciata in rete locale."
+trust_announced_diff = "Attenzione: diversa dall'impronta annunciata in rete locale. Non connetterti se non sei sicuro."
+trust_check = "In caso di dubbio verificala con l'amministratore del server."
+err_certificate = "Il certificato del server non corrisponde all'impronta nota: connessione rifiutata."
+err_changed = "Questo server presenta un certificato diverso dall'ultima volta: connessione rifiutata. Se il server è stato reinstallato, chiedi all'amministratore."
+err_login = "Nome dell'account o password errati (o troppi tentativi)."
+err_session = "Sessione scaduta: riconnettiti."
+err_network = "Server irraggiungibile"
+conflict = "Modificato da qualcun altro"
+tab_note = "Lista di un server: le modifiche partono automaticamente"
 
 [templates]
 title = "Modelli"

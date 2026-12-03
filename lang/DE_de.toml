@@ -6,9 +6,32 @@ description = "Markdown-Checklisten ausfüllen: Status, Notizen, Felder, Fortsch
 
 [nav]
 lists = "Checklisten"
+remote = "Server"
 recent = "Zuletzt geöffnet"
 templates = "Vorlagen"
 server = "Server"
+
+[remote]
+title = "Listen eines Servers"
+intro = "Verbinden Sie sich mit einem Rusty-Checklist-Server, um Ihre Checklisten in diesem Programm auszufüllen. Änderungen gehen an den Server, der Rechte prüft, den Verlauf führt und vor Konflikten schützt."
+address = "Serveradresse"
+connect = "Verbinden"
+disconnect = "Trennen"
+refresh = "Aktualisieren"
+connected = "Mit {server} verbunden als {user}"
+trust_title = "Erste Verbindung zu diesem Server"
+trust_text = "{server} zeigt diesen Zertifikat-Fingerabdruck. Vergleichen Sie ihn mit dem auf der Server-Seite des Servers angezeigten und vertrauen Sie ihm: er wird bei jeder Verbindung verlangt."
+trust_ok = "Vertrauen und verbinden"
+trust_announced_same = "Gleicher Fingerabdruck wie im lokalen Netzwerk angekündigt."
+trust_announced_diff = "Achtung: anders als der im lokalen Netzwerk angekündigte Fingerabdruck. Nicht verbinden, wenn Sie nicht sicher sind."
+trust_check = "Im Zweifel beim Serveradministrator prüfen."
+err_certificate = "Das Zertifikat des Servers passt nicht zum bekannten Fingerabdruck: Verbindung abgelehnt."
+err_changed = "Dieser Server zeigt ein anderes Zertifikat als beim letzten Mal: Verbindung abgelehnt. Wurde der Server neu installiert, fragen Sie den Administrator."
+err_login = "Falscher Kontoname oder falsches Passwort (oder zu viele Versuche)."
+err_session = "Sitzung abgelaufen: erneut verbinden."
+err_network = "Server nicht erreichbar"
+conflict = "Von jemand anderem geändert"
+tab_note = "Liste eines Servers: Änderungen werden automatisch gesendet"
 
 [templates]
 title = "Vorlagen"

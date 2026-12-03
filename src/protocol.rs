@@ -6,6 +6,7 @@
 //! vue avant), appliquées par le serveur selon les droits, avec historique et protection des
 //! conflits.
 
+use crate::model::{ChoiceStatus, ItemKind, State, TaskStatus};
 use serde::{Deserialize, Serialize};
 
 /// Session ouverte : compte et jeton anti-CSRF à joindre aux modifications (`X-CSRF`).
@@ -88,4 +89,30 @@ pub struct EditRefusal {
     pub note: Option<String>,
     #[serde(default)]
     pub by: Option<String>,
+}
+
+/// Nom d'un état dans les messages (`todo`, `done`…).
+pub fn state_name(s: State) -> &'static str {
+    match s {
+        State::Todo => "todo",
+        State::Progress => "progress",
+        State::Done => "done",
+        State::Cancel => "cancel",
+        State::Ok => "ok",
+        State::Nok => "nok",
+    }
+}
+
+/// État demandé → nouvel état de la case (même type de case seulement).
+pub fn parse_state(current: ItemKind, name: &str) -> Option<ItemKind> {
+    Some(match (current, name) {
+        (ItemKind::Task(_), "todo") => ItemKind::Task(TaskStatus::Todo),
+        (ItemKind::Task(_), "progress") => ItemKind::Task(TaskStatus::Progress),
+        (ItemKind::Task(_), "done") => ItemKind::Task(TaskStatus::Done),
+        (ItemKind::Task(_), "cancel") => ItemKind::Task(TaskStatus::Cancel),
+        (ItemKind::Choice(_), "todo") => ItemKind::Choice(ChoiceStatus::Todo),
+        (ItemKind::Choice(_), "ok") => ItemKind::Choice(ChoiceStatus::Ok),
+        (ItemKind::Choice(_), "nok") => ItemKind::Choice(ChoiceStatus::Nok),
+        _ => return None,
+    })
 }

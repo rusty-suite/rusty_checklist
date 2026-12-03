@@ -31,7 +31,8 @@ toml = "0.8"
 rfd = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Modèles d'exemple relus depuis le dépôt (même client HTTP que le kit).
-ureq = "2"
+ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
 # Export PDF : lecture des polices intégrées et compression des flux.
 ttf-parser = "0.25"
 miniz_oxide = "0.8"
