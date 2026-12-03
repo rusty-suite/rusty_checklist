@@ -86,6 +86,8 @@ markdown = "Checklist Markdown"
 missing = "File non trovato"
 open = "Apri"
 from_template = "Parti da un modello"
+forget = "Rimuovi dall'elenco"
+new_blank = "Nuova checklist"
 
 [view]
 title = "Visualizzazione e carta"
@@ -173,6 +175,34 @@ folder_name = "Nome della cartella"
 new_folder = "Nuova cartella"
 list_name = "Nome della lista"
 new_list = "Nuova lista"
+
+[tabs]
+add = "Nuova scheda"
+new_blank = "Nuova checklist vuota"
+
+[editor]
+mode_fill = "Compila"
+mode_edit = "Modifica"
+help = "Ogni riga è una riga della checklist: scegli il tipo, scrivi il testo, spostala, aggiungi una riga sotto o eliminala. Salvato automaticamente."
+new_title = "Nuova checklist"
+type_title = "Titolo"
+type_section = "Sezione"
+type_subsection = "Sottosezione"
+type_task = "Attività"
+type_choice = "OK / Non OK"
+type_field = "Campo di testo"
+type_text = "Paragrafo"
+type_rule = "Separatore"
+type_blank = "Riga vuota"
+type_raw = "Markdown (tabella, codice)"
+text_hint = "Testo"
+up = "Sposta su"
+down = "Sposta giù"
+insert = "Aggiungi una riga sotto"
+remove = "Elimina la riga"
+add = "Aggiungi una riga"
+noprint_off = "Stampata: clicca per escluderla dal rapporto"
+noprint_on = "Non stampata: clicca per rimetterla nel rapporto"
 
 [settings]
 title = "Impostazioni"

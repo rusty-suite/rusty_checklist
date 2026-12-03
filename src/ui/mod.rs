@@ -1,6 +1,7 @@
 //! Écrans de Rusty Checklist et éléments partagés (barre d'outils, questions, case d'état,
 //! texte Markdown en ligne).
 
+pub mod editor;
 pub mod home;
 pub mod list;
 pub mod page;

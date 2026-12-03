@@ -13,7 +13,7 @@
 
 use crate::model::{ChoiceStatus, Document, Item, ItemKind, Line, LineKind, TaskStatus};
 
-const NOPRINT: &str = "<!-- noprint -->";
+pub const NOPRINT: &str = "<!-- noprint -->";
 
 /// Marqueurs écrits (format de `checklist.html`).
 pub fn task_mark(s: TaskStatus) -> &'static str {

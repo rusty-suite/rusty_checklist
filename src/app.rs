@@ -48,7 +48,14 @@ pub struct Settings {
     /// Mode serveur (vue web).
     #[serde(default)]
     pub server: crate::server::ServerSettings,
+    /// Révision des réglages d'affichage : permet de changer une valeur par défaut une fois
+    /// pour les réglages déjà enregistrés (voir `App::migrate_settings`).
+    #[serde(default)]
+    pub layout_rev: u8,
 }
+
+/// Révision actuelle des réglages d'affichage (1 : vue « Pages » par défaut).
+const LAYOUT_REV: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -113,6 +120,9 @@ pub struct App {
     pub server_form: crate::ui::server::ServerForm,
     /// Recherche des serveurs du réseau (page « Serveur »).
     pub discovery: crate::server::discovery::Discovery,
+    /// Édition du contenu (types et textes des lignes) au lieu du remplissage.
+    pub editing: bool,
+    pub edit_state: crate::ui::editor::EditState,
     pub confirm: Option<Confirm>,
 }
 
@@ -164,7 +174,10 @@ impl App {
             accounts: Default::default(),
             server_form: Default::default(),
             discovery: Default::default(),
+            editing: false,
+            edit_state: Default::default(),
         };
+        app.migrate_settings();
         app.accounts = std::sync::Arc::new(std::sync::RwLock::new(crate::server::accounts::Accounts::load(&app.work_dir)));
         app.templates = crate::templates::load(&app.work_dir);
         if let Some(v) = rolled_back {
@@ -175,6 +188,16 @@ impl App {
             app.open(Path::new(&a));
         }
         app
+    }
+
+    /// Réglages enregistrés par une version précédente : la vue « Pages » devient celle par
+    /// défaut (avant : liste à l'écran, que presque personne n'avait changée).
+    fn migrate_settings(&mut self) {
+        if self.settings.layout_rev < LAYOUT_REV {
+            self.settings.view = crate::layout::ViewMode::Paged;
+            self.settings.layout_rev = LAYOUT_REV;
+            self.save_settings();
+        }
     }
 
     // ── Checklists ─────────────────────────────────────────────────────────────
@@ -325,20 +348,35 @@ impl App {
     pub fn create_from_template(&mut self, id: &str, lang: &str) {
         let Some(text) = crate::templates::content(&self.work_dir, id, lang) else { return };
         let title = self.templates.iter().find(|t| t.id == id).map(|t| t.title_in(lang).to_string()).unwrap_or_else(|| id.to_string());
-        let mut dialog = rfd::FileDialog::new().set_file_name(crate::templates::suggested_file_name(&title)).add_filter(self.lang.t("open.filter"), &["md"]);
+        self.create_file(&title, &text);
+    }
+
+    /// Nouvelle checklist vierge, ouverte en mode édition.
+    pub fn new_blank(&mut self) {
+        let title = self.lang.t("editor.new_title");
+        if self.create_file(&title, &crate::editor::blank(&title)) {
+            self.editing = true;
+        }
+    }
+
+    /// Demande où créer une checklist, l'écrit puis l'ouvre ; `true` si elle est créée.
+    fn create_file(&mut self, title: &str, text: &str) -> bool {
+        let mut dialog = rfd::FileDialog::new().set_file_name(crate::templates::suggested_file_name(title)).add_filter(self.lang.t("open.filter"), &["md"]);
         if let Some(dir) = self.settings.recent.first().and_then(|p| p.parent()) {
             dialog = dialog.set_directory(dir);
         }
-        let Some(dest) = dialog.save_file() else { return };
+        let Some(dest) = dialog.save_file() else { return false };
         // Nom tapé sans « .md » : extension ajoutée (sinon le fichier ne s'ouvrirait plus d'un double-clic).
         let dest = crate::document::with_extension(dest, "md");
-        match crate::document::write_atomic(&dest, &text) {
+        match crate::document::write_atomic(&dest, text) {
             Ok(()) => {
                 self.open(&dest);
                 self.toasts.push(Tone::Success, self.lang.t("templates.created"), dest.display().to_string());
+                true
             }
             Err(e) => {
                 self.toasts.push(Tone::Error, self.lang.t("templates.failed"), e.to_string());
+                false
             }
         }
     }
