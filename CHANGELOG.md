@@ -8,6 +8,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Page Serveur : gestion complète des **comptes et groupes**. Chaque compte a ses droits propres (dossier → droit), ses groupes (cases à cocher), son mot de passe, et un résumé des **droits effectifs** avec leur provenance (droit propre, groupe, administrateur). Chaque groupe se renomme, a ses droits et ses **membres** gérés de son côté.
+- Choix du dossier d'un droit dans la **liste des dossiers disponibles** du serveur (dossiers montés, sous-dossiers et dossiers virtuels, racine comprise) au lieu de le taper.
+
+### Corrigé
+- Fenêtre Paramètres coupée sur un petit écran : son contenu défile, titre et boutons restent visibles (kit Rusty Suite v0.10.1).
+
 ## [0.7.0] - 2026-12-03
 
 ### Ajouté
