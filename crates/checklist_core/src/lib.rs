@@ -5,11 +5,14 @@
 //! - [`protocol`] : messages échangés entre le serveur et le client ;
 //! - [`export`], [`stats`], [`search`], [`highlight`] : rapports, progression, recherche
 //!   tolérante aux fautes, coloration du Markdown ;
-//! - [`fsio`] : écriture sûre des fichiers.
+//! - [`fsio`] : écriture sûre des fichiers ;
+//! - [`connection`] : connexion HTTPS au serveur (empreinte épinglée), pour le client
+//!   lourd et les tests de bout en bout du serveur.
 //!
 //! Un seul endroit pour ces règles : le client et le serveur lisent et écrivent les listes
 //! de la même façon.
 
+pub mod connection;
 pub mod export;
 pub mod fsio;
 pub mod highlight;

@@ -801,7 +801,12 @@ dependencies = [
 name = "checklist_core"
 version = "0.13.0"
 dependencies = [
+ "percent-encoding",
+ "rustls",
  "serde",
+ "serde_json",
+ "sha2",
+ "ureq",
 ]
 
 [[package]]

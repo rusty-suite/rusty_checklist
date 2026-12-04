@@ -32,6 +32,8 @@ mod ui;
 use rusty_core::{instance, journal, settings, update};
 
 fn main() -> eframe::Result<()> {
+    // Agent utilisateur des connexions au serveur (bibliothèque commune).
+    checklist_core::connection::set_user_agent(&app::user_agent());
     // Mode service : serveur sans fenêtre, dossier de données imposé par le service.
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let Some(data) = rusty_server::service::serve_args(&raw) {
