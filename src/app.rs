@@ -60,6 +60,18 @@ pub struct Settings {
     pub last_server: String,
     #[serde(default)]
     pub last_user: String,
+    /// Connexions mémorisées (« Rester connecté »), par serveur (hôte:port) : compte et mot
+    /// de passe chiffré pour ce compte sur ce poste (`rusty_core::secret`), jamais en clair.
+    #[serde(default)]
+    pub saved_logins: std::collections::BTreeMap<String, SavedLogin>,
+}
+
+/// Connexion mémorisée à un serveur.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SavedLogin {
+    pub user: String,
+    /// Mot de passe chiffré (`rusty_core::secret::protect`).
+    pub secret: String,
 }
 
 /// Révision actuelle des réglages d'affichage (1 : vue « Pages » par défaut).
@@ -947,6 +959,7 @@ impl eframe::App for App {
         crate::ui::confirm(self, ctx);
         crate::ui::remote::rename_dialog(self, ctx);
         self.kit_windows(ctx);
+        crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
         // Enregistrement automatique à venir : un redessin le déclenche à temps.

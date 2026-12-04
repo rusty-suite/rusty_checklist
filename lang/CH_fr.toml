@@ -50,6 +50,12 @@ removed = "Liste supprimée"
 upload = "Envoyer des modèles…"
 upload_help = "Les fichiers Markdown vont dans le dossier affiché (vous pouvez aussi les déposer sur la fenêtre)."
 uploaded = "Modèles envoyés"
+remember = "Rester connecté"
+remember_help = "Le mot de passe est gardé chiffré pour votre compte sur ce poste ; le programme se reconnecte seul au démarrage."
+forget = "Oublier cette connexion"
+forgotten = "Connexion mémorisée retirée"
+connecting = "Connexion à {server}…"
+saved_invalid = "Le mot de passe mémorisé a été refusé : saisissez-le à nouveau."
 
 [accounts_page]
 title = "Comptes et droits"
