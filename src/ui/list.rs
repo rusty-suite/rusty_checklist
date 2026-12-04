@@ -154,6 +154,15 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
             let remote = app.current().is_some_and(|d| d.remote.is_some());
             if remote {
                 app.mode = DocMode::Fill;
+                // Ce qui est ouvert : un modèle (les réponses créeront une checklist de travail)
+                // ou une de ses checklists.
+                let (template, mine) = app.current().and_then(|d| d.remote.as_ref()).map(|r| (r.is_template, r.mine)).unwrap_or((false, false));
+                if template {
+                    ui.label(egui::RichText::new(lang.t("web.badge_template")).strong().color(tk::ACCENT_TEAL_TEXT));
+                    ui.label(egui::RichText::new(lang.t("remote.is_template")).color(tk::TEXT_SECONDARY));
+                } else if mine {
+                    ui.label(egui::RichText::new(lang.t("remote.is_mine")).strong().color(tk::ACCENT_RUST));
+                }
                 ui.label(egui::RichText::new(lang.t("remote.tab_note")).color(tk::ACCENT_TEAL_TEXT));
             } else {
                 let modes: Vec<String> = DocMode::ALL.iter().map(|m| lang.t(m.key())).collect();

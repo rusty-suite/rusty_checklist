@@ -8,6 +8,15 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.13.0] - 2026-12-04
+
+### Ajouté
+- Serveur : remplir un modèle crée une **checklist de travail sous son propre nom** (nom du modèle et date du jour), et la page **propose aussitôt de la renommer** pour la retrouver ; le modèle ne change pas.
+- Les checklists de travail indiquent **« Créée depuis le modèle … »** dans les listes (web et client) et sur leur page ; les badges « Modèle » et « En cours » restent affichés.
+- **Menu du clic droit** sur les listes (web et client) : ouvrir, ouvrir dans un nouvel onglet, exporter, renommer, se retirer du partage, supprimer, **selon les droits** du compte ; les actions sensibles ouvrent leur confirmation.
+- **Se retirer d'un partage** (liste partagée avec des personnes choisies) avec **double validation** (case « Je confirme » puis bouton) ; le partage reste restreint, il ne s'ouvre jamais à tout le dossier. Un accès donné par un groupe est signalé (il se retire par la personne qui a partagé).
+- Client lourd : à la première réponse dans un modèle, une fenêtre propose de nommer la checklist de travail ; l'onglet porte son nom, et l'en-tête dit si l'on remplit un **modèle** ou **sa checklist de travail**.
+
 ## [0.12.0] - 2026-12-03
 
 ### Ajouté

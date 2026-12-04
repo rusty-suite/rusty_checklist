@@ -189,6 +189,40 @@ impl Connection {
         self.get(&format!("/api/list?path={}", rusty_server::web::enc(path)))
     }
 
+    /// Renomme une liste (sa checklist de travail, ou une liste partagée qu'on gère).
+    pub fn rename(&self, path: &str, name: &str) -> Result<(), RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        self.agent
+            .post(&format!("{}/api/rename", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&[("path", path), ("name", name), ("csrf", &self.csrf)])
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        Ok(())
+    }
+
+    /// Se retirer d'une liste partagée (le serveur exige la confirmation explicite).
+    pub fn leave(&self, path: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/leave", &[("path", path), ("confirm", "1")])
+    }
+
+    /// Supprimer une liste (corbeille du serveur), selon les droits.
+    pub fn remove(&self, path: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/remove", &[("path", path)])
+    }
+
+    /// Formulaire envoyé comme par la page web (jeton anti-CSRF joint).
+    fn post_form(&self, route: &str, fields: &[(&str, &str)]) -> Result<(), RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let mut all: Vec<(&str, &str)> = fields.to_vec();
+        all.push(("csrf", &self.csrf));
+        self.agent
+            .post(&format!("{}{route}", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&all)
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        Ok(())
+    }
+
     /// Instruction de modification d'une case ou d'une note, avec la valeur vue avant.
     pub fn edit(&self, path: &str, line: usize, state: Option<&str>, note: Option<&str>, expect_state: Option<&str>, expect_note: Option<&str>) -> Result<EditReply, RemoteError> {
         let body = serde_json::json!({ "path": path, "line": line, "state": state, "note": note, "expect_state": expect_state, "expect_note": expect_note });
@@ -217,11 +251,26 @@ pub struct RemoteLink {
     pub version: u64,
     /// Changer les cases (liste partagée, sa liste, ou modèle dont la liste se crée).
     pub can_fill: bool,
+    /// Nom affiché (onglet) : celui de la checklist de travail, ou du modèle.
+    pub name: String,
+    /// Modèle : la première modification crée une checklist de travail à son nom.
+    pub is_template: bool,
+    /// Checklist de travail du compte (son espace personnel).
+    pub mine: bool,
 }
 
 impl RemoteLink {
     pub fn new(conn: Arc<Connection>, data: &ListData) -> Self {
-        Self { conn, path: data.path.clone(), synced: crate::markdown::parse(&data.text), version: data.version, can_fill: data.fill || data.copy }
+        Self {
+            conn,
+            path: data.path.clone(),
+            synced: crate::markdown::parse(&data.text),
+            version: data.version,
+            can_fill: data.fill || data.copy,
+            name: data.name.clone(),
+            is_template: data.copy && !data.fill && !data.mine && !data.shared,
+            mine: data.mine,
+        }
     }
 }
 
@@ -266,6 +315,8 @@ pub fn diff(synced: &crate::model::Document, doc: &crate::model::Document) -> Ve
 pub struct SyncResult {
     /// Chemin de la liste après l'envoi (sa liste, si un modèle vient d'être commencé).
     pub path: String,
+    /// Nom de la checklist de travail créée par cet envoi (modèle commencé).
+    pub moved_name: Option<String>,
     /// Valeurs acceptées par le serveur : (ligne, état, note).
     pub applied: Vec<(usize, String, String)>,
     /// Conflits : (ligne, état actuel, note actuelle, qui est passé avant).
@@ -276,12 +327,13 @@ pub struct SyncResult {
 
 /// Envoie les instructions dans l'ordre (appel bloquant, hors du fil de l'interface).
 pub fn sync(conn: &Connection, path: &str, ops: &[Op]) -> SyncResult {
-    let mut out = SyncResult { path: path.to_string(), applied: Vec::new(), conflicts: Vec::new(), error: None };
+    let mut out = SyncResult { path: path.to_string(), moved_name: None, applied: Vec::new(), conflicts: Vec::new(), error: None };
     for op in ops {
         match conn.edit(&out.path, op.line, op.state.as_deref(), op.note.as_deref(), op.expect_state.as_deref(), op.expect_note.as_deref()) {
             Ok(reply) => {
                 if let Some(moved) = reply.moved {
                     out.path = moved;
+                    out.moved_name = reply.moved_name.or(out.moved_name.take());
                 }
                 out.applied.push((reply.line, reply.state, reply.note));
             }

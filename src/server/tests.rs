@@ -12,6 +12,11 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use tower::ServiceExt;
 
+/// Nom par défaut d'une checklist de travail créée aujourd'hui depuis le modèle `template`.
+fn working(template: &str) -> String {
+    super::web::working_name(template, &chrono::Local::now().format("%Y-%m-%d").to_string())
+}
+
 struct Fixture {
     app: axum::Router,
     state: Arc<AppState>,
@@ -277,9 +282,10 @@ async fn templates_are_copied_never_changed() {
     assert_eq!((status, headers.get(header::LOCATION).unwrap().to_str().unwrap()), (StatusCode::SEE_OTHER, first.as_str()));
     let (_, _, tpl) = call(&f.app, get("/l/Clients/visite.md?view=template", &cookie)).await;
     assert!(tpl.contains("data-fill=\"false\"") && tpl.contains("web.back_to_my_list"), "{tpl}");
-    // L'accueil montre « Mes listes » sous le nom du modèle, jamais l'identifiant.
+    // L'accueil montre la checklist de travail sous son propre nom (modèle + date), avec le
+    // modèle d'origine en précision, jamais l'identifiant.
     let (_, _, home) = call(&f.app, get("/", &cookie)).await;
-    assert!(home.contains(&first) && home.contains("web.badge_mine") && home.contains("<strong>visite</strong>") && !home.contains(&format!(">{copy}<")), "{home}");
+    assert!(home.contains(&first) && home.contains("web.badge_mine") && home.contains(&format!("<strong>{}</strong>", working("visite"))) && home.contains("web.from_template") && !home.contains(&format!(">{copy}<")), "{home}");
     let (_, _, page) = call(&f.app, get(&first, &cookie)).await;
     assert!(page.contains("web.view_template") && page.contains("web.explain_my_list"));
 }
@@ -330,7 +336,7 @@ async fn inviting_turns_my_list_into_a_shared_one_and_never_changes_the_template
     // Alice la voit dans « Mes checklists », sous le nom du modèle, et la remplit.
     let (alice, acsrf) = login(&f.app, "alice").await;
     let (_, _, home) = call(&f.app, get("/", &alice)).await;
-    assert!(home.contains(&shared_url) && home.contains("<strong>visite</strong>") && home.contains("web.badge_shared"), "{home}");
+    assert!(home.contains(&shared_url) && home.contains(&format!("<strong>{}</strong>", working("visite"))) && home.contains("web.badge_shared"), "{home}");
     let rel = shared_url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
     let fill = format!(r#"{{"path":"{rel}","line":1,"state":"done","expect_state":"progress"}}"#);
     let (status, _, json) = call(&f.app, edit(&alice, Some(&acsrf), &fill)).await;
@@ -377,18 +383,25 @@ async fn filling_a_template_creates_the_copy_automatically() {
     let (cookie, csrf) = login(&f.app, "alice").await;
     let (_, _, page) = call(&f.app, get("/l/Clients/visite.md", &cookie)).await;
     assert!(page.contains("data-fill=\"true\" data-copy=\"true\""), "{page}");
+    // Le modèle prévoit la proposition de nommer la future checklist de travail.
+    assert!(page.contains("id=\"rename-new\""), "{page}");
     // Première modification d'un modèle : copie créée, modification enregistrée dedans.
     let body = r#"{"path":"Clients/visite.md","line":1,"state":"done"}"#;
     let (status, _, json) = call(&f.app, edit(&cookie, Some(&csrf), body)).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let copy = my_copy(&f, "alice", "Clients/visite.md");
     assert!(json.contains(&format!("\"moved\":\"~/{copy}\"")), "{json}");
+    // Nom proposé : le modèle et la date, distinct du modèle.
+    assert!(json.contains(&format!("\"moved_name\":\"{}\"", working("visite"))), "{json}");
     assert!(std::fs::read_to_string(f.root.join("Clients/visite.md")).unwrap().contains("- [ ] Accueil"), "original intact");
     assert!(std::fs::read_to_string(f.data.join("personal/u_alice").join(&copy)).unwrap().contains("- [Validé] Accueil"));
     // La suite va dans la copie (sauvegarde automatique), sans nouvelle copie.
     let next = format!(r#"{{"path":"~/{copy}","line":1,"note":"fait"}}"#);
     let (_, _, json) = call(&f.app, edit(&cookie, Some(&csrf), &next)).await;
     assert!(!json.contains("moved"), "{json}");
+    // La checklist de travail affiche son modèle d'origine et ne repropose pas de nom.
+    let (_, _, mine) = call(&f.app, get(&format!("/l/~/{copy}"), &cookie)).await;
+    assert!(mine.contains("class=\"muted from\"") && !mine.contains("id=\"rename-new\""), "{mine}");
     // Une seule copie dans l'espace personnel (plus l'index).
     let count = |d: &std::path::Path| std::fs::read_dir(d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".md")).count();
     assert_eq!(count(&f.data.join("personal/u_alice")), 1);
@@ -438,7 +451,7 @@ async fn a_shared_list_changes_who_it_is_shared_with() {
     let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
     let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
     let a = super::shares::Shares::load(&f.data).audience(&rel);
-    assert_eq!((a.owner.as_str(), a.accounts.clone(), a.name.as_str()), ("chef", vec!["bob".to_string()], "visite"), "compte inconnu ignoré");
+    assert_eq!((a.owner.as_str(), a.accounts.clone(), a.name.as_str()), ("chef", vec!["bob".to_string()], working("visite").as_str()), "compte inconnu ignoré");
     // Bob (aucun droit sur Clients) la voit dans ses checklists et la remplit.
     let (bob, bcsrf) = login(&f.app, "bob").await;
     assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::OK);
@@ -454,6 +467,43 @@ async fn a_shared_list_changes_who_it_is_shared_with() {
     assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::OK);
     let (_, _, page) = call(&f.app, get(&url, &chef)).await;
     assert!(page.contains("class=\"shared-with\"") && page.contains("web.view_template"), "{page}");
+}
+
+#[tokio::test]
+async fn right_click_menu_follows_rights_and_leaving_needs_confirmation() {
+    let f = fixture("leave");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    let fill = r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#;
+    call(&f.app, edit(&chef, Some(&ccsrf), fill)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let enc = rel.replace('/', "%2F");
+    // Bob, invité : son menu propose « se retirer », pas « supprimer » ni « renommer ».
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let (_, _, home) = call(&f.app, get("/", &bob)).await;
+    let menu = home.split("class=\"ctx-menu\"").nth(1).expect("menu du clic droit").split("</div>").next().unwrap().to_string();
+    assert!(menu.contains("#leave") && !menu.contains("#remove") && !menu.contains("#rename"), "{menu}");
+    // La propriétaire peut renommer et supprimer, pas se retirer.
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    let menu = home.split("class=\"ctx-menu\"").nth(1).unwrap().split("</div>").next().unwrap().to_string();
+    assert!(menu.contains("#rename") && menu.contains("#remove") && !menu.contains("#leave"), "{menu}");
+    // Page de la liste : la confirmation double (case requise).
+    let (_, _, page) = call(&f.app, get(&url, &bob)).await;
+    assert!(page.contains("id=\"leave\"") && page.contains("name=\"confirm\" value=\"1\" required"), "{page}");
+    // Sans la case cochée : refusé, Bob garde l'accès.
+    assert_eq!(call(&f.app, form("/api/leave", &bob, &format!("csrf={bcsrf}&path={enc}"))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::OK);
+    // La propriétaire ne « se retire » pas de sa propre liste.
+    assert_eq!(call(&f.app, form("/api/leave", &chef, &format!("csrf={ccsrf}&path={enc}&confirm=1"))).await.0, StatusCode::FORBIDDEN);
+    // Avec la confirmation : Bob n'y a plus accès ; le partage reste restreint (pas ouvert au dossier).
+    assert_eq!(call(&f.app, form("/api/leave", &bob, &format!("csrf={bcsrf}&path={enc}&confirm=1"))).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::FORBIDDEN);
+    let a = super::shares::Shares::load(&f.data).audience(&rel);
+    assert!(a.restricted() && a.accounts == vec!["chef".to_string()], "{a:?}");
+    let (alice, _) = login(&f.app, "alice").await;
+    assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -542,7 +592,7 @@ async fn heavy_client_api_follows_the_same_rights() {
     // Accueil : la copie dans « mes listes » sous le nom du modèle, la liste ouverte dans les récentes.
     let (_, _, json) = call(&f.app, get("/api/home", &alice)).await;
     let h: crate::protocol::Home = serde_json::from_str(&json).unwrap();
-    assert!(h.mine.iter().any(|e| e.path == format!("~/{copy}") && e.mine && e.name == "visite" && e.state == "progress"), "{h:?}");
+    assert!(h.mine.iter().any(|e| e.path == format!("~/{copy}") && e.mine && e.name == working("visite") && e.state == "progress" && !e.sub.is_empty()), "{h:?}");
     // Le dossier : le modèle apparaît comme « sa liste en cours », à l'adresse de sa copie.
     let (_, _, json) = call(&f.app, get("/api/browse?path=Clients", &alice)).await;
     let b: crate::protocol::Browse = serde_json::from_str(&json).unwrap();
@@ -594,7 +644,12 @@ fn heavy_client_talks_to_a_real_server() {
             other => panic!("{other:?}"),
         }
         let h = c.home().unwrap();
-        assert!(h.mine.iter().any(|e| e.path == mine && e.name == "tour"));
+        assert!(h.mine.iter().any(|e| e.path == mine && e.name == working("tour")));
+        // Le client renomme sa checklist de travail ; le modèle garde son nom.
+        c.rename(&mine, "Tour du matin").unwrap();
+        let h = c.home().unwrap();
+        assert!(h.mine.iter().any(|e| e.path == mine && e.name == "Tour du matin"), "{h:?}");
+        assert_eq!(c.list(&mine).unwrap().name, "Tour du matin");
         assert!(matches!(c.list("Autre/x.md"), Err(RemoteError::Forbidden | RemoteError::NotFound)));
     })();
     server.stop();

@@ -285,7 +285,7 @@
       pending.shift();
       save();
       retryDelay = 2000;
-      if (change.moved) moveTo(change.moved);
+      if (change.moved) moveTo(change.moved, change.moved_name);
       apply(change);
       addHistory(change);
       clearStatus();
@@ -337,8 +337,9 @@
     return "/l/" + p.split("/").map(function (s) { return s === "~" ? s : encodeURIComponent(s); }).join("/");
   }
 
-  // La copie personnelle vient d'être créée : la page la suit (adresse, bandeau, file, direct).
-  function moveTo(copy) {
+  // La copie personnelle vient d'être créée : la page la suit (adresse, bandeau, file, direct)
+  // et propose de nommer cette nouvelle checklist de travail.
+  function moveTo(copy, name) {
     try { localStorage.removeItem(storeKey()); } catch (e) { /* rien */ }
     path = copy;
     save();
@@ -356,7 +357,46 @@
       var f = head.querySelector('form[action="' + a + '"]');
       if (f) f.remove();
     });
+    askName(copy, name || "");
     listen();
+  }
+
+  // Nommer la checklist de travail tout juste créée (le nom proposé : modèle + date).
+  function askName(copy, name) {
+    var form = document.getElementById("rename-new");
+    if (!form) return;
+    var input = form.querySelector('input[name="name"]');
+    input.value = name;
+    form.hidden = false;
+    input.focus();
+    input.select();
+    var keep = form.querySelector("[data-keep]");
+    if (keep) keep.addEventListener("click", function () { form.hidden = true; });
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var wanted = input.value.trim();
+      if (!wanted) return;
+      var body = new URLSearchParams();
+      body.set("csrf", csrf);
+      body.set("path", copy);
+      body.set("name", wanted);
+      fetch("/api/rename", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() })
+        .then(function (r) {
+          if (!r.ok) throw new Error(String(r.status));
+          form.hidden = true;
+          var line = head.querySelector(".list-name strong");
+          if (!line) {
+            var p = document.createElement("p");
+            p.className = "list-name";
+            line = document.createElement("strong");
+            p.appendChild(line);
+            head.insertBefore(p, head.firstChild);
+          }
+          line.textContent = wanted;
+          document.title = wanted;
+        })
+        .catch(function () { saveState("unsaved"); });
+    });
   }
 
   // ── Historique en direct (listes partagées) ─────────────────────────────────
@@ -490,4 +530,43 @@
     };
   }
   listen();
+})();
+
+// Menu du clic droit sur les cartes de listes (actions selon les droits, préparées par le
+// serveur) ; ouverture d'une confirmation par l'adresse (#rename, #leave, #remove).
+(function () {
+  "use strict";
+  function closeMenus() {
+    document.querySelectorAll(".ctx-menu").forEach(function (m) { m.hidden = true; });
+  }
+  document.addEventListener("contextmenu", function (ev) {
+    var card = ev.target.closest ? ev.target.closest("a.card.entry") : null;
+    var menu = card ? card.nextElementSibling : null;
+    if (!menu || !menu.classList.contains("ctx-menu")) { closeMenus(); return; }
+    ev.preventDefault();
+    closeMenus();
+    menu.hidden = false;
+    var x = Math.min(ev.clientX, window.innerWidth - menu.offsetWidth - 8);
+    var y = Math.min(ev.clientY, window.innerHeight - menu.offsetHeight - 8);
+    menu.style.left = Math.max(8, x) + "px";
+    menu.style.top = Math.max(8, y) + "px";
+    var first = menu.querySelector("a");
+    if (first) first.focus();
+  });
+  document.addEventListener("click", function (ev) {
+    if (!ev.target.closest || !ev.target.closest(".ctx-menu")) closeMenus();
+  });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeMenus(); });
+  window.addEventListener("scroll", closeMenus, { passive: true });
+
+  var id = location.hash ? location.hash.slice(1) : "";
+  if (["rename", "leave", "remove"].indexOf(id) >= 0) {
+    var box = document.getElementById(id);
+    if (box && box.tagName === "DETAILS") {
+      box.open = true;
+      box.scrollIntoView({ block: "center" });
+      var input = box.querySelector("input:not([type=hidden])");
+      if (input) input.focus();
+    }
+  }
 })();

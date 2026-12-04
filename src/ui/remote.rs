@@ -20,6 +20,24 @@ enum Task {
     Loaded(Result<(Home, Browse), RemoteError>),
     Opened(Result<ListData, RemoteError>),
     Searched(Result<Search, RemoteError>),
+    /// Action d'un menu (renommer, se retirer, supprimer) : clé du message de réussite.
+    Acted(Result<(), RemoteError>, &'static str),
+}
+
+/// Action du menu du clic droit d'une liste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryAction {
+    Open,
+    Rename,
+    Leave,
+    Remove,
+}
+
+/// Fenêtre ouverte par le menu : renommer (nom saisi) ou confirmer (case « je confirme »).
+#[derive(Clone, Debug)]
+enum EntryDialog {
+    Rename { path: String, name: String },
+    Confirm { action: EntryAction, path: String, name: String, checked: bool },
 }
 
 /// État de la page (pas enregistré, sauf l'adresse et le compte dans les réglages).
@@ -40,6 +58,8 @@ pub struct RemoteUi {
     /// Recherche saisie et ses derniers résultats.
     search: String,
     results: Option<Search>,
+    /// Fenêtre du menu du clic droit en cours.
+    dialog: Option<EntryDialog>,
 }
 
 impl RemoteUi {
@@ -104,6 +124,83 @@ pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
 }
 
 /// Relève le résultat d'un appel réseau terminé.
+/// Renommage envoyé au serveur : (onglet, nom, résultat).
+pub type RenameResult = (u64, String, Result<(), RemoteError>);
+
+/// Checklist de travail tout juste créée depuis un modèle (onglet, nom en cours de saisie).
+pub struct RenamePrompt {
+    pub doc: u64,
+    pub name: String,
+}
+
+/// Fenêtre « Nommer votre checklist de travail » : le nom proposé (modèle + date) peut être
+/// gardé ou changé ; le nouveau nom part au serveur.
+pub fn rename_dialog(app: &mut App, ctx: &egui::Context) {
+    if let Some(rx) = &app.rename_rx {
+        if let Ok((doc, name, result)) = rx.try_recv() {
+            app.rename_rx = None;
+            match result {
+                Ok(()) => {
+                    if let Some(link) = app.docs.iter_mut().find(|d| d.id == doc).and_then(|d| d.remote.as_mut()) {
+                        link.name = name.clone();
+                    }
+                    app.toasts.push(Tone::Success, app.lang.t("remote.renamed"), name);
+                }
+                Err(e) => {
+                    app.toasts.push(Tone::Error, app.lang.t("remote.rename_failed"), error_text(&app.lang, &e));
+                }
+            }
+        }
+    }
+    let Some(prompt) = app.rename_prompt.as_mut() else { return };
+    let lang = app.lang.clone();
+    let mut open = true;
+    let mut choice: Option<bool> = None;
+    let mut enter = false;
+    ui_kit::dialog(
+        ctx,
+        "rename_working",
+        ui_kit::icons::phosphor::PENCIL_SIMPLE,
+        &lang.t("remote.rename_title"),
+        &mut open,
+        |ui| {
+            ui.label(Text::Body.rich(lang.t("remote.rename_text")).color(tk::TEXT_SECONDARY));
+            let r = ui.add(egui::TextEdit::singleline(&mut prompt.name).char_limit(120).desired_width(320.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                enter = true;
+            }
+        },
+        |ui| {
+            if ui_kit::button(ui, &lang.t("remote.rename_ok"), ButtonKind::Primary).clicked() {
+                choice = Some(true);
+            }
+            if ui_kit::button(ui, &lang.t("remote.rename_keep"), ButtonKind::Quiet).clicked() {
+                choice = Some(false);
+            }
+        },
+    );
+    if enter {
+        choice = Some(true);
+    }
+    if !open {
+        choice = Some(false);
+    }
+    let Some(rename) = choice else { return };
+    let Some(prompt) = app.rename_prompt.take() else { return };
+    let name = prompt.name.trim().to_string();
+    if !rename || name.is_empty() {
+        return;
+    }
+    let Some(link) = app.docs.iter().find(|d| d.id == prompt.doc).and_then(|d| d.remote.as_ref()) else { return };
+    let (conn, path, doc) = (link.conn.clone(), link.path.clone(), prompt.doc);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = conn.rename(&path, &name);
+        let _ = tx.send((doc, name, r));
+    });
+    app.rename_rx = Some(rx);
+}
+
 pub fn poll(app: &mut App, ctx: &egui::Context) {
     let Some(rx) = &app.remote_ui.task else { return };
     let Ok(task) = rx.try_recv() else { return };
@@ -143,6 +240,13 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 app.remote_ui.browse = browse;
             }
             Err(RemoteError::Session) => disconnect(app, Some(lang.t("remote.err_session"))),
+            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+        },
+        Task::Acted(result, done) => match result {
+            Ok(()) => {
+                app.toasts.push(Tone::Success, lang.t(done), String::new());
+                app.remote_ui.reload(ctx);
+            }
             Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
         },
         Task::Searched(result) => match result {
@@ -304,6 +408,7 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut open: Option<String> = None;
     let mut go: Option<String> = None;
+    let mut act: Option<(EntryAction, RemoteEntry)> = None;
     // Recherche : mots, fautes de frappe tolérées (calculée par le serveur, selon les droits).
     ui.add_space(tk::SPACE_2);
     let mut do_search = false;
@@ -331,8 +436,8 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(Text::Caption.rich(lang.t("web.search_count").replace("{n}", &res.entries.len().to_string())).color(tk::TEXT_SECONDARY));
             }
             for e in &res.entries {
-                if entry_row(ui, &lang, e) {
-                    open = Some(e.path.clone());
+                if let Some(a) = entry_row(ui, &lang, e) {
+                    act = Some((a, e.clone()));
                 }
             }
         });
@@ -346,8 +451,8 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             ui.label(Text::Body.rich(lang.t("web.no_mine")).color(tk::TEXT_MUTED));
         }
         for e in &home.mine {
-            if entry_row(ui, &lang, e) {
-                open = Some(e.path.clone());
+            if let Some(a) = entry_row(ui, &lang, e) {
+                act = Some((a, e.clone()));
             }
         }
     });
@@ -361,8 +466,8 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.label(Text::LabelStrong.rich(lang.t(key)).color(tk::TEXT_PRIMARY));
                 for e in list {
-                    if entry_row(ui, &lang, e) {
-                        open = Some(e.path.clone());
+                    if let Some(a) = entry_row(ui, &lang, e) {
+                        act = Some((a, e.clone()));
                     }
                 }
                 ui.add_space(tk::SPACE_1);
@@ -399,22 +504,30 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
                 if r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     go = Some(e.path.clone());
                 }
-            } else if entry_row(ui, &lang, &e) {
-                open = Some(e.path.clone());
+            } else if let Some(a) = entry_row(ui, &lang, &e) {
+                act = Some((a, e.clone()));
             }
         }
     });
     let ctx = ui.ctx().clone();
+    match act {
+        Some((EntryAction::Open, e)) => open = Some(e.path),
+        Some((EntryAction::Rename, e)) => app.remote_ui.dialog = Some(EntryDialog::Rename { path: e.path, name: e.name }),
+        Some((a, e)) => app.remote_ui.dialog = Some(EntryDialog::Confirm { action: a, path: e.path, name: e.name, checked: false }),
+        None => {}
+    }
     if let Some(p) = go {
         app.remote_ui.navigate(&ctx, p);
     }
     if let Some(p) = open {
         app.remote_ui.open(&ctx, p);
     }
+    entry_dialog(app, &ctx);
 }
 
-/// Rangée d'une checklist (nom, état, progression) ; `true` si on clique dessus.
-fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> bool {
+/// Rangée d'une checklist (nom, état, progression) : clic pour l'ouvrir, clic droit pour
+/// le menu des actions permises.
+fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> Option<EntryAction> {
     let (badge, color, icon) = match e.state.as_str() {
         "progress" => ("web.badge_mine", tk::ACCENT_RUST, ui_kit::icons::phosphor::LIST_CHECKS),
         "shared" => ("web.badge_shared", tk::SUCCESS, ui_kit::icons::phosphor::USERS),
@@ -432,5 +545,102 @@ fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> bo
         }
         name
     });
-    r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    let resp = r.inner.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut action = resp.clicked().then_some(EntryAction::Open);
+    let menu = |ui: &mut egui::Ui, action: &mut Option<EntryAction>| {
+        let mut item = |ui: &mut egui::Ui, key: &str, a: EntryAction| {
+            if ui.button(lang.t(key)).clicked() {
+                *action = Some(a);
+                ui.close_menu();
+            }
+        };
+        item(ui, "web.menu_open", EntryAction::Open);
+        if e.can_rename {
+            item(ui, "web.rename", EntryAction::Rename);
+        }
+        if e.can_leave {
+            item(ui, "web.leave", EntryAction::Leave);
+        }
+        if e.can_remove {
+            item(ui, "web.remove", EntryAction::Remove);
+        }
+    };
+    resp.context_menu(|ui| menu(ui, &mut action));
+    action
+}
+
+/// Fenêtres du menu : renommer, ou confirmer (double validation : case puis bouton).
+fn entry_dialog(app: &mut App, ctx: &egui::Context) {
+    let Some(dialog) = app.remote_ui.dialog.as_mut() else { return };
+    let lang = app.lang.clone();
+    let mut open = true;
+    let mut go = false;
+    let mut cancel = false;
+    let (title, icon) = match dialog {
+        EntryDialog::Rename { .. } => (lang.t("web.rename"), ui_kit::icons::phosphor::PENCIL_SIMPLE),
+        EntryDialog::Confirm { action: EntryAction::Leave, .. } => (lang.t("web.leave"), ui_kit::icons::phosphor::SIGN_OUT),
+        EntryDialog::Confirm { .. } => (lang.t("web.remove"), ui_kit::icons::phosphor::TRASH),
+    };
+    let mut enter = false;
+    // Bouton principal : calculé avant la fenêtre (le contenu modifie la saisie).
+    let ready = match &*dialog {
+        EntryDialog::Rename { name, .. } => !name.trim().is_empty(),
+        EntryDialog::Confirm { checked, .. } => *checked,
+    };
+    let (label, kind) = match &*dialog {
+        EntryDialog::Rename { .. } => (lang.t("web.rename_save"), ButtonKind::Primary),
+        EntryDialog::Confirm { action: EntryAction::Leave, .. } => (lang.t("web.leave_confirm"), ButtonKind::Destructive),
+        EntryDialog::Confirm { .. } => (lang.t("web.remove_confirm"), ButtonKind::Destructive),
+    };
+    ui_kit::dialog(
+        ctx,
+        "remote_entry_dialog",
+        icon,
+        &title,
+        &mut open,
+        |ui| match dialog {
+            EntryDialog::Rename { name, .. } => {
+                let r = ui.add(egui::TextEdit::singleline(name).char_limit(120).desired_width(320.0));
+                enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            }
+            EntryDialog::Confirm { action, name, checked, .. } => {
+                let warn = if *action == EntryAction::Leave { "web.leave_warning" } else { "web.remove_mine" };
+                ui.label(Text::BodyStrong.rich(name.as_str()).color(tk::TEXT_PRIMARY));
+                ui.label(Text::Body.rich(lang.t(warn)).color(tk::TEXT_SECONDARY));
+                ui.checkbox(checked, lang.t("web.leave_check"));
+            }
+        },
+        |ui| {
+            if ui_kit::button_enabled(ui, ready, &label, kind).clicked() {
+                go = true;
+            }
+            if ui_kit::button(ui, &lang.t("confirm.cancel"), ButtonKind::Quiet).clicked() {
+                cancel = true;
+            }
+        },
+    );
+    if enter && matches!(dialog, EntryDialog::Rename { name, .. } if !name.trim().is_empty()) {
+        go = true;
+    }
+    if !open || cancel {
+        app.remote_ui.dialog = None;
+        return;
+    }
+    if !go {
+        return;
+    }
+    let Some(dialog) = app.remote_ui.dialog.take() else { return };
+    let Some(conn) = app.remote_ui.conn.clone() else { return };
+    match dialog {
+        EntryDialog::Rename { path, name } => {
+            let name = name.trim().to_string();
+            app.remote_ui.run(ctx, move || Task::Acted(conn.rename(&path, &name), "remote.renamed"));
+        }
+        EntryDialog::Confirm { action: EntryAction::Leave, path, .. } => {
+            app.remote_ui.run(ctx, move || Task::Acted(conn.leave(&path), "remote.left"));
+        }
+        EntryDialog::Confirm { path, .. } => {
+            app.remote_ui.run(ctx, move || Task::Acted(conn.remove(&path), "remote.removed"));
+        }
+    }
 }

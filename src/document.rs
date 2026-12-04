@@ -147,8 +147,12 @@ impl OpenDoc {
         Self { path: PathBuf::from(label), doc, mtime: None, dirty_since: None, id: next_id(), remote: Some(link) }
     }
 
-    /// Nom affiché : titre de la checklist, sinon nom du fichier.
+    /// Nom affiché : liste d'un serveur, son nom (celui de la checklist de travail, distinct
+    /// du modèle) ; sinon titre de la checklist, sinon nom du fichier.
     pub fn name(&self) -> String {
+        if let Some(r) = self.remote.as_ref().filter(|r| !r.name.is_empty()) {
+            return r.name.clone();
+        }
         self.doc.title().map(str::to_string).unwrap_or_else(|| self.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default())
     }
 
