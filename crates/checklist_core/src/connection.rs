@@ -128,6 +128,8 @@ pub struct Connection {
     pub base: String,
     pub fingerprint: String,
     pub user: String,
+    /// Compte administrateur (page Administration du client).
+    pub admin: bool,
     agent: ureq::Agent,
     cookie: String,
     csrf: String,
@@ -174,7 +176,7 @@ pub fn connect(base: &str, fingerprint: &str, user: &str, password: &str) -> Res
     };
     let cookie = resp.header("set-cookie").and_then(|c| c.split(';').next()).map(str::to_string).ok_or(RemoteError::Login)?;
     let info: SessionInfo = a.get(&format!("{base}/api/session")).set("Cookie", &cookie).call().map_err(|e| call_error(e, &seen, fingerprint))?.into_json().map_err(|e| RemoteError::Network(e.to_string()))?;
-    Ok(Connection { base: base.to_string(), fingerprint: fingerprint.to_string(), user: info.user, agent: a, cookie, csrf: info.csrf })
+    Ok(Connection { base: base.to_string(), fingerprint: fingerprint.to_string(), user: info.user, admin: info.admin, agent: a, cookie, csrf: info.csrf })
 }
 
 impl Connection {
@@ -230,6 +232,25 @@ impl Connection {
     /// Supprimer une liste (corbeille du serveur), selon les droits.
     pub fn remove(&self, path: &str) -> Result<(), RemoteError> {
         self.post_form("/api/remove", &[("path", path)])
+    }
+
+    /// Administration : comptes, groupes, droits, dossiers (compte administrateur).
+    pub fn admin_view(&self) -> Result<crate::protocol::AdminView, RemoteError> {
+        self.get("/api/admin")
+    }
+
+    /// Applique une opération d'administration ; renvoie la réponse du serveur (vue à jour
+    /// ou code d'erreur).
+    pub fn admin(&self, op: &crate::protocol::AdminOp) -> Result<crate::protocol::AdminReply, RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        self.agent
+            .post(&format!("{}/api/admin", self.base))
+            .set("Cookie", &self.cookie)
+            .set("X-CSRF", &self.csrf)
+            .send_json(op)
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?
+            .into_json()
+            .map_err(|e| RemoteError::Network(e.to_string()))
     }
 
     /// Formulaire envoyé comme par la page web (jeton anti-CSRF joint).

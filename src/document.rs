@@ -46,7 +46,7 @@ pub enum SaveOutcome {
 }
 
 // Écriture sûre et motifs d'échec : dans la bibliothèque commune.
-pub use checklist_core::fsio::{with_extension, write_atomic, SaveFailure};
+pub use checklist_core::fsio::{with_extension, write_atomic};
 
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -124,6 +124,7 @@ impl OpenDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use checklist_core::fsio::SaveFailure;
 
     #[test]
     fn failures_are_named() {
