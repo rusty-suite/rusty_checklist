@@ -1,5 +1,5 @@
 //! Page « Administration » : gérer le serveur connecté depuis le client, avec un compte
-//! administrateur — comptes (création, mot de passe, administrateur, suppression), groupes
+//! administrateur — comptes (création, renommage, mot de passe, administrateur, suppression), groupes
 //! (création, renommage, membres, suppression), droits par dossier des comptes et des
 //! groupes, et nouveaux dossiers dans l'arborescence partagée.
 //!
@@ -161,6 +161,14 @@ fn accounts(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: 
                 });
             });
             ui.horizontal(|ui| {
+                // Renommer : droits, groupes, listes partagées et espace personnel suivent.
+                let new = a.renames.entry(format!("a:{}", acc.name)).or_default();
+                ui.add(egui::TextEdit::singleline(new).desired_width(160.0).char_limit(64).hint_text(lang.t("admin.new_name")));
+                if ui_kit::button(ui, &lang.t("admin.rename"), ButtonKind::Secondary).clicked() && !new.trim().is_empty() {
+                    *op = Some(AdminOp::RenameAccount { name: acc.name.clone(), new_name: std::mem::take(new).trim().to_string() });
+                }
+            });
+            ui.horizontal(|ui| {
                 let pw = a.passwords.entry(acc.name.clone()).or_default();
                 ui_kit::password_field(ui, pw, None, Some(&lang.t("admin.new_password")));
                 if ui_kit::button(ui, &lang.t("admin.change_password"), ButtonKind::Secondary).clicked() && !pw.is_empty() {
@@ -213,7 +221,7 @@ fn groups(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: &A
                 ui.label(Text::Caption.rich(lang.t("admin.members").replace("{n}", &members.to_string())).color(tk::TEXT_MUTED));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     delete_button(ui, lang, a, &format!("g:{}", g.name), || AdminOp::DeleteGroup { name: g.name.clone() }, op);
-                    let new = a.renames.entry(g.name.clone()).or_default();
+                    let new = a.renames.entry(format!("g:{}", g.name)).or_default();
                     if ui_kit::button(ui, &lang.t("admin.rename"), ButtonKind::Secondary).clicked() && !new.trim().is_empty() {
                         *op = Some(AdminOp::RenameGroup { name: g.name.clone(), new_name: std::mem::take(new).trim().to_string() });
                     }
