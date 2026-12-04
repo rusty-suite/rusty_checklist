@@ -45,6 +45,8 @@ renamed = "Checklist renamed"
 rename_failed = "Renaming failed"
 is_template = "your answers will create your own working checklist, the template does not change."
 is_mine = "My working checklist"
+left = "You left the share"
+removed = "List deleted"
 
 [accounts_page]
 title = "Accounts and rights"
@@ -373,6 +375,13 @@ from_template = "From the template \"{name}\""
 rename_new_title = "Your working checklist was created"
 rename_new_text = "The template does not change. Give your checklist a name to find it easily among your lists:"
 rename_new_keep = "Keep this name"
+menu_open = "Open"
+menu_new_tab = "Open in a new tab"
+leave = "Leave this share"
+leave_via_group = "You have access through a group: ask the person who shared the list to remove the group."
+leave_warning = "You will no longer see this list or be able to fill it in. Only the person who shared it can invite you again."
+leave_check = "I confirm"
+leave_confirm = "Leave the share"
 
 [tabs]
 add = "New tab"

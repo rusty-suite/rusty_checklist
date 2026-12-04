@@ -200,6 +200,29 @@ impl Connection {
         Ok(())
     }
 
+    /// Se retirer d'une liste partagée (le serveur exige la confirmation explicite).
+    pub fn leave(&self, path: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/leave", &[("path", path), ("confirm", "1")])
+    }
+
+    /// Supprimer une liste (corbeille du serveur), selon les droits.
+    pub fn remove(&self, path: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/remove", &[("path", path)])
+    }
+
+    /// Formulaire envoyé comme par la page web (jeton anti-CSRF joint).
+    fn post_form(&self, route: &str, fields: &[(&str, &str)]) -> Result<(), RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let mut all: Vec<(&str, &str)> = fields.to_vec();
+        all.push(("csrf", &self.csrf));
+        self.agent
+            .post(&format!("{}{route}", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&all)
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        Ok(())
+    }
+
     /// Instruction de modification d'une case ou d'une note, avec la valeur vue avant.
     pub fn edit(&self, path: &str, line: usize, state: Option<&str>, note: Option<&str>, expect_state: Option<&str>, expect_note: Option<&str>) -> Result<EditReply, RemoteError> {
         let body = serde_json::json!({ "path": path, "line": line, "state": state, "note": note, "expect_state": expect_state, "expect_note": expect_note });

@@ -45,6 +45,8 @@ renamed = "Checklist renommée"
 rename_failed = "Le renommage a échoué"
 is_template = "vos réponses créeront votre propre checklist de travail, le modèle ne change pas."
 is_mine = "Ma checklist de travail"
+left = "Vous vous êtes retiré du partage"
+removed = "Liste supprimée"
 
 [accounts_page]
 title = "Comptes et droits"
@@ -373,6 +375,13 @@ from_template = "Créée depuis le modèle « {name} »"
 rename_new_title = "Votre checklist de travail a été créée"
 rename_new_text = "Le modèle ne change pas. Donnez un nom à votre checklist pour la retrouver facilement parmi vos listes :"
 rename_new_keep = "Garder ce nom"
+menu_open = "Ouvrir"
+menu_new_tab = "Ouvrir dans un nouvel onglet"
+leave = "Me retirer de ce partage"
+leave_via_group = "Vous y avez accès par un groupe : demandez à la personne qui a partagé la liste de retirer le groupe."
+leave_warning = "Vous ne verrez plus cette liste et ne pourrez plus la remplir. Seule la personne qui l'a partagée pourra vous inviter à nouveau."
+leave_check = "Je confirme"
+leave_confirm = "Me retirer du partage"
 
 [tabs]
 add = "Nouvel onglet"

@@ -45,6 +45,8 @@ renamed = "Checkliste umbenannt"
 rename_failed = "Umbenennen fehlgeschlagen"
 is_template = "Ihre Antworten erstellen Ihre eigene Arbeits-Checkliste, die Vorlage bleibt unverändert."
 is_mine = "Meine Arbeits-Checkliste"
+left = "Sie haben die Freigabe verlassen"
+removed = "Liste gelöscht"
 
 [accounts_page]
 title = "Konten und Rechte"
@@ -373,6 +375,13 @@ from_template = "Erstellt aus der Vorlage „{name}“"
 rename_new_title = "Ihre Arbeits-Checkliste wurde erstellt"
 rename_new_text = "Die Vorlage bleibt unverändert. Geben Sie Ihrer Checkliste einen Namen, um sie unter Ihren Listen leicht zu finden:"
 rename_new_keep = "Diesen Namen behalten"
+menu_open = "Öffnen"
+menu_new_tab = "In neuem Tab öffnen"
+leave = "Diese Freigabe verlassen"
+leave_via_group = "Sie haben über eine Gruppe Zugriff: Bitten Sie die Person, die die Liste freigegeben hat, die Gruppe zu entfernen."
+leave_warning = "Sie sehen diese Liste nicht mehr und können sie nicht mehr ausfüllen. Nur die Person, die sie freigegeben hat, kann Sie erneut einladen."
+leave_check = "Ich bestätige"
+leave_confirm = "Freigabe verlassen"
 
 [tabs]
 add = "Neuer Tab"

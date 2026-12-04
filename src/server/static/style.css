@@ -166,3 +166,13 @@ details.export[open] > summary { margin-right: 6px; }
 form.rename-new { margin-top: .8rem; padding: .8rem 1rem; border-left: 3px solid var(--accent, #b7410e); }
 form.rename-new input[name="name"] { min-width: 16rem; max-width: 100%; }
 p.from { margin: .1rem 0 .3rem; }
+
+/* Menu du clic droit d'une carte de liste. */
+.ctx-menu { position: fixed; z-index: 50; min-width: 220px; display: flex; flex-direction: column; padding: 6px;
+  background: var(--raised); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.ctx-menu[hidden] { display: none; }
+.ctx-menu a, .ctx-menu span { padding: 7px 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.ctx-menu a:hover, .ctx-menu a:focus { background: var(--bg); outline: none; }
+.ctx-menu a.danger { color: #ef4444; }
+.ctx-menu .disabled { opacity: .5; cursor: not-allowed; }
+label.confirm { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
