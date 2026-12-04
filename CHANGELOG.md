@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.14.1] - 2026-12-04
+
 ### Corrigé
 - Lignes à choix écrites en oui / non (`(Oui)`, `(Non)`, `(x)`, `(Yes)`, `(Ja)`…) : lues comme des cases à choix cochables (OK / Pas OK / vide) au lieu de texte.
 
