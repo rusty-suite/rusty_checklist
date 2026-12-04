@@ -45,9 +45,10 @@ pub struct Settings {
     /// Format du papier, orientation, marges (vues papier et export PDF).
     #[serde(default)]
     pub page: crate::layout::PageSetup,
-    /// Mode serveur (vue web).
-    #[serde(default)]
-    pub server: crate::server::ServerSettings,
+    /// Réglages de l'ancien serveur intégré (versions ≤ 0.13), gardés tels quels : le
+    /// programme `rusty_checklist_server` les reprend au premier démarrage. Jamais lus ici.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<toml::Value>,
     /// Révision des réglages d'affichage : permet de changer une valeur par défaut une fois
     /// pour les réglages déjà enregistrés (voir `App::migrate_settings`).
     #[serde(default)]
@@ -60,6 +61,18 @@ pub struct Settings {
     pub last_server: String,
     #[serde(default)]
     pub last_user: String,
+    /// Connexions mémorisées (« Rester connecté »), par serveur (hôte:port) : compte et mot
+    /// de passe chiffré pour ce compte sur ce poste (`rusty_core::secret`), jamais en clair.
+    #[serde(default)]
+    pub saved_logins: std::collections::BTreeMap<String, SavedLogin>,
+}
+
+/// Connexion mémorisée à un serveur.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct SavedLogin {
+    pub user: String,
+    /// Mot de passe chiffré (`rusty_core::secret::protect`).
+    pub secret: String,
 }
 
 /// Révision actuelle des réglages d'affichage (1 : vue « Pages » par défaut).
@@ -93,21 +106,20 @@ pub enum Section {
     Lists,
     Templates,
     Recent,
-    Server,
     /// Client : listes d'un serveur distant.
     Remote,
-    /// Comptes, groupes et droits du serveur (à part de la page Serveur).
-    Accounts,
+    /// Administration du serveur connecté (comptes, groupes, droits, dossiers) : visible
+    /// seulement pour un compte administrateur.
+    Admin,
 }
 
 /// Sections du menu : (section, clé de langue, icône).
-pub const SECTIONS: [(Section, &str, &str); 6] = [
+pub const SECTIONS: [(Section, &str, &str); 5] = [
     (Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS),
     (Section::Templates, "nav.templates", ui_kit::icons::phosphor::CLIPBOARD_TEXT),
     (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE),
     (Section::Remote, "nav.remote", ui_kit::icons::phosphor::CLOUD),
-    (Section::Server, "nav.server", ui_kit::icons::phosphor::GLOBE_HEMISPHERE_WEST),
-    (Section::Accounts, "nav.accounts", ui_kit::icons::phosphor::USERS_THREE),
+    (Section::Admin, "nav.admin", ui_kit::icons::phosphor::USERS_THREE),
 ];
 
 /// Question en attente.
@@ -151,10 +163,8 @@ pub struct App {
     templates_rx: Option<Receiver<Result<usize, String>>>,
     /// Page des modèles : toutes les langues, ou seulement celle de l'interface.
     pub templates_all_languages: bool,
-    /// Serveur en marche (vue web), comptes partagés avec lui, saisies de la page.
-    pub server: Option<crate::server::Server>,
-    pub accounts: std::sync::Arc<std::sync::RwLock<crate::server::accounts::Accounts>>,
-    pub server_form: crate::ui::server::ServerForm,
+    /// Page Administration (serveur connecté, compte administrateur).
+    pub admin_ui: crate::ui::admin::AdminUi,
     /// Client : connexion à un serveur et listes distantes.
     pub remote_ui: crate::ui::remote::RemoteUi,
     /// Checklist de travail tout juste créée depuis un modèle : nom proposé, à confirmer.
@@ -165,8 +175,8 @@ pub struct App {
     syncs: Vec<(u64, Receiver<crate::remote::SyncResult>)>,
     fetches: Vec<(u64, Receiver<Result<crate::protocol::ListData, crate::remote::RemoteError>>)>,
     last_refresh: f64,
-    /// Recherche des serveurs du réseau (page « Serveur »).
-    pub discovery: crate::server::discovery::Discovery,
+    /// Recherche des serveurs du réseau (page « Serveurs »).
+    pub discovery: crate::discovery::Discovery,
     /// Remplir les cases, éditer les lignes, ou écrire le Markdown.
     pub mode: DocMode,
     pub edit_state: crate::ui::editor::EditState,
@@ -182,7 +192,6 @@ impl App {
         args_rx: Receiver<Vec<String>>,
         rolled_back: Option<String>,
         args: Vec<String>,
-        primary: bool,
     ) -> Self {
         ui_kit::install(&cc.egui_ctx);
         let tr = lang.clone();
@@ -218,9 +227,7 @@ impl App {
             templates: Vec::new(),
             templates_rx: None,
             templates_all_languages: false,
-            server: None,
-            accounts: Default::default(),
-            server_form: Default::default(),
+            admin_ui: Default::default(),
             discovery: Default::default(),
             mode: DocMode::Fill,
             remote_ui: Default::default(),
@@ -232,13 +239,7 @@ impl App {
             edit_state: Default::default(),
         };
         app.migrate_settings();
-        app.accounts = std::sync::Arc::new(std::sync::RwLock::new(crate::server::accounts::Accounts::load(&app.work_dir)));
         app.templates = crate::templates::load(&app.work_dir);
-        // Serveur démarré à l'ouverture : seulement par la fenêtre principale (une fenêtre
-        // supplémentaire voudrait le même port).
-        if primary && app.settings.server.auto_start {
-            app.start_server();
-        }
         if let Some(v) = rolled_back {
             let text = app.lang.tf("kit.update_restored_text", &[("version", &v)]);
             app.toasts.push(Tone::Warning, app.lang.t("kit.update_restored"), text);
@@ -537,39 +538,6 @@ impl App {
     }
 
     /// Démarre la vue web (dossier des listes, comptes, HTTPS).
-    pub fn start_server(&mut self) {
-        if self.server.is_some() {
-            return;
-        }
-        // Nom saisi librement (tirets compris) : mis en forme DNS seulement au démarrage.
-        let name = rusty_server::net::dns_label(&self.settings.server.machine_name);
-        if name != self.settings.server.machine_name {
-            self.settings.server.machine_name = if name.is_empty() { crate::server::ServerSettings::default().machine_name } else { name };
-            self.save_settings();
-        }
-        let lang = self.lang.clone();
-        let texts: crate::server::web::Texts = std::sync::Arc::new(move |k: &str| lang.t(k));
-        match crate::server::Server::start(&self.settings.server, &self.work_dir, self.accounts.clone(), texts) {
-            Ok(s) => {
-                self.toasts.push(Tone::Success, self.lang.t("server.started"), s.info.urls.first().cloned().unwrap_or_default());
-                self.server = Some(s);
-            }
-            Err(e) => {
-                let text = match e.as_str() {
-                    "root" => self.lang.t("server.error_root"),
-                    other => other.to_string(),
-                };
-                self.toasts.push(Tone::Error, self.lang.t("server.error"), text);
-            }
-        }
-    }
-
-    pub fn stop_server(&mut self) {
-        if let Some(s) = self.server.take() {
-            s.stop();
-        }
-    }
-
     /// Nouvelle checklist depuis un modèle : copie nommée par l'utilisateur, puis ouverte.
     /// Le modèle lui-même n'est jamais modifié.
     pub fn create_from_template(&mut self, id: &str, lang: &str) {
@@ -872,7 +840,6 @@ impl eframe::App for App {
         for d in self.docs.iter_mut().filter(|d| d.is_dirty()) {
             let _ = d.save(false);
         }
-        self.stop_server();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -887,8 +854,14 @@ impl eframe::App for App {
 
         // Fichiers déposés sur la fenêtre.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        for f in dropped {
-            self.open(&f);
+        // Page « Serveurs » connectée : les fichiers Markdown partent dans le dossier affiché
+        // (nouveaux modèles) ; ailleurs, ils s'ouvrent ici.
+        if self.section == Section::Remote && self.remote_ui.conn.is_some() && dropped.iter().any(|f| crate::ui::remote::is_markdown(f)) {
+            self.remote_ui.upload(ctx, dropped);
+        } else {
+            for f in dropped {
+                self.open(&f);
+            }
         }
 
         // ── Châssis : barre d'état, menu latéral, barre d'outils ─────────────────
@@ -896,15 +869,21 @@ impl eframe::App for App {
         let update_version = self.update.as_ref().map(|r| r.version.clone());
         let mut action = ui_kit::status_bar(ctx, &ui_kit::StatusInfo { online: self.online, languages: &languages, update: update_version.as_deref(), version: VERSION });
         let info = self.app_info();
-        let labels: Vec<String> = SECTIONS.iter().map(|(_, key, _)| self.lang.t(key)).collect();
-        let items: Vec<ui_kit::SidebarItem> = SECTIONS.iter().zip(&labels).map(|((_, _, icon), label)| ui_kit::SidebarItem { icon, label }).collect();
-        let mut selected = SECTIONS.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
+        // Administration : seulement connecté à un serveur avec un compte administrateur.
+        let is_admin = self.remote_ui.conn.as_ref().is_some_and(|c| c.admin);
+        if self.section == Section::Admin && !is_admin {
+            self.section = Section::Remote;
+        }
+        let sections: Vec<&(Section, &str, &str)> = SECTIONS.iter().filter(|(s, _, _)| *s != Section::Admin || is_admin).collect();
+        let labels: Vec<String> = sections.iter().map(|(_, key, _)| self.lang.t(key)).collect();
+        let items: Vec<ui_kit::SidebarItem> = sections.iter().zip(&labels).map(|((_, _, icon), label)| ui_kit::SidebarItem { icon, label }).collect();
+        let mut selected = sections.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
         let collapsed_before = self.settings.common.sidebar_collapsed;
         let a = ui_kit::sidebar(ctx, &mut self.logo, &info, &items, &mut selected, &mut self.settings.common.sidebar_collapsed);
         if a != ui_kit::ChromeAction::None {
             action = a;
         }
-        self.section = SECTIONS[selected.min(SECTIONS.len() - 1)].0;
+        self.section = sections[selected.min(sections.len() - 1)].0;
         if self.settings.common.sidebar_collapsed != collapsed_before {
             self.save_settings();
         }
@@ -930,14 +909,14 @@ impl eframe::App for App {
             Section::Lists => crate::ui::list::show(self, ctx, now),
             Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
             Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
-            Section::Server => ui_kit::content(ctx, true, |ui| crate::ui::server::show(self, ui)),
             Section::Remote => ui_kit::content(ctx, true, |ui| crate::ui::remote::show(self, ui)),
-            Section::Accounts => ui_kit::content(ctx, true, |ui| crate::ui::server::accounts_page(self, ui)),
+            Section::Admin => ui_kit::content(ctx, true, |ui| crate::ui::admin::show(self, ui)),
         }
 
         crate::ui::confirm(self, ctx);
         crate::ui::remote::rename_dialog(self, ctx);
         self.kit_windows(ctx);
+        crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
         // Enregistrement automatique à venir : un redessin le déclenche à temps.

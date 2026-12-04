@@ -1,6 +1,12 @@
+[workspace]
+members = [".", "crates/checklist_core"]
+
+[workspace.package]
+version = "0.14.0"
+
 [package]
 name = "rusty_checklist"
-version = "0.13.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty Checklist : créer, remplir et partager des checklists Markdown (statuts, notes, champs, rapports)"
@@ -12,19 +18,15 @@ name = "rusty_checklist"
 path = "src/main.rs"
 
 [dependencies]
+# Bibliothèque commune au client et au serveur (voir crates/checklist_core)
+checklist_core = { path = "crates/checklist_core" }
 eframe = { version = "0.31", features = ["default"] }
 egui = "0.31"
 # Charte Rusty Suite : thème, composants, logo, langues, mise à jour (version épinglée)
-rusty_ui = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.10.1" }
-rusty_core = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.10.1" }
-# Mode serveur : socle commun (HTTPS, comptes, sessions, mDNS, sécurité web) et serveur HTTP.
-rusty_server = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.10.1" }
-axum = "0.8"
-axum-server = { version = "0.7", features = ["tls-rustls"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-serde_json = "1"
+rusty_ui = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.14.0" }
+rusty_core = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.14.0" }
+# Recherche des serveurs du réseau (mDNS) et ancien mode service reconnu : socle serveur du kit.
+rusty_server = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.14.0" }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
@@ -32,7 +34,6 @@ rfd = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Modèles d'exemple relus depuis le dépôt (même client HTTP que le kit).
 ureq = { version = "2", features = ["json"] }
-sha2 = "0.10"
 # Export PDF : lecture des polices intégrées et compression des flux.
 ttf-parser = "0.25"
 miniz_oxide = "0.8"
@@ -47,7 +48,3 @@ opt-level = 3
 lto = true
 strip = true
 codegen-units = 1
-
-[dev-dependencies]
-# Tests de la vue web : requêtes envoyées directement au routeur.
-tower = { version = "0.5", features = ["util"] }

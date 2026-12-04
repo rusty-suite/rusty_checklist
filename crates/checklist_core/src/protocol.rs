@@ -14,6 +14,76 @@ use serde::{Deserialize, Serialize};
 pub struct SessionInfo {
     pub user: String,
     pub csrf: String,
+    /// Compte administrateur : le client montre la page Administration (absent des
+    /// serveurs plus anciens : `false`).
+    #[serde(default)]
+    pub admin: bool,
+}
+
+// ─── Administration (comptes administrateurs seulement) ─────────────────────────────────
+//
+// `GET /api/admin` renvoie un [`AdminView`] ; `POST /api/admin` (JSON, en-tête `X-CSRF`)
+// applique un [`AdminOp`] et renvoie un [`AdminReply`]. La page web « Administration »
+// applique les mêmes opérations (même code côté serveur) : client et web restent pareils.
+
+/// Droits par dossier : chemin relatif (`""` = racine) → identifiants des droits
+/// (`read`, `use`, `collaborate`, `create`, `edit_templates`, `manage`).
+pub type AdminRules = std::collections::BTreeMap<String, Vec<String>>;
+
+/// Un compte vu par l'administration (jamais l'empreinte du mot de passe).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AdminAccount {
+    pub name: String,
+    pub admin: bool,
+    pub groups: Vec<String>,
+    pub rights: AdminRules,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AdminGroup {
+    pub name: String,
+    pub rights: AdminRules,
+}
+
+/// Vue d'ensemble : comptes, groupes, dossiers de l'arborescence, droits existants (dans
+/// l'ordre d'affichage) et longueur minimale des mots de passe.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AdminView {
+    pub accounts: Vec<AdminAccount>,
+    pub groups: Vec<AdminGroup>,
+    pub folders: Vec<String>,
+    pub rights: Vec<String>,
+    pub min_password: usize,
+}
+
+/// Une opération d'administration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum AdminOp {
+    CreateAccount { name: String, password: String, admin: bool },
+    SetPassword { name: String, password: String },
+    SetAdmin { name: String, admin: bool },
+    /// Renommer un compte (droits, groupes, listes partagées et espace personnel suivent).
+    RenameAccount { name: String, new_name: String },
+    DeleteAccount { name: String },
+    CreateGroup { name: String },
+    RenameGroup { name: String, new_name: String },
+    DeleteGroup { name: String },
+    SetMember { account: String, group: String, member: bool },
+    /// Droits d'un compte (`group` faux) ou d'un groupe sur un dossier ; liste vide : retirés.
+    SetRights { group: bool, subject: String, folder: String, rights: Vec<String> },
+    /// Nouveau dossier dans l'arborescence partagée.
+    Mkdir { parent: String, name: String },
+}
+
+/// Réponse à une opération : vue à jour, ou code d'erreur (`name`, `password`, `exists`,
+/// `unknown`, `self`, `last_admin`, `right`, `folder`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AdminReply {
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub view: Option<AdminView>,
 }
 
 /// Un élément d'un dossier, ou une liste de l'accueil.
