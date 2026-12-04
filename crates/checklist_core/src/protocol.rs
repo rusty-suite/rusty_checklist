@@ -63,6 +63,8 @@ pub enum AdminOp {
     CreateAccount { name: String, password: String, admin: bool },
     SetPassword { name: String, password: String },
     SetAdmin { name: String, admin: bool },
+    /// Renommer un compte (droits, groupes, listes partagées et espace personnel suivent).
+    RenameAccount { name: String, new_name: String },
     DeleteAccount { name: String },
     CreateGroup { name: String },
     RenameGroup { name: String, new_name: String },
