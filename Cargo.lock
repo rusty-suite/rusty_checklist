@@ -3339,8 +3339,8 @@ dependencies = [
 
 [[package]]
 name = "rusty_core"
-version = "0.10.1"
-source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.10.1#73dba973248df6ca9b5b2f9e4e177df44792be1b"
+version = "0.12.1"
+source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.12.1#44cadd930eddcee2cc63ac0fbed6caf342094963"
 dependencies = [
  "chrono",
  "dirs",
@@ -3358,15 +3358,15 @@ dependencies = [
 [[package]]
 name = "rusty_logo"
 version = "0.1.0"
-source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.10.1#73dba973248df6ca9b5b2f9e4e177df44792be1b"
+source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.12.1#44cadd930eddcee2cc63ac0fbed6caf342094963"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "rusty_server"
-version = "0.10.1"
-source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.10.1#73dba973248df6ca9b5b2f9e4e177df44792be1b"
+version = "0.12.1"
+source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.12.1#44cadd930eddcee2cc63ac0fbed6caf342094963"
 dependencies = [
  "argon2",
  "axum",
@@ -3379,13 +3379,15 @@ dependencies = [
  "percent-encoding",
  "rcgen",
  "rustls-pemfile",
+ "serde",
  "sha2",
+ "toml 0.8.23",
 ]
 
 [[package]]
 name = "rusty_ui"
-version = "0.10.1"
-source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.10.1#73dba973248df6ca9b5b2f9e4e177df44792be1b"
+version = "0.12.1"
+source = "git+https://github.com/rusty-suite/rusty_kit?tag=v0.12.1#44cadd930eddcee2cc63ac0fbed6caf342094963"
 dependencies = [
  "egui",
  "egui-phosphor",

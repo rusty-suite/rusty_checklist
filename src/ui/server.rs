@@ -39,6 +39,71 @@ pub struct DeleteFlow {
     pub exported: Option<usize>,
 }
 
+/// Panneau « Mode service » ; renvoie `true` si le serveur tourne en service.
+fn service_section(app: &mut App, ui: &mut egui::Ui) -> bool {
+    use rusty_server::service::{Action, Controller, Service, State};
+    use rusty_ui::{ServiceAction, ServiceLabels, ServiceView};
+    let lang = app.lang.clone();
+    if app.service.is_none() {
+        app.service = Service::current(crate::app::APP_ID, crate::app::APP_NAME, &app.work_dir).map(Controller::new);
+    }
+    let Some(ctrl) = app.service.as_mut() else { return false };
+    if let Some((action, result)) = ctrl.tick() {
+        let key = match action {
+            Action::Install => "service.installed",
+            Action::Restart => "service.restarted",
+            Action::Uninstall => "service.removed",
+        };
+        match result {
+            Ok(()) => app.toasts.push(Tone::Success, lang.t(key), String::new()),
+            Err(e) => app.toasts.push(Tone::Error, lang.t("service.failed"), e),
+        };
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+    let view = match ctrl.state() {
+        None => ServiceView::Unknown,
+        Some(State::NotInstalled) => ServiceView::NotInstalled,
+        Some(State::Stopped) => ServiceView::Stopped,
+        Some(State::Running(s)) => {
+            let since = chrono::DateTime::from_timestamp(s.started as i64, 0).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default();
+            ServiceView::Running { since, urls: s.urls.clone() }
+        }
+    };
+    let running = matches!(view, ServiceView::Running { .. });
+    let busy = ctrl.busy();
+    let (title, help, unknown, not_installed, stopped, running_t, install, restart, uninstall, working) = (
+        lang.t("service.title"),
+        lang.t("service.help"),
+        lang.t("service.unknown"),
+        lang.t("service.not_installed"),
+        lang.t("service.stopped"),
+        lang.t("service.running"),
+        lang.t("service.install"),
+        lang.t("service.restart"),
+        lang.t("service.uninstall"),
+        lang.t("service.working"),
+    );
+    let labels = ServiceLabels { title: &title, help: &help, unknown: &unknown, not_installed: &not_installed, stopped: &stopped, running: &running_t, install: &install, restart: &restart, uninstall: &uninstall, working: &working };
+    let mut chosen = None;
+    ui_kit::card(ui, |ui| chosen = rusty_ui::service_panel(ui, &labels, &view, busy));
+    ui.add_space(tk::SPACE_3);
+    if let Some(a) = chosen {
+        // Installer : le serveur de la fenêtre s'arrête d'abord (le service prend le port).
+        if a == ServiceAction::Install {
+            app.stop_server();
+        }
+        let action = match a {
+            ServiceAction::Install => Action::Install,
+            ServiceAction::Restart => Action::Restart,
+            ServiceAction::Uninstall => Action::Uninstall,
+        };
+        if let Some(c) = app.service.as_mut() {
+            c.run(action);
+        }
+    }
+    running
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     let running = app.server.is_some();
@@ -48,9 +113,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     network(app, ui);
 
+    // ── Mode service (standard Rusty Suite) ───────────────────────────────────
+    let in_service = service_section(app, ui);
+
     // ── État ──────────────────────────────────────────────────────────────────
     ui.label(Text::Overline.rich(lang.t("server.status")).color(tk::TEXT_SECONDARY));
     ui_kit::card(ui, |ui| {
+        if in_service {
+            // Le service tient déjà le port : la fenêtre ne lance pas un second serveur.
+            ui.label(Text::Body.rich(lang.t("service.gui_disabled")).color(tk::TEXT_SECONDARY));
+            return;
+        }
         if let Some(server) = &app.server {
             ui_kit::banner(ui, Tone::Success, &lang.t("server.running"), Some(&lang.t("server.running_help")));
             for (i, url) in server.info.urls.iter().enumerate() {

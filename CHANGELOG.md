@@ -8,6 +8,12 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Mode service** (standard Rusty Suite) : page Serveur, panneau « Mode service » pour installer le serveur en service (démarre avec l'ordinateur, redémarre seul après une panne, sans fenêtre), le redémarrer ou le retirer, avec son état (en marche depuis…, adresses). Droits d'administration demandés au système (UAC, `pkexec`). Lancement sans fenêtre : `--serve --data <dossier>`.
+
+### Modifié
+- Kit Rusty Suite v0.12.1.
+
 ## [0.13.0] - 2026-12-04
 
 ### Ajouté

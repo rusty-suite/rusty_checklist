@@ -157,6 +157,8 @@ pub struct App {
     pub server_form: crate::ui::server::ServerForm,
     /// Client : connexion à un serveur et listes distantes.
     pub remote_ui: crate::ui::remote::RemoteUi,
+    /// Mode service du serveur (état lu en arrière-plan, actions sans bloquer la fenêtre).
+    pub service: Option<rusty_server::service::Controller>,
     /// Checklist de travail tout juste créée depuis un modèle : nom proposé, à confirmer.
     pub rename_prompt: Option<crate::ui::remote::RenamePrompt>,
     /// Renommage envoyé au serveur : (onglet, nom, résultat).
@@ -224,6 +226,7 @@ impl App {
             discovery: Default::default(),
             mode: DocMode::Fill,
             remote_ui: Default::default(),
+            service: None,
             rename_prompt: None,
             rename_rx: None,
             syncs: Vec::new(),
