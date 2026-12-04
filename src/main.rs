@@ -12,20 +12,20 @@
 mod app;
 mod document;
 mod editor;
-mod highlight;
-mod export;
+pub use checklist_core::highlight;
+pub use checklist_core::export;
 mod keys;
 mod lang;
 mod layout;
-mod markdown;
-mod model;
+pub use checklist_core::markdown;
+pub use checklist_core::model;
 mod pdf;
-mod protocol;
+pub use checklist_core::protocol;
 mod remote;
-mod search;
+pub use checklist_core::search;
 mod serve;
 mod server;
-mod stats;
+pub use checklist_core::stats;
 mod templates;
 mod ui;
 
