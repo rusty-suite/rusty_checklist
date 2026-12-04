@@ -8,3 +8,9 @@ publish = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+# Connexion au serveur : HTTPS (certificat épinglé), JSON, empreinte SHA-256
+ureq = { version = "2", features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+sha2 = "0.10"
+serde_json = "1"
+percent-encoding = "2"
