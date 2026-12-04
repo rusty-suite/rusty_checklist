@@ -17,7 +17,7 @@ pub struct SessionInfo {
 }
 
 /// Un élément d'un dossier, ou une liste de l'accueil.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RemoteEntry {
     /// Chemin d'adresse (`~/…` pour l'espace personnel).
     pub path: String,
@@ -38,6 +38,13 @@ pub struct RemoteEntry {
     /// Précision affichée sous le nom (« Invité par … », « Partagée avec : … »).
     #[serde(default)]
     pub sub: String,
+    /// Actions permises au compte (menu du clic droit).
+    #[serde(default)]
+    pub can_rename: bool,
+    #[serde(default)]
+    pub can_leave: bool,
+    #[serde(default)]
+    pub can_remove: bool,
 }
 
 /// Contenu d'un dossier visible par le compte.

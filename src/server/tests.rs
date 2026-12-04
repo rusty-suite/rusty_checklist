@@ -470,6 +470,43 @@ async fn a_shared_list_changes_who_it_is_shared_with() {
 }
 
 #[tokio::test]
+async fn right_click_menu_follows_rights_and_leaving_needs_confirmation() {
+    let f = fixture("leave");
+    let (chef, ccsrf) = login(&f.app, "chef").await;
+    let fill = r#"{"path":"Clients/visite.md","line":1,"state":"progress","expect_state":"todo"}"#;
+    call(&f.app, edit(&chef, Some(&ccsrf), fill)).await;
+    let copy = my_copy(&f, "chef", "Clients/visite.md");
+    let (_, headers, _) = call(&f.app, form("/api/invite", &chef, &format!("csrf={ccsrf}&path=~%2F{copy}&account=bob"))).await;
+    let url = headers.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+    let rel = url.trim_start_matches("/l/").replace("%2E", ".").replace("%2D", "-");
+    let enc = rel.replace('/', "%2F");
+    // Bob, invité : son menu propose « se retirer », pas « supprimer » ni « renommer ».
+    let (bob, bcsrf) = login(&f.app, "bob").await;
+    let (_, _, home) = call(&f.app, get("/", &bob)).await;
+    let menu = home.split("class=\"ctx-menu\"").nth(1).expect("menu du clic droit").split("</div>").next().unwrap().to_string();
+    assert!(menu.contains("#leave") && !menu.contains("#remove") && !menu.contains("#rename"), "{menu}");
+    // La propriétaire peut renommer et supprimer, pas se retirer.
+    let (_, _, home) = call(&f.app, get("/", &chef)).await;
+    let menu = home.split("class=\"ctx-menu\"").nth(1).unwrap().split("</div>").next().unwrap().to_string();
+    assert!(menu.contains("#rename") && menu.contains("#remove") && !menu.contains("#leave"), "{menu}");
+    // Page de la liste : la confirmation double (case requise).
+    let (_, _, page) = call(&f.app, get(&url, &bob)).await;
+    assert!(page.contains("id=\"leave\"") && page.contains("name=\"confirm\" value=\"1\" required"), "{page}");
+    // Sans la case cochée : refusé, Bob garde l'accès.
+    assert_eq!(call(&f.app, form("/api/leave", &bob, &format!("csrf={bcsrf}&path={enc}"))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::OK);
+    // La propriétaire ne « se retire » pas de sa propre liste.
+    assert_eq!(call(&f.app, form("/api/leave", &chef, &format!("csrf={ccsrf}&path={enc}&confirm=1"))).await.0, StatusCode::FORBIDDEN);
+    // Avec la confirmation : Bob n'y a plus accès ; le partage reste restreint (pas ouvert au dossier).
+    assert_eq!(call(&f.app, form("/api/leave", &bob, &format!("csrf={bcsrf}&path={enc}&confirm=1"))).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(call(&f.app, get(&url, &bob)).await.0, StatusCode::FORBIDDEN);
+    let a = super::shares::Shares::load(&f.data).audience(&rel);
+    assert!(a.restricted() && a.accounts == vec!["chef".to_string()], "{a:?}");
+    let (alice, _) = login(&f.app, "alice").await;
+    assert_eq!(call(&f.app, get(&url, &alice)).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn who_has_access_is_shown_and_access_can_be_removed() {
     let f = fixture("revoke");
     let (chef, ccsrf) = login(&f.app, "chef").await;

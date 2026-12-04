@@ -112,6 +112,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/revoke", post(api_revoke))
         .route("/api/rename", post(api_rename))
         .route("/api/remove", post(api_remove))
+        .route("/api/leave", post(api_leave))
         .route("/api/delete", post(api_delete))
         .route("/api/events", get(events))
         .route("/api/session", get(api_session))
@@ -641,7 +642,66 @@ fn my_checklists(st: &AppState, who: &str) -> Vec<Card> {
     cards
 }
 
-fn card_html(st: &AppState, c: &Card) -> String {
+/// Ce que le compte peut faire d'une liste (menu du clic droit, page de la liste, client).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ListRights {
+    rename: bool,
+    /// Se retirer du partage : nommé dans un partage restreint, sans en être propriétaire.
+    leave: bool,
+    /// Accès donné par un groupe du partage : on ne peut pas s'en retirer seul.
+    leave_via_group: bool,
+    remove: bool,
+}
+
+fn list_rights(st: &AppState, who: &str, url: &str) -> ListRights {
+    let Some(tg) = target(st, who, url) else { return ListRights::default() };
+    let a = access(st, who, &tg);
+    if !a.view {
+        return ListRights::default();
+    }
+    let audience = if a.shared { st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default() } else { Default::default() };
+    let owner = !audience.owner.is_empty() && audience.owner.eq_ignore_ascii_case(who);
+    let named = audience.accounts.iter().any(|x| x.eq_ignore_ascii_case(who));
+    let groups = st.accounts.read().map(|x| x.group_names_of(who)).unwrap_or_default();
+    let manage = !tg.mine && perms(st, who, &tg.rel).allows(Right::Manage);
+    let restricted = a.shared && audience.restricted() && !owner;
+    ListRights {
+        rename: tg.mine || (a.shared && a.edit_audience),
+        leave: restricted && named,
+        leave_via_group: restricted && !named && audience.includes(who, &groups),
+        remove: tg.mine || (a.shared && (owner || manage)) || (!a.shared && manage),
+    }
+}
+
+/// Menu du clic droit d'une carte : seulement les actions permises au compte. Les actions
+/// sensibles ouvrent la page de la liste sur leur confirmation (`#rename`, `#leave`, `#remove`).
+fn card_menu(st: &AppState, who: &str, c: &Card) -> String {
+    let t = &st.t;
+    let r = list_rights(st, who, &c.url);
+    let href = path_url(&c.url);
+    let mut items = format!(
+        "<a role=\"menuitem\" href=\"/l/{href}\">{open}</a><a role=\"menuitem\" href=\"/l/{href}\" target=\"_blank\" rel=\"noopener\">{tab}</a>\
+         <a role=\"menuitem\" href=\"/x/{href}?format=md\">{md}</a><a role=\"menuitem\" href=\"/x/{href}?format=html\" target=\"_blank\" rel=\"noopener\">{html}</a>",
+        open = esc(&t("web.menu_open")),
+        tab = esc(&t("web.menu_new_tab")),
+        md = esc(&t("export.markdown")),
+        html = esc(&t("export.html")),
+    );
+    if r.rename {
+        items.push_str(&format!("<a role=\"menuitem\" href=\"/l/{href}#rename\">{}</a>", esc(&t("web.rename"))));
+    }
+    if r.leave {
+        items.push_str(&format!("<a role=\"menuitem\" class=\"danger\" href=\"/l/{href}#leave\">{}</a>", esc(&t("web.leave"))));
+    } else if r.leave_via_group {
+        items.push_str(&format!("<span role=\"menuitem\" aria-disabled=\"true\" class=\"disabled\" title=\"{tip}\">{}</span>", esc(&t("web.leave")), tip = esc(&t("web.leave_via_group"))));
+    }
+    if r.remove {
+        items.push_str(&format!("<a role=\"menuitem\" class=\"danger\" href=\"/l/{href}#remove\">{}</a>", esc(&t("web.remove"))));
+    }
+    format!("<div class=\"ctx-menu\" role=\"menu\" hidden>{items}</div>")
+}
+
+fn card_html(st: &AppState, who: &str, c: &Card) -> String {
     let t = &st.t;
     let (icon, class, key) = match c.state {
         CardState::Start => (ICON_LIST, "template", "web.badge_template"),
@@ -650,11 +710,12 @@ fn card_html(st: &AppState, c: &Card) -> String {
     };
     let prog = if c.state == CardState::Start { format!("<small class=\"muted\">{}</small>", esc(&t("web.start_hint"))) } else { progress_html(c.progress, &**t) };
     format!(
-        "<a class=\"card entry\" href=\"/l/{href}\">{icon}<div class=\"body\"><div class=\"title\"><strong>{name}</strong><span class=\"badge {class}\">{badge}</span></div>{sub}{prog}</div></a>",
+        "<a class=\"card entry\" href=\"/l/{href}\">{icon}<div class=\"body\"><div class=\"title\"><strong>{name}</strong><span class=\"badge {class}\">{badge}</span></div>{sub}{prog}</div></a>{menu}",
         href = path_url(&c.url),
         name = esc(&c.name),
         badge = esc(&t(key)),
         sub = if c.sub.is_empty() { String::new() } else { format!("<small class=\"muted\">{}</small>", esc(&c.sub)) },
+        menu = card_menu(st, who, c),
     )
 }
 
@@ -681,7 +742,7 @@ async fn home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Respon
     let first_visit = !headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).is_some_and(|c| rusty_server::web::cookie_value(c, SPLASH_COOKIE).is_some());
     let mut body = format!("<h1>{}</h1>", esc(&t("web.my_checklists")));
     let mine = my_lists(&st, &who);
-    let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, c)).collect::<String>()) };
+    let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, &who, c)).collect::<String>()) };
     if mine.progress.is_empty() {
         body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))));
     } else {
@@ -727,7 +788,7 @@ fn folder_html(st: &AppState, who: &str, path: &str) -> String {
                 dirs.push_str(&folder_card(&e.path, &e.name));
             }
         } else if let Some(c) = shared_tree_card(st, who, &copies, &shares, &e.path, e.progress) {
-            lists.push_str(&card_html(st, &c));
+            lists.push_str(&card_html(st, who, &c));
         }
     }
     if dirs.is_empty() && lists.is_empty() {
@@ -776,7 +837,7 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
         // « Mes listes » : les miennes, en cours ou que j'ai partagées (elles restent les miennes),
         // puis celles où l'on m'a invité.
         let lists = my_lists(&st, &who);
-        let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, c)).collect::<String>()) };
+        let grid = |cards: &[Card]| -> String { format!("<div class=\"grid\">{}</div>", cards.iter().map(|c| card_html(&st, &who, c)).collect::<String>()) };
         let own: Vec<Card> = lists.progress.into_iter().chain(lists.by_me).collect();
         body.push_str(&if own.is_empty() { format!("<p class=\"msg\">{}</p>", esc(&t("web.no_mine"))) } else { grid(&own) });
         if !lists.invited.is_empty() {
@@ -791,7 +852,7 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
                 if e.is_dir {
                     folder_card(&format!("~/{}", e.path), &e.name)
                 } else {
-                    card_html(&st, &Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: mine_sub(&st, &copies, &e.path), progress: e.progress, state: CardState::Progress, modified: 0 })
+                    card_html(&st, &who, &Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: mine_sub(&st, &copies, &e.path), progress: e.progress, state: CardState::Progress, modified: 0 })
                 }
             })
             .collect();
@@ -833,7 +894,7 @@ async fn summary(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Res
     if !mine.is_empty() {
         body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", esc(&t("web.my_checklists"))));
         for c in &mine {
-            body.push_str(&card_html(&st, c));
+            body.push_str(&card_html(&st, &who, c));
         }
         body.push_str("</div>");
     }
@@ -846,7 +907,7 @@ async fn summary(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Res
     } else {
         body.push_str("<div class=\"grid\">");
         for c in &cards {
-            body.push_str(&card_html(&st, c));
+            body.push_str(&card_html(&st, &who, c));
         }
         body.push_str("</div>");
     }
@@ -978,14 +1039,28 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     ));
     if can_rename {
         let field = format!("<input name=\"name\" required maxlength=\"120\" value=\"{}\" aria-label=\"{}\">", esc(&display), esc(&t("web.rename")));
-        actions.push_str(&format!("<details class=\"rename\"><summary class=\"button\">{}</summary>{}</details>", esc(&t("web.rename")), action_form("/api/rename", &csrf, &url, &field, &t("web.rename_save"), "")));
+        actions.push_str(&format!("<details class=\"rename\" id=\"rename\"><summary class=\"button\">{}</summary>{}</details>", esc(&t("web.rename")), action_form("/api/rename", &csrf, &url, &field, &t("web.rename_save"), "")));
     }
     // Supprimer : sa liste ; une liste partagée (propriétaire ou « Gérer ») ; un modèle (« Gérer »).
     let manage = !tg.mine && perms(&st, &who, &tg.rel).allows(Right::Manage);
     let can_remove = tg.mine || (a.shared && (owner.eq_ignore_ascii_case(&who) || manage)) || (!a.shared && manage);
     if can_remove {
         let warn = if tg.mine { "web.remove_mine" } else if a.shared { "web.remove_shared" } else { "web.remove_template" };
-        actions.push_str(&danger_form(&st, "/api/remove", &csrf, &url, &t(warn)));
+        actions.push_str(&danger_form(&st, "/api/remove", &csrf, &url, &t(warn)).replacen("<details class=\"danger-zone\">", "<details class=\"danger-zone\" id=\"remove\">", 1));
+    }
+    // Se retirer d'un partage : double validation (ouvrir, cocher « je confirme », valider).
+    if list_rights(&st, &who, &url).leave {
+        actions.push_str(&format!(
+            "<details class=\"danger-zone\" id=\"leave\"><summary class=\"button danger\">{open}</summary><form method=\"post\" action=\"/api/leave\">\
+             <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"path\" value=\"{path}\"><p>{warning}</p>\
+             <label class=\"confirm\"><input type=\"checkbox\" name=\"confirm\" value=\"1\" required> {check}</label> <button class=\"danger\" type=\"submit\">{confirm}</button></form></details>",
+            open = esc(&t("web.leave")),
+            csrf = esc(&csrf),
+            path = esc(&url),
+            warning = esc(&t("web.leave_warning")),
+            check = esc(&t("web.leave_check")),
+            confirm = esc(&t("web.leave_confirm")),
+        ));
     }
     let owner_line = if owner.is_empty() { String::new() } else { format!("<p class=\"muted\">{}</p>", esc(&t("web.owner").replace("{name}", &owner))) };
     let name_line = if tg.mine || a.shared { format!("<p class=\"list-name\"><strong>{}</strong></p>", esc(&display)) } else { String::new() };
@@ -1762,6 +1837,30 @@ async fn api_remove(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, For
     Redirect::to(&format!("/f/{}", path_url(parent))).into_response()
 }
 
+/// Se retirer d'une liste partagée avec des personnes choisies (double validation : la case
+/// « je confirme » doit être cochée). La personne propriétaire et un accès donné par un
+/// groupe ne se quittent pas ainsi. Le partage reste restreint même si l'on était le dernier
+/// nommé (la propriétaire garde la liste) : il ne s'ouvre jamais à tout le dossier.
+async fn api_leave(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
+    let Some((who, csrf)) = session(&st, &headers) else { return to_login() };
+    let path = form_value(&form, "path").unwrap_or("").to_string();
+    if !csrf_ok(&csrf, form_value(&form, "csrf").unwrap_or("")) || form_value(&form, "confirm") != Some("1") || !list_rights(&st, &who, &path).leave {
+        return forbidden(&st);
+    }
+    let Some(tg) = target(&st, &who, &path) else { return forbidden(&st) };
+    let mut audience = st.shares.read().map(|s| s.audience(&tg.rel)).unwrap_or_default();
+    audience.accounts.retain(|a| !a.eq_ignore_ascii_case(&who));
+    if !audience.restricted() {
+        if audience.owner.is_empty() {
+            return forbidden(&st);
+        }
+        audience.accounts.push(audience.owner.clone());
+    }
+    set_audience(&st, &tg.rel, audience);
+    log::info!("{who} se retire du partage de {}", tg.rel);
+    Redirect::to("/").into_response()
+}
+
 /// Renommer une liste : sa liste (nom affiché, le modèle ne change pas) ou une liste partagée
 /// (sa personne propriétaire ou un gestionnaire). Le nom est échappé à l'affichage.
 async fn api_rename(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Form(form): Form<Vec<(String, String)>>) -> Response {
@@ -1858,7 +1957,8 @@ struct PathQuery {
 }
 
 
-fn remote_entry(c: &Card) -> crate::protocol::RemoteEntry {
+fn remote_entry(st: &AppState, who: &str, c: &Card) -> crate::protocol::RemoteEntry {
+    let r = list_rights(st, who, &c.url);
     crate::protocol::RemoteEntry {
         path: c.url.clone(),
         name: c.name.clone(),
@@ -1868,6 +1968,9 @@ fn remote_entry(c: &Card) -> crate::protocol::RemoteEntry {
         progress: c.progress,
         state: c.state.key().to_string(),
         sub: c.sub.clone(),
+        can_rename: r.rename,
+        can_leave: r.leave,
+        can_remove: r.remove,
     }
 }
 
@@ -1946,7 +2049,7 @@ async fn search_page(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Qu
         if cards.is_empty() {
             body.push_str(&format!("<p class=\"msg\">{}</p>", esc(&t("web.search_none").replace("{q}", &query))));
         } else {
-            body.push_str(&format!("<p class=\"muted\">{}</p><div class=\"grid\">{}</div>", esc(&t("web.search_count").replace("{n}", &cards.len().to_string())), cards.iter().map(|c| card_html(&st, c)).collect::<String>()));
+            body.push_str(&format!("<p class=\"muted\">{}</p><div class=\"grid\">{}</div>", esc(&t("web.search_count").replace("{n}", &cards.len().to_string())), cards.iter().map(|c| card_html(&st, &who, c)).collect::<String>()));
         }
     }
     Html(page(&st, &t("web.search"), &who, &body, Some(&csrf))).into_response()
@@ -1956,7 +2059,7 @@ async fn search_page(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Qu
 async fn api_search(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query(q): Query<SearchQuery>) -> Response {
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
     let query: String = q.q.chars().take(200).collect();
-    let entries = search_cards(&st, &who, &query).iter().map(remote_entry).collect();
+    let entries = search_cards(&st, &who, &query).iter().map(|c| remote_entry(&st, &who, c)).collect();
     Json(crate::protocol::Search { query, entries }).into_response()
 }
 
@@ -1979,13 +2082,13 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
             let shown = tg.mine || !perms(&st, &who, &e.path).is_empty() || subtree_visible(&st, &who, &e.path);
             if shown {
                 let path = if tg.mine { format!("~/{}", e.path) } else { e.path.clone() };
-                entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new(), sub: String::new() });
+                entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new(), sub: String::new(), ..Default::default() });
             }
         } else if tg.mine {
             let c = Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: mine_sub(&st, &copies, &e.path), progress: e.progress, state: CardState::Progress, modified: 0 };
-            entries.push(remote_entry(&c));
+            entries.push(remote_entry(&st, &who, &c));
         } else if let Some(c) = shared_tree_card(&st, &who, &copies, &shares, &e.path, e.progress) {
-            entries.push(remote_entry(&c));
+            entries.push(remote_entry(&st, &who, &c));
         }
     }
     Json(crate::protocol::Browse { path: tg.url_path(), entries }).into_response()
@@ -1996,9 +2099,9 @@ async fn api_home(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap) -> Re
     let Some((who, _)) = session(&st, &headers) else { return StatusCode::UNAUTHORIZED.into_response() };
     let lists = my_lists(&st, &who);
     Json(crate::protocol::Home {
-        mine: lists.progress.iter().map(remote_entry).collect(),
-        shared_with_me: lists.invited.iter().map(remote_entry).collect(),
-        shared_by_me: lists.by_me.iter().map(remote_entry).collect(),
+        mine: lists.progress.iter().map(|c| remote_entry(&st, &who, c)).collect(),
+        shared_with_me: lists.invited.iter().map(|c| remote_entry(&st, &who, c)).collect(),
+        shared_by_me: lists.by_me.iter().map(|c| remote_entry(&st, &who, c)).collect(),
         recent: Vec::new(),
     })
     .into_response()
