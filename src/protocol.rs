@@ -76,6 +76,9 @@ pub struct ListData {
     pub fill: bool,
     /// Modèle utilisable : la première modification crée la copie personnelle.
     pub copy: bool,
+    /// Nom affiché (checklist de travail : le nom qu'on lui a donné ; modèle : son nom).
+    #[serde(default)]
+    pub name: String,
 }
 
 /// Réponse à une instruction acceptée.
@@ -88,6 +91,9 @@ pub struct EditReply {
     pub version: u64,
     #[serde(default)]
     pub moved: Option<String>,
+    /// Nom de la checklist de travail tout juste créée (à proposer de renommer).
+    #[serde(default)]
+    pub moved_name: Option<String>,
 }
 
 /// Réponse d'une instruction refusée (`error` : `conflict`, `changed`, `locked`…). Pour un

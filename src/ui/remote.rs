@@ -104,6 +104,83 @@ pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
 }
 
 /// Relève le résultat d'un appel réseau terminé.
+/// Renommage envoyé au serveur : (onglet, nom, résultat).
+pub type RenameResult = (u64, String, Result<(), RemoteError>);
+
+/// Checklist de travail tout juste créée depuis un modèle (onglet, nom en cours de saisie).
+pub struct RenamePrompt {
+    pub doc: u64,
+    pub name: String,
+}
+
+/// Fenêtre « Nommer votre checklist de travail » : le nom proposé (modèle + date) peut être
+/// gardé ou changé ; le nouveau nom part au serveur.
+pub fn rename_dialog(app: &mut App, ctx: &egui::Context) {
+    if let Some(rx) = &app.rename_rx {
+        if let Ok((doc, name, result)) = rx.try_recv() {
+            app.rename_rx = None;
+            match result {
+                Ok(()) => {
+                    if let Some(link) = app.docs.iter_mut().find(|d| d.id == doc).and_then(|d| d.remote.as_mut()) {
+                        link.name = name.clone();
+                    }
+                    app.toasts.push(Tone::Success, app.lang.t("remote.renamed"), name);
+                }
+                Err(e) => {
+                    app.toasts.push(Tone::Error, app.lang.t("remote.rename_failed"), error_text(&app.lang, &e));
+                }
+            }
+        }
+    }
+    let Some(prompt) = app.rename_prompt.as_mut() else { return };
+    let lang = app.lang.clone();
+    let mut open = true;
+    let mut choice: Option<bool> = None;
+    let mut enter = false;
+    ui_kit::dialog(
+        ctx,
+        "rename_working",
+        ui_kit::icons::phosphor::PENCIL_SIMPLE,
+        &lang.t("remote.rename_title"),
+        &mut open,
+        |ui| {
+            ui.label(Text::Body.rich(lang.t("remote.rename_text")).color(tk::TEXT_SECONDARY));
+            let r = ui.add(egui::TextEdit::singleline(&mut prompt.name).char_limit(120).desired_width(320.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                enter = true;
+            }
+        },
+        |ui| {
+            if ui_kit::button(ui, &lang.t("remote.rename_ok"), ButtonKind::Primary).clicked() {
+                choice = Some(true);
+            }
+            if ui_kit::button(ui, &lang.t("remote.rename_keep"), ButtonKind::Quiet).clicked() {
+                choice = Some(false);
+            }
+        },
+    );
+    if enter {
+        choice = Some(true);
+    }
+    if !open {
+        choice = Some(false);
+    }
+    let Some(rename) = choice else { return };
+    let Some(prompt) = app.rename_prompt.take() else { return };
+    let name = prompt.name.trim().to_string();
+    if !rename || name.is_empty() {
+        return;
+    }
+    let Some(link) = app.docs.iter().find(|d| d.id == prompt.doc).and_then(|d| d.remote.as_ref()) else { return };
+    let (conn, path, doc) = (link.conn.clone(), link.path.clone(), prompt.doc);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = conn.rename(&path, &name);
+        let _ = tx.send((doc, name, r));
+    });
+    app.rename_rx = Some(rx);
+}
+
 pub fn poll(app: &mut App, ctx: &egui::Context) {
     let Some(rx) = &app.remote_ui.task else { return };
     let Ok(task) = rx.try_recv() else { return };

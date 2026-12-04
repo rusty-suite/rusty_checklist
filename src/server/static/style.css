@@ -161,3 +161,8 @@ details.import > summary, details.export > summary { list-style: none; display: 
 details.import > summary::-webkit-details-marker, details.export > summary::-webkit-details-marker { display: none; }
 details.import form { margin-top: 8px; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
 details.export[open] > summary { margin-right: 6px; }
+
+/* Nouvelle checklist de travail : invitation à la nommer. */
+form.rename-new { margin-top: .8rem; padding: .8rem 1rem; border-left: 3px solid var(--accent, #b7410e); }
+form.rename-new input[name="name"] { min-width: 16rem; max-width: 100%; }
+p.from { margin: .1rem 0 .3rem; }

@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Serveur : remplir un modèle crée une **checklist de travail sous son propre nom** (nom du modèle et date du jour), et la page **propose aussitôt de la renommer** pour la retrouver ; le modèle ne change pas.
+- Les checklists de travail indiquent **« Créée depuis le modèle … »** dans les listes (web et client) et sur leur page ; les badges « Modèle » et « En cours » restent affichés.
+- Client lourd : à la première réponse dans un modèle, une fenêtre propose de nommer la checklist de travail ; l'onglet porte son nom, et l'en-tête dit si l'on remplit un **modèle** ou **sa checklist de travail**.
+
 ## [0.12.0] - 2026-12-03
 
 ### Ajouté
