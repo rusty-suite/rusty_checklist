@@ -47,6 +47,9 @@ is_template = "your answers will create your own working checklist, the template
 is_mine = "My working checklist"
 left = "You left the share"
 removed = "List deleted"
+upload = "Upload templates…"
+upload_help = "Markdown files go into the folder shown (you can also drop them on the window)."
+uploaded = "Templates uploaded"
 
 [accounts_page]
 title = "Accounts and rights"
@@ -382,6 +385,10 @@ leave_via_group = "You have access through a group: ask the person who shared th
 leave_warning = "You will no longer see this list or be able to fill it in. Only the person who shared it can invite you again."
 leave_check = "I confirm"
 leave_confirm = "Leave the share"
+drop_import = "Drop Markdown files here to import them as templates in this folder"
+drop_import_mine = "Drop Markdown files here to import them as your lists"
+import_done = "{n} file(s) imported."
+import_failed = "{n} refused (name already used, empty or too large file, or no right to create here)."
 
 [tabs]
 add = "New tab"

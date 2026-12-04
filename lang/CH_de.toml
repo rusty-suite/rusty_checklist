@@ -47,6 +47,9 @@ is_template = "Ihre Antworten erstellen Ihre eigene Arbeits-Checkliste, die Vorl
 is_mine = "Meine Arbeits-Checkliste"
 left = "Sie haben die Freigabe verlassen"
 removed = "Liste gelöscht"
+upload = "Vorlagen hochladen…"
+upload_help = "Markdown-Dateien kommen in den angezeigten Ordner (Sie können sie auch auf das Fenster ziehen)."
+uploaded = "Vorlagen hochgeladen"
 
 [accounts_page]
 title = "Konten und Rechte"
@@ -382,6 +385,10 @@ leave_via_group = "Sie haben über eine Gruppe Zugriff: Bitten Sie die Person, d
 leave_warning = "Sie sehen diese Liste nicht mehr und können sie nicht mehr ausfüllen. Nur die Person, die sie freigegeben hat, kann Sie erneut einladen."
 leave_check = "Ich bestätige"
 leave_confirm = "Freigabe verlassen"
+drop_import = "Markdown-Dateien hier ablegen, um sie als Vorlagen in diesen Ordner zu importieren"
+drop_import_mine = "Markdown-Dateien hier ablegen, um sie als Ihre Listen zu importieren"
+import_done = "{n} Datei(en) importiert."
+import_failed = "{n} abgelehnt (Name schon vergeben, Datei leer oder zu gross, oder kein Recht, hier zu erstellen)."
 
 [tabs]
 add = "Neuer Tab"

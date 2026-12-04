@@ -47,6 +47,9 @@ is_template = "vos réponses créeront votre propre checklist de travail, le mod
 is_mine = "Ma checklist de travail"
 left = "Vous vous êtes retiré du partage"
 removed = "Liste supprimée"
+upload = "Envoyer des modèles…"
+upload_help = "Les fichiers Markdown vont dans le dossier affiché (vous pouvez aussi les déposer sur la fenêtre)."
+uploaded = "Modèles envoyés"
 
 [accounts_page]
 title = "Comptes et droits"
@@ -382,6 +385,10 @@ leave_via_group = "Vous y avez accès par un groupe : demandez à la personne qu
 leave_warning = "Vous ne verrez plus cette liste et ne pourrez plus la remplir. Seule la personne qui l'a partagée pourra vous inviter à nouveau."
 leave_check = "Je confirme"
 leave_confirm = "Me retirer du partage"
+drop_import = "Déposez ici des fichiers Markdown pour les importer comme modèles dans ce dossier"
+drop_import_mine = "Déposez ici des fichiers Markdown pour les importer comme vos listes"
+import_done = "{n} fichier(s) importé(s)."
+import_failed = "{n} refusé(s) (nom déjà pris, fichier vide ou trop gros, ou pas le droit de créer ici)."
 
 [tabs]
 add = "Nouvel onglet"

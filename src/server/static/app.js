@@ -570,3 +570,73 @@
     }
   }
 })();
+
+// Glisser-déposer des fichiers Markdown sur une page de dossier (droit de créer) : chacun
+// est importé comme modèle (ou liste de son espace) par le même chemin que « Importer ».
+(function () {
+  "use strict";
+  var form = document.querySelector(".import-form");
+  if (!form) return;
+  var MAX = 200000;
+  var overlay = document.createElement("div");
+  overlay.className = "drop-overlay";
+  overlay.hidden = true;
+  overlay.textContent = form.getAttribute("data-drop") || "";
+  document.body.appendChild(overlay);
+  function hasFiles(ev) {
+    return ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types || [], "Files") >= 0;
+  }
+  var depth = 0;
+  document.addEventListener("dragenter", function (ev) { if (hasFiles(ev)) { depth++; overlay.hidden = false; } });
+  document.addEventListener("dragleave", function () { depth = Math.max(0, depth - 1); if (!depth) overlay.hidden = true; });
+  document.addEventListener("dragover", function (ev) { if (hasFiles(ev)) ev.preventDefault(); });
+  document.addEventListener("drop", function (ev) {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    depth = 0;
+    overlay.hidden = true;
+    var files = Array.prototype.filter.call(ev.dataTransfer.files, function (f) { return /\.(md|markdown|txt)$/i.test(f.name); });
+    if (!files.length) return;
+    var csrf = form.querySelector("input[name=csrf]").value;
+    var parent = form.querySelector("input[name=parent]").value;
+    var ok = 0, bad = 0;
+    var sendOne = function (f) {
+      return new Promise(function (resolve) {
+        if (f.size > MAX) { bad++; resolve(); return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var body = new URLSearchParams();
+          body.set("csrf", csrf);
+          body.set("parent", parent);
+          body.set("name", f.name.replace(/\.(md|markdown|txt)$/i, ""));
+          body.set("text", String(reader.result || ""));
+          fetch("/api/import", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() })
+            .then(function (r) { if (r.ok && r.url.indexOf("/l/") >= 0) ok++; else bad++; })
+            .catch(function () { bad++; })
+            .then(resolve);
+        };
+        reader.onerror = function () { bad++; resolve(); };
+        reader.readAsText(f);
+      });
+    };
+    // Un fichier après l'autre : le serveur reste peu sollicité, l'ordre est gardé.
+    files.reduce(function (p, f) { return p.then(function () { return sendOne(f); }); }, Promise.resolve()).then(function () {
+      var msg = (form.getAttribute("data-done") || "").replace("{n}", ok);
+      if (bad) msg += " " + (form.getAttribute("data-failed") || "").replace("{n}", bad);
+      try { sessionStorage.setItem("rcl-import-msg", msg); } catch (e) { /* rien */ }
+      location.reload();
+    });
+  });
+  // Bilan après le rechargement de la page.
+  try {
+    var last = sessionStorage.getItem("rcl-import-msg");
+    if (last) {
+      sessionStorage.removeItem("rcl-import-msg");
+      var p = document.createElement("p");
+      p.className = "msg";
+      p.textContent = last;
+      var main = document.querySelector("main");
+      if (main) main.insertBefore(p, main.firstChild);
+    }
+  } catch (e) { /* rien */ }
+})();

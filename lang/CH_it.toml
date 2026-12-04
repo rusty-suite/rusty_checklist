@@ -47,6 +47,9 @@ is_template = "le tue risposte creeranno la tua checklist di lavoro, il modello 
 is_mine = "La mia checklist di lavoro"
 left = "Sei uscito dalla condivisione"
 removed = "Lista eliminata"
+upload = "Invia modelli…"
+upload_help = "I file Markdown vanno nella cartella mostrata (puoi anche trascinarli sulla finestra)."
+uploaded = "Modelli inviati"
 
 [accounts_page]
 title = "Account e diritti"
@@ -382,6 +385,10 @@ leave_via_group = "Hai accesso tramite un gruppo: chiedi a chi ha condiviso la l
 leave_warning = "Non vedrai più questa lista e non potrai più compilarla. Solo chi l'ha condivisa potrà invitarti di nuovo."
 leave_check = "Confermo"
 leave_confirm = "Esci dalla condivisione"
+drop_import = "Rilascia qui file Markdown per importarli come modelli in questa cartella"
+drop_import_mine = "Rilascia qui file Markdown per importarli come tue liste"
+import_done = "{n} file importato/i."
+import_failed = "{n} rifiutato/i (nome già usato, file vuoto o troppo grande, o nessun diritto di creare qui)."
 
 [tabs]
 add = "Nuova scheda"

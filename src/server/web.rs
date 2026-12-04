@@ -1170,7 +1170,7 @@ const IMPORT_MAX: usize = 200_000;
 fn import_form(st: &AppState, csrf: &str, parent: &str, mine: bool) -> String {
     let t = &st.t;
     format!(
-        "<details class=\"import\"><summary class=\"button\">{title}</summary><form method=\"post\" action=\"/api/import\" class=\"inline import-form\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"parent\" value=\"{parent}\"><textarea name=\"text\" hidden></textarea>\
+        "<details class=\"import\"><summary class=\"button\">{title}</summary><form method=\"post\" action=\"/api/import\" class=\"inline import-form\" data-drop=\"{drop}\" data-done=\"{done}\" data-failed=\"{failed}\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"parent\" value=\"{parent}\"><textarea name=\"text\" hidden></textarea>\
          <p class=\"muted\">{help}</p><input type=\"file\" class=\"import-file\" accept=\".md,.markdown,.txt,text/markdown,text/plain\" required><input name=\"name\" required maxlength=\"120\" placeholder=\"{name_ph}\"><button class=\"primary\" type=\"submit\">{save}</button></form></details>",
         title = esc(&t(if mine { "web.import_list" } else { "web.import_template" })),
         csrf = esc(csrf),
@@ -1178,6 +1178,9 @@ fn import_form(st: &AppState, csrf: &str, parent: &str, mine: bool) -> String {
         help = esc(&t("web.import_help")),
         name_ph = esc(&t(if mine { "web.list_name" } else { "web.template_name" })),
         save = esc(&t("web.import")),
+        drop = esc(&t(if mine { "web.drop_import_mine" } else { "web.drop_import" })),
+        done = esc(&t("web.import_done")),
+        failed = esc(&t("web.import_failed")),
     )
 }
 

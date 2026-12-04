@@ -650,6 +650,19 @@ fn heavy_client_talks_to_a_real_server() {
         let h = c.home().unwrap();
         assert!(h.mine.iter().any(|e| e.path == mine && e.name == "Tour du matin"), "{h:?}");
         assert_eq!(c.list(&mine).unwrap().name, "Tour du matin");
+        // Envoi d'un fichier Markdown depuis le client : dans son espace, il devient une liste.
+        c.import("~", "Inventaire", "# Inventaire
+
+- [ ] Câbles
+").unwrap();
+        let b = c.browse("~").unwrap();
+        assert!(b.entries.iter().any(|e| e.name == "Inventaire"), "{b:?}");
+        // Même nom une seconde fois : refusé (rien n'est écrasé).
+        assert!(c.import("~", "Inventaire", "# Autre
+").is_err());
+        // Dossier partagé sans le droit « Créer » (Collaborer seulement) : refusé.
+        assert!(c.import("Equipe", "Nouveau", "# Nouveau
+").is_err());
         assert!(matches!(c.list("Autre/x.md"), Err(RemoteError::Forbidden | RemoteError::NotFound)));
     })();
     server.stop();
