@@ -15,9 +15,12 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 - **Mode service** (standard Rusty Suite) : page Serveur, panneau « Mode service » pour installer le serveur en service (démarre avec l'ordinateur, redémarre seul après une panne, sans fenêtre), le redémarrer ou le retirer, avec son état (en marche depuis…, adresses). Droits d'administration demandés au système (UAC, `pkexec`). Lancement sans fenêtre : `--serve --data <dossier>`.
 
 - **Importer des modèles par glisser-déposer** dans la vue web : sur une page de dossier où l'on peut créer, déposer un ou plusieurs fichiers Markdown les importe comme modèles (ou comme listes de son espace), avec le bilan des fichiers importés et refusés.
+- Client : **« Rester connecté »** : le mot de passe est gardé chiffré pour le compte de l'utilisateur sur ce poste (Windows : DPAPI ; Linux : clé hors du dossier de données) et le programme se reconnecte seul au démarrage (empreinte du serveur déjà confirmée exigée) ; « Oublier cette connexion » ; mot de passe mémorisé refusé : oublié et redemandé.
+- Client : **animation d'ouverture** à la connexion (logo au centre de la fenêtre, puis réussite ou échec).
 - Client : **« Envoyer des modèles… »** et glisser-déposer de fichiers Markdown sur la fenêtre (page Serveurs) : ils vont dans le dossier affiché du serveur, selon les droits.
 
 ### Modifié
+- Kit Rusty Suite v0.14.0 (secrets chiffrés ; mise à jour Linux par le paquet .deb).
 - Kit Rusty Suite v0.12.1.
 - Structure : bibliothèque commune `checklist_core` (modèle, Markdown, protocole, export, recherche, écriture sûre), première étape de la séparation en client (`rusty_checklist`) et serveur (`rusty_checklist_server`).
 

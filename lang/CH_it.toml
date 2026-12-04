@@ -50,6 +50,12 @@ removed = "Lista eliminata"
 upload = "Invia modelli…"
 upload_help = "I file Markdown vanno nella cartella mostrata (puoi anche trascinarli sulla finestra)."
 uploaded = "Modelli inviati"
+remember = "Resta connesso"
+remember_help = "La password è conservata cifrata per il tuo account su questo computer; il programma si riconnette da solo all'avvio."
+forget = "Dimentica questa connessione"
+forgotten = "Connessione memorizzata rimossa"
+connecting = "Connessione a {server}…"
+saved_invalid = "La password memorizzata è stata rifiutata: inseriscila di nuovo."
 
 [accounts_page]
 title = "Account e diritti"

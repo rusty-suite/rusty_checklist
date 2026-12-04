@@ -62,11 +62,37 @@ pub struct RemoteUi {
     results: Option<Search>,
     /// Fenêtre du menu du clic droit en cours.
     dialog: Option<EntryDialog>,
+    /// « Rester connecté » coché dans le formulaire.
+    pub remember: bool,
+    /// Mot de passe de la connexion en cours, gardé jusqu'à la réponse pour être mémorisé
+    /// (chiffré) si elle réussit ; effacé ensuite.
+    remember_pw: Option<String>,
+    /// Reconnexion automatique déjà tentée dans cette session (une seule fois : après une
+    /// déconnexion voulue ou un refus, on ne réessaie pas en boucle).
+    auto_tried: bool,
+    /// Connexion lancée par la reconnexion automatique (refus : mot de passe mémorisé oublié).
+    auto_running: bool,
+    /// Animation d'ouverture : logo et serveur, de la connexion jusqu'au résultat affiché.
+    splash: Option<(rusty_ui::rusty_logo::Logo, String)>,
 }
 
 impl RemoteUi {
     pub fn busy(&self) -> bool {
         self.task.is_some()
+    }
+
+    /// Lance l'animation d'ouverture (logo en chargement) pour `server`.
+    fn start_splash(&mut self, ctx: &egui::Context, server: &str) {
+        let mut logo = rusty_ui::rusty_logo::Logo::new(rusty_ui::rusty_logo::LogoAnim::Launch);
+        logo.start(ctx.input(|i| i.time));
+        self.splash = Some((logo, server.to_string()));
+    }
+
+    /// Fin de la connexion : le logo montre la réussite ou l'échec, puis disparaît.
+    fn end_splash(&mut self, ctx: &egui::Context, ok: bool) {
+        if let Some((logo, _)) = self.splash.as_mut() {
+            logo.finish(ok, ctx.input(|i| i.time));
+        }
     }
 
     fn run(&mut self, ctx: &egui::Context, f: impl FnOnce() -> Task + Send + 'static) {
@@ -235,6 +261,7 @@ pub fn rename_dialog(app: &mut App, ctx: &egui::Context) {
 }
 
 pub fn poll(app: &mut App, ctx: &egui::Context) {
+    auto_connect(app, ctx);
     let Some(rx) = &app.remote_ui.task else { return };
     let Ok(task) = rx.try_recv() else { return };
     app.remote_ui.task = None;
@@ -246,17 +273,37 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 match app.settings.known_servers.get(&key) {
                     Some(known) if known.eq_ignore_ascii_case(&fp) => login(app, ctx, base, fp),
                     // Empreinte différente de celle déjà connue : refus (serveur remplacé ou usurpé).
-                    Some(_) => app.remote_ui.error = Some(lang.t("remote.err_changed")),
+                    Some(_) => {
+                        app.remote_ui.end_splash(ctx, false);
+                        app.remote_ui.error = Some(lang.t("remote.err_changed"));
+                    }
                     None => {
+                        app.remote_ui.splash = None;
                         let announced = app.discovery.found.iter().find(|r| r.urls.iter().any(|u| remote::host_key(&remote::normalize(u)) == key)).map(|r| r.fingerprint.clone());
                         app.remote_ui.trust = Some((base, fp, announced));
                     }
                 }
             }
-            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+            Err(e) => {
+                app.remote_ui.end_splash(ctx, false);
+                app.remote_ui.auto_running = false;
+                app.remote_ui.password.clear();
+                app.remote_ui.error = Some(error_text(&lang, &e));
+            }
         },
         Task::Connected(result) => match result {
             Ok(conn) => {
+                app.remote_ui.end_splash(ctx, true);
+                app.remote_ui.auto_running = false;
+                // « Rester connecté » : mot de passe chiffré pour ce compte sur ce poste.
+                if let Some(pw) = app.remote_ui.remember_pw.take() {
+                    match rusty_core::secret::protect(&pw) {
+                        Ok(secret) => {
+                            app.settings.saved_logins.insert(remote::host_key(&conn.base), crate::app::SavedLogin { user: conn.user.clone(), secret });
+                        }
+                        Err(e) => log::warn!("Connexion non mémorisée : {e}"),
+                    }
+                }
                 app.remote_ui.password.clear();
                 app.settings.last_server = app.remote_ui.address.clone();
                 app.settings.last_user = conn.user.clone();
@@ -265,7 +312,19 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 app.remote_ui.browse = Browse::default();
                 app.remote_ui.reload(ctx);
             }
-            Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
+            Err(e) => {
+                app.remote_ui.end_splash(ctx, false);
+                app.remote_ui.remember_pw = None;
+                app.remote_ui.password.clear();
+                // Mot de passe mémorisé refusé (changé sur le serveur) : oublié, à ressaisir.
+                if std::mem::take(&mut app.remote_ui.auto_running) && matches!(e, RemoteError::Login) {
+                    let base = remote::normalize(&app.remote_ui.address);
+                    forget(app, &base);
+                    app.remote_ui.error = Some(lang.t("remote.saved_invalid"));
+                } else {
+                    app.remote_ui.error = Some(error_text(&lang, &e));
+                }
+            }
         },
         Task::Loaded(result) => match result {
             Ok((home, browse)) => {
@@ -314,7 +373,72 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
 
 fn login(app: &mut App, ctx: &egui::Context, base: String, fp: String) {
     let (user, password) = (app.remote_ui.user.trim().to_string(), app.remote_ui.password.clone());
+    app.remote_ui.remember_pw = app.remote_ui.remember.then(|| password.clone());
+    if app.remote_ui.splash.is_none() {
+        app.remote_ui.start_splash(ctx, &remote::host_key(&base));
+    }
     app.remote_ui.run(ctx, move || Task::Connected(remote::connect(&base, &fp, &user, &password)));
+}
+
+/// Une fois par session : connexion mémorisée au dernier serveur utilisé, lancée seule.
+fn auto_connect(app: &mut App, ctx: &egui::Context) {
+    if app.remote_ui.auto_tried || app.remote_ui.conn.is_some() || app.remote_ui.busy() {
+        return;
+    }
+    app.remote_ui.auto_tried = true;
+    let base = remote::normalize(&app.settings.last_server);
+    let key = remote::host_key(&base);
+    let Some(saved) = app.settings.saved_logins.get(&key).cloned() else { return };
+    // Empreinte déjà confirmée exigée : jamais de mot de passe envoyé à un serveur inconnu.
+    if !app.settings.known_servers.contains_key(&key) {
+        return;
+    }
+    let Ok(password) = rusty_core::secret::unprotect(&saved.secret) else {
+        // Secret illisible (autre poste, autre compte) : on l'oublie, le formulaire reste.
+        app.settings.saved_logins.remove(&key);
+        app.save_settings();
+        return;
+    };
+    app.remote_ui.address = base.clone();
+    app.remote_ui.user = saved.user;
+    app.remote_ui.password = password;
+    app.remote_ui.remember = true;
+    app.remote_ui.auto_running = true;
+    app.remote_ui.start_splash(ctx, &key);
+    app.remote_ui.run(ctx, move || {
+        let fingerprint = remote::probe(&base);
+        Task::Probed { base, fingerprint }
+    });
+}
+
+/// Retire la connexion mémorisée du serveur `base`.
+fn forget(app: &mut App, base: &str) {
+    if app.settings.saved_logins.remove(&remote::host_key(base)).is_some() {
+        app.save_settings();
+    }
+}
+
+/// Animation d'ouverture : logo de l'application au centre de la fenêtre pendant la
+/// connexion, puis la réussite (ou l'échec) avant de laisser place aux listes.
+pub fn splash(app: &mut App, ctx: &egui::Context) {
+    let now = ctx.input(|i| i.time);
+    let Some((logo, server)) = app.remote_ui.splash.as_mut() else { return };
+    if !logo.showing(now) {
+        app.remote_ui.splash = None;
+        return;
+    }
+    let text = app.lang.tf("remote.connecting", &[("server", server)]);
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("remote_splash")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        // Voile sur toute la fenêtre : rien n'est cliquable pendant l'ouverture.
+        let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+        ui.painter().rect_filled(rect, 0.0, tk::BG_WINDOW.gamma_multiply(0.94));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(rect.center(), egui::vec2(360.0, 200.0))).layout(egui::Layout::top_down(egui::Align::Center)));
+        rusty_ui::rusty_logo::ui::logo(&mut child, logo, 96.0);
+        child.add_space(tk::SPACE_3);
+        child.label(Text::Body.rich(text).color(tk::TEXT_SECONDARY));
+    });
+    ctx.request_repaint();
 }
 
 fn disconnect(app: &mut App, message: Option<String>) {
@@ -345,6 +469,7 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
     if app.remote_ui.address.is_empty() && !app.settings.last_server.is_empty() {
         app.remote_ui.address = app.settings.last_server.clone();
         app.remote_ui.user = app.settings.last_user.clone();
+        app.remote_ui.remember = app.settings.saved_logins.contains_key(&remote::host_key(&remote::normalize(&app.settings.last_server)));
     }
     // Premier contact : l'empreinte est montrée avant d'envoyer le mot de passe.
     if let Some((base, fp, announced)) = app.remote_ui.trust.clone() {
@@ -400,6 +525,10 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::setting_row(ui, &lang.t("web.password"), None, |ui| {
             ui_kit::password_field(ui, &mut app.remote_ui.password, None, None);
         });
+        ui_kit::setting_row(ui, &lang.t("remote.remember"), Some(&lang.t("remote.remember_help")), |ui| {
+            let text = lang.t(if app.remote_ui.remember { "settings.on" } else { "settings.off" });
+            ui_kit::slider2(ui, &mut app.remote_ui.remember, &text);
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if app.remote_ui.busy() {
                 ui.spinner();
@@ -431,6 +560,10 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui_kit::button(ui, &lang.t("remote.disconnect"), ButtonKind::Quiet).clicked() {
                     disconnect(app, None);
+                }
+                if app.settings.saved_logins.contains_key(&remote::host_key(&conn.base)) && ui_kit::button(ui, &lang.t("remote.forget"), ButtonKind::Quiet).clicked() {
+                    forget(app, &conn.base);
+                    app.toasts.push(Tone::Success, lang.t("remote.forgotten"), String::new());
                 }
                 // Le même serveur dans le navigateur (gestion des partages, modèles…).
                 if ui_kit::button(ui, &lang.t("remote.open_site"), ButtonKind::Secondary).clicked() {

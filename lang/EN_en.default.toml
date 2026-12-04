@@ -50,6 +50,12 @@ removed = "List deleted"
 upload = "Upload templates…"
 upload_help = "Markdown files go into the folder shown (you can also drop them on the window)."
 uploaded = "Templates uploaded"
+remember = "Stay connected"
+remember_help = "The password is kept encrypted for your account on this computer; the program reconnects by itself at startup."
+forget = "Forget this connection"
+forgotten = "Saved connection removed"
+connecting = "Connecting to {server}…"
+saved_invalid = "The saved password was refused: enter it again."
 
 [accounts_page]
 title = "Accounts and rights"

@@ -50,6 +50,12 @@ removed = "Liste gelöscht"
 upload = "Vorlagen hochladen…"
 upload_help = "Markdown-Dateien kommen in den angezeigten Ordner (Sie können sie auch auf das Fenster ziehen)."
 uploaded = "Vorlagen hochgeladen"
+remember = "Verbunden bleiben"
+remember_help = "Das Passwort wird für Ihr Konto auf diesem Rechner verschlüsselt gespeichert; das Programm verbindet sich beim Start selbst."
+forget = "Diese Verbindung vergessen"
+forgotten = "Gespeicherte Verbindung entfernt"
+connecting = "Verbindung mit {server}…"
+saved_invalid = "Das gespeicherte Passwort wurde abgelehnt: bitte erneut eingeben."
 
 [accounts_page]
 title = "Konten und Rechte"
