@@ -200,6 +200,11 @@ impl Connection {
         Ok(())
     }
 
+    /// Envoie un fichier Markdown comme nouveau modèle (ou liste de son espace) dans `parent`.
+    pub fn import(&self, parent: &str, name: &str, text: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/import", &[("parent", parent), ("name", name), ("text", text)])
+    }
+
     /// Se retirer d'une liste partagée (le serveur exige la confirmation explicite).
     pub fn leave(&self, path: &str) -> Result<(), RemoteError> {
         self.post_form("/api/leave", &[("path", path), ("confirm", "1")])

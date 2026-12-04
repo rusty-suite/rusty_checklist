@@ -890,8 +890,14 @@ impl eframe::App for App {
 
         // Fichiers déposés sur la fenêtre.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        for f in dropped {
-            self.open(&f);
+        // Page « Serveurs » connectée : les fichiers Markdown partent dans le dossier affiché
+        // (nouveaux modèles) ; ailleurs, ils s'ouvrent ici.
+        if self.section == Section::Remote && self.remote_ui.conn.is_some() && dropped.iter().any(|f| crate::ui::remote::is_markdown(f)) {
+            self.remote_ui.upload(ctx, dropped);
+        } else {
+            for f in dropped {
+                self.open(&f);
+            }
         }
 
         // ── Châssis : barre d'état, menu latéral, barre d'outils ─────────────────

@@ -22,6 +22,8 @@ enum Task {
     Searched(Result<Search, RemoteError>),
     /// Action d'un menu (renommer, se retirer, supprimer) : clé du message de réussite.
     Acted(Result<(), RemoteError>, &'static str),
+    /// Fichiers envoyés comme modèles : (envoyés, refusés).
+    Imported(usize, usize),
 }
 
 /// Action du menu du clic droit d'une liste.
@@ -104,10 +106,41 @@ impl RemoteUi {
         self.run(ctx, move || Task::Searched(conn.search(&q)));
     }
 
+    /// Envoie des fichiers Markdown locaux dans le dossier affiché (un par un, en arrière-plan).
+    pub fn upload(&mut self, ctx: &egui::Context, files: Vec<std::path::PathBuf>) {
+        let Some(conn) = self.conn.clone() else { return };
+        let parent = self.browse.path.clone();
+        let files: Vec<_> = files.into_iter().filter(|f| is_markdown(f)).collect();
+        if files.is_empty() || self.task.is_some() {
+            return;
+        }
+        self.run(ctx, move || {
+            let (mut sent, mut refused) = (0, 0);
+            for f in files {
+                let name = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let ok = std::fs::read_to_string(&f).ok().filter(|t| !t.trim().is_empty() && t.len() <= IMPORT_MAX).is_some_and(|text| conn.import(&parent, &name, &text).is_ok());
+                if ok {
+                    sent += 1;
+                } else {
+                    refused += 1;
+                }
+            }
+            Task::Imported(sent, refused)
+        });
+    }
+
     fn open(&mut self, ctx: &egui::Context, path: String) {
         let Some(conn) = self.conn.clone() else { return };
         self.run(ctx, move || Task::Opened(conn.list(&path)));
     }
+}
+
+/// Taille maximale d'un fichier envoyé (comme l'import web).
+const IMPORT_MAX: usize = 200_000;
+
+/// Fichier Markdown (ou texte) envoyable comme modèle.
+pub fn is_markdown(p: &std::path::Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["md", "markdown", "txt"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Texte d'une erreur réseau.
@@ -242,6 +275,14 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
             Err(RemoteError::Session) => disconnect(app, Some(lang.t("remote.err_session"))),
             Err(e) => app.remote_ui.error = Some(error_text(&lang, &e)),
         },
+        Task::Imported(sent, refused) => {
+            let mut text = lang.t("web.import_done").replace("{n}", &sent.to_string());
+            if refused > 0 {
+                text = format!("{text} {}", lang.t("web.import_failed").replace("{n}", &refused.to_string()));
+            }
+            app.toasts.push(if refused == 0 { Tone::Success } else { Tone::Warning }, lang.t("remote.uploaded"), text);
+            app.remote_ui.reload(ctx);
+        }
         Task::Acted(result, done) => match result {
             Ok(()) => {
                 app.toasts.push(Tone::Success, lang.t(done), String::new());
@@ -409,6 +450,7 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     let mut open: Option<String> = None;
     let mut go: Option<String> = None;
     let mut act: Option<(EntryAction, RemoteEntry)> = None;
+    let mut upload: Option<Vec<std::path::PathBuf>> = None;
     // Recherche : mots, fautes de frappe tolérées (calculée par le serveur, selon les droits).
     ui.add_space(tk::SPACE_2);
     let mut do_search = false;
@@ -492,6 +534,15 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui_kit::row_separator(ui);
+        // Envoyer des modèles dans ce dossier (fichiers Markdown ; aussi par glisser-déposer).
+        ui.horizontal_wrapped(|ui| {
+            if ui_kit::button_icon(ui, ui_kit::icons::phosphor::UPLOAD_SIMPLE, &lang.t("remote.upload"), ButtonKind::Secondary).on_hover_text(lang.t("remote.upload_help")).clicked() {
+                if let Some(files) = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown", "txt"]).pick_files() {
+                    upload = Some(files);
+                }
+            }
+            ui.label(Text::Caption.rich(lang.t("remote.upload_help")).color(tk::TEXT_MUTED));
+        });
         if app.remote_ui.browse.entries.is_empty() {
             ui.label(Text::Body.rich(lang.t("web.empty_folder")).color(tk::TEXT_MUTED));
         }
@@ -521,6 +572,9 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(p) = open {
         app.remote_ui.open(&ctx, p);
+    }
+    if let Some(files) = upload {
+        app.remote_ui.upload(&ctx, files);
     }
     entry_dialog(app, &ctx);
 }
