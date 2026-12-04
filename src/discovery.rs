@@ -1,11 +1,14 @@
 //! Découverte des serveurs Rusty Checklist du réseau local (client lourd).
 //!
-//! Chaque serveur annonce le service [`super::SERVICE_TYPE`] par mDNS avec l'empreinte de
+//! Chaque serveur annonce le service [`SERVICE_TYPE`] par mDNS avec l'empreinte de
 //! son certificat. La recherche tourne dans un fil séparé (elle dure quelques secondes) ;
 //! l'interface relève le résultat avec [`Discovery::poll`]. L'empreinte annoncée permet de
 //! vérifier, dans le navigateur, que le certificat présenté est bien celui du serveur.
 
 use std::net::IpAddr;
+
+/// Type DNS-SD annoncé par les serveurs Rusty Checklist (`rusty_checklist_server`).
+pub const SERVICE_TYPE: &str = "_rusty-checklist._tcp.local.";
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
@@ -46,7 +49,7 @@ impl Discovery {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new().name("rcl-discovery".into()).spawn(move || {
-            let result = rusty_server::mdns::browse(super::SERVICE_TYPE, BROWSE_TIME).map(|list| list.into_iter().map(to_remote).collect());
+            let result = rusty_server::mdns::browse(SERVICE_TYPE, BROWSE_TIME).map(|list| list.into_iter().map(to_remote).collect());
             let _ = tx.send(result);
             ctx.request_repaint();
         });

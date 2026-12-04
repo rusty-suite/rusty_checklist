@@ -10,6 +10,7 @@
 // =============================================================================
 
 mod app;
+mod discovery;
 mod document;
 mod editor;
 pub use checklist_core::highlight;
@@ -23,8 +24,6 @@ mod pdf;
 pub use checklist_core::protocol;
 mod remote;
 pub use checklist_core::search;
-mod serve;
-mod server;
 pub use checklist_core::stats;
 mod templates;
 mod ui;
@@ -34,18 +33,16 @@ use rusty_core::{instance, journal, settings, update};
 fn main() -> eframe::Result<()> {
     // Agent utilisateur des connexions au serveur (bibliothèque commune).
     checklist_core::connection::set_user_agent(&app::user_agent());
-    // Mode service : serveur sans fenêtre, dossier de données imposé par le service.
+    // Ancien mode service (versions ≤ 0.13, serveur intégré) : le serveur est maintenant le
+    // programme `rusty_checklist_server`. Un service encore installé ne doit jamais ouvrir de
+    // fenêtre : on s'arrête en l'expliquant dans le journal.
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let Some(data) = rusty_server::service::serve_args(&raw) {
         let work_dir = data.unwrap_or_else(|| rusty_core::paths::data_dir(app::APP_ID));
         let _ = std::fs::create_dir_all(&work_dir);
         journal::init(app::APP_ID, app::VERSION, &work_dir);
-        rusty_core::lang::install_local(lang::PACKS, &work_dir, app::VERSION);
-        if let Err(e) = serve::run(work_dir) {
-            log::error!("Serveur en service : démarrage impossible : {e}");
-            std::process::exit(1);
-        }
-        return Ok(());
+        log::error!("Le serveur n'est plus dans ce programme : installez rusty_checklist_server (il reprend comptes, droits et certificat), puis retirez ce service.");
+        std::process::exit(2);
     }
     let work_dir = rusty_core::paths::data_dir(app::APP_ID);
     journal::init(app::APP_ID, app::VERSION, &work_dir);
@@ -90,6 +87,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         app::APP_NAME,
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back, args, !new_window)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, lang, work_dir, settings, args_rx, rolled_back, args)))),
     )
 }
