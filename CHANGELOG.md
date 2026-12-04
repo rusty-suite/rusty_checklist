@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- Linux : le logo du programme s'affiche dans le dock et la barre des tâches (identifiant d'application = lanceur du paquet .deb).
+
 ### Ajouté
 - **Mode service** (standard Rusty Suite) : page Serveur, panneau « Mode service » pour installer le serveur en service (démarre avec l'ordinateur, redémarre seul après une panne, sans fenêtre), le redémarrer ou le retirer, avec son état (en marche depuis…, adresses). Droits d'administration demandés au système (UAC, `pkexec`). Lancement sans fenêtre : `--serve --data <dossier>`.
 
