@@ -60,6 +60,9 @@ pub struct Change {
     /// changer) : la page continue sur la copie. Seulement dans la réponse.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved: Option<String>,
+    /// Nom donné à cette nouvelle checklist de travail (à proposer de renommer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_name: Option<String>,
 }
 
 /// Textes de la vue web (traduits par le programme, langue de l'interface).
@@ -319,9 +322,21 @@ fn copies_of(st: &AppState, who: &str) -> super::copies::Copies {
     super::copies::Copies::load(&personal_dir(st, who))
 }
 
-/// Nom affiché d'une liste de l'espace personnel (copie : le nom de son modèle).
+/// Nom affiché d'une liste de l'espace personnel (copie : le nom qu'on lui a donné).
 fn mine_name(copies: &super::copies::Copies, rel: &str) -> String {
     copies.display_name(rel)
+}
+
+/// Précision d'une checklist de travail : le modèle dont elle vient (vide sinon). Elle la
+/// distingue du modèle dans les listes, même si on lui a laissé un nom proche.
+fn mine_sub(st: &AppState, copies: &super::copies::Copies, rel: &str) -> String {
+    copies.info(rel).map(|c| c.source.as_str()).filter(|s| !s.is_empty()).map(|s| (st.t)("web.from_template").replace("{name}", &stem_of(s))).unwrap_or_default()
+}
+
+/// Nom par défaut d'une nouvelle checklist de travail : le nom du modèle et la date du jour,
+/// pour ne jamais la confondre avec le modèle (l'utilisateur est invité à la renommer).
+pub fn working_name(template: &str, date: &str) -> String {
+    format!("{template} ({date})")
 }
 
 fn personal_store(st: &AppState, who: &str) -> Option<Arc<Store>> {
@@ -606,7 +621,7 @@ fn my_checklists(st: &AppState, who: &str) -> Vec<Card> {
     if let Some(store) = personal_store(st, who) {
         for e in store.all_lists(&|_| true) {
             let modified = e.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            cards.push(Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified });
+            cards.push(Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: mine_sub(&st, &copies, &e.path), progress: e.progress, state: CardState::Progress, modified });
         }
     }
     let groups = st.accounts.read().map(|a| a.group_names_of(who)).unwrap_or_default();
@@ -776,7 +791,7 @@ async fn folder(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath
                 if e.is_dir {
                     folder_card(&format!("~/{}", e.path), &e.name)
                 } else {
-                    card_html(&st, &Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified: 0 })
+                    card_html(&st, &Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: mine_sub(&st, &copies, &e.path), progress: e.progress, state: CardState::Progress, modified: 0 })
                 }
             })
             .collect();
@@ -974,6 +989,24 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
     }
     let owner_line = if owner.is_empty() { String::new() } else { format!("<p class=\"muted\">{}</p>", esc(&t("web.owner").replace("{name}", &owner))) };
     let name_line = if tg.mine || a.shared { format!("<p class=\"list-name\"><strong>{}</strong></p>", esc(&display)) } else { String::new() };
+    let from_line = match (&source, tg.mine) {
+        (Some(src), true) => format!("<p class=\"muted from\">{}</p>", esc(&t("web.from_template").replace("{name}", &stem_of(src)))),
+        _ => String::new(),
+    };
+    // Modèle rempli pour la première fois : la checklist de travail créée est proposée au
+    // renommage (formulaire montré par la page à la création, voir app.js).
+    let rename_new = if auto_copy {
+        format!(
+            "<form id=\"rename-new\" class=\"rename-new card\" hidden><p><strong>{title}</strong></p><p class=\"muted\">{text}</p>\
+             <input name=\"name\" required maxlength=\"120\" aria-label=\"{title}\"> <button type=\"submit\">{save}</button> <button type=\"button\" class=\"quiet\" data-keep>{keep}</button></form>",
+            title = esc(&t("web.rename_new_title")),
+            text = esc(&t("web.rename_new_text")),
+            save = esc(&t("web.rename_save")),
+            keep = esc(&t("web.rename_new_keep")),
+        )
+    } else {
+        String::new()
+    };
     let dir = tg.rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let mut body = format!(
         "{crumbs}<div class=\"listhead\" data-path=\"{p}\" data-version=\"{version}\" data-fill=\"{fill}\" data-copy=\"{auto_copy}\" data-copied=\"{copied}\" data-badge=\"{badge_mine}\" \
@@ -981,7 +1014,7 @@ async fn list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, UrlPath(p
          data-msg-locked=\"{m_locked}\" data-msg-denied=\"{m_denied}\" data-msg-missing=\"{m_missing}\" data-msg-full=\"{m_full}\" data-msg-changed=\"{m_changed}\" \
          data-msg-saving=\"{m_saving}\" data-msg-saved=\"{m_saved}\" data-msg-unsaved=\"{m_unsaved}\" data-msg-retry=\"{m_retry}\" \
          data-msg-pending=\"{m_pending}\" data-msg-conflict=\"{m_conflict}\" data-msg-conflict-by=\"{m_conflict_by}\" data-msg-synced=\"{m_synced}\" \
-         data-state-names=\"{state_names}\" data-note-word=\"{note_word}\">{name_line}{badge}{owner_line}<p class=\"muted explain\">{explain}</p>{shared_line}{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div></div>\
+         data-state-names=\"{state_names}\" data-note-word=\"{note_word}\">{name_line}{badge}{from_line}{owner_line}<p class=\"muted explain\">{explain}</p>{shared_line}{prog}<p class=\"save-state\" id=\"save-state\" aria-live=\"polite\"></p><div class=\"actions\">{actions}</div>{rename_new}</div>\
          <div id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\" hidden></div><div class=\"doc\">",
         m_off = esc(&t("web.msg_offline")),
         m_session = esc(&t("web.msg_session")),
@@ -1279,7 +1312,9 @@ async fn api_edit(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Json(
                     log::warn!("Historique non enregistré : {e}");
                 }
             }
-            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: to_state.into(), note: after.note.clone(), version, by: who, label: after.label, at, moved };
+            // Nouvelle checklist de travail : son nom, pour proposer de la renommer.
+            let moved_name = moved.as_ref().map(|_| copies_of(&st, &who).display_name(&tg.rel));
+            let change = Change { key: tg.key(&who), path: tg.url_path(), line: req.line, state: to_state.into(), note: after.note.clone(), version, by: who, label: after.label, at, moved, moved_name };
             let _ = st.changes.send(change.clone());
             Json(change).into_response()
         }
@@ -1439,7 +1474,8 @@ fn make_copy(st: &AppState, who: &str, tg: &Target) -> Option<String> {
     let file = super::copies::new_copy_file();
     match mine.create_list("", &file, &text) {
         Ok(path) => {
-            let name = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
+            let template = tg.rel.rsplit('/').next().unwrap_or("liste").trim_end_matches(".md").to_string();
+            let name = working_name(&template, &chrono::Local::now().format("%Y-%m-%d").to_string());
             copies.add(&path, super::copies::CopyInfo { source: tg.rel.clone(), name, shared: None });
             if let Err(e) = copies.save(&dir) {
                 log::warn!("Index des copies non enregistré : {e}");
@@ -1946,7 +1982,7 @@ async fn api_browse(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Que
                 entries.push(crate::protocol::RemoteEntry { path, name: e.name.clone(), is_dir: true, shared: false, mine: tg.mine, progress: None, state: String::new(), sub: String::new() });
             }
         } else if tg.mine {
-            let c = Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: String::new(), progress: e.progress, state: CardState::Progress, modified: 0 };
+            let c = Card { url: format!("~/{}", e.path), name: mine_name(&copies, &e.path), sub: mine_sub(&st, &copies, &e.path), progress: e.progress, state: CardState::Progress, modified: 0 };
             entries.push(remote_entry(&c));
         } else if let Some(c) = shared_tree_card(&st, &who, &copies, &shares, &e.path, e.progress) {
             entries.push(remote_entry(&c));
@@ -1986,7 +2022,8 @@ async fn api_list(AxState(st): AxState<Arc<AppState>>, headers: HeaderMap, Query
             list.truncate(RECENT_MAX);
         }
     }
-    Json(crate::protocol::ListData { path: url, text, version, shared: a.shared, mine: tg.mine, fill: a.fill, copy: a.copy }).into_response()
+    let name = if tg.mine { copies_of(&st, &who).display_name(&tg.rel) } else if a.shared { st.shares.read().map(|s| shared_name(&s, &tg.rel)).unwrap_or_default() } else { stem_of(&tg.rel) };
+    Json(crate::protocol::ListData { path: url, text, version, shared: a.shared, mine: tg.mine, fill: a.fill, copy: a.copy, name }).into_response()
 }
 
 /// Événements en direct (Server-Sent Events) d'une liste : modifications faites par les autres.

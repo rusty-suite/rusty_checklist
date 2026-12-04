@@ -157,6 +157,10 @@ pub struct App {
     pub server_form: crate::ui::server::ServerForm,
     /// Client : connexion à un serveur et listes distantes.
     pub remote_ui: crate::ui::remote::RemoteUi,
+    /// Checklist de travail tout juste créée depuis un modèle : nom proposé, à confirmer.
+    pub rename_prompt: Option<crate::ui::remote::RenamePrompt>,
+    /// Renommage envoyé au serveur : (onglet, nom, résultat).
+    pub rename_rx: Option<Receiver<crate::ui::remote::RenameResult>>,
     /// Envois d'instructions en cours (onglet, résultat) et relectures (onglet, liste lue).
     syncs: Vec<(u64, Receiver<crate::remote::SyncResult>)>,
     fetches: Vec<(u64, Receiver<Result<crate::protocol::ListData, crate::remote::RemoteError>>)>,
@@ -220,6 +224,8 @@ impl App {
             discovery: Default::default(),
             mode: DocMode::Fill,
             remote_ui: Default::default(),
+            rename_prompt: None,
+            rename_rx: None,
             syncs: Vec::new(),
             fetches: Vec::new(),
             last_refresh: 0.0,
@@ -379,6 +385,13 @@ impl App {
         let Some(doc) = self.docs.iter_mut().find(|d| d.id == id) else { return };
         let Some(link) = doc.remote.as_mut() else { return };
         link.path = result.path;
+        // Modèle commencé : la checklist de travail créée prend son nom, proposé au renommage.
+        if let Some(name) = result.moved_name {
+            link.name = name.clone();
+            link.is_template = false;
+            link.mine = true;
+            self.rename_prompt = Some(crate::ui::remote::RenamePrompt { doc: id, name });
+        }
         for (line, state, note) in &result.applied {
             crate::remote::set_line(&mut link.synced, *line, state, note);
         }
@@ -923,6 +936,7 @@ impl eframe::App for App {
         }
 
         crate::ui::confirm(self, ctx);
+        crate::ui::remote::rename_dialog(self, ctx);
         self.kit_windows(ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
