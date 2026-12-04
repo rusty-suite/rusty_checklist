@@ -1,6 +1,12 @@
+[workspace]
+members = [".", "crates/checklist_core"]
+
+[workspace.package]
+version = "0.13.0"
+
 [package]
 name = "rusty_checklist"
-version = "0.13.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Rusty Checklist : créer, remplir et partager des checklists Markdown (statuts, notes, champs, rapports)"
@@ -12,6 +18,8 @@ name = "rusty_checklist"
 path = "src/main.rs"
 
 [dependencies]
+# Bibliothèque commune au client et au serveur (voir crates/checklist_core)
+checklist_core = { path = "crates/checklist_core" }
 eframe = { version = "0.31", features = ["default"] }
 egui = "0.31"
 # Charte Rusty Suite : thème, composants, logo, langues, mise à jour (version épinglée)

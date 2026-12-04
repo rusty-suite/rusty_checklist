@@ -19,6 +19,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ### Modifié
 - Kit Rusty Suite v0.12.1.
+- Structure : bibliothèque commune `checklist_core` (modèle, Markdown, protocole, export, recherche, écriture sûre), première étape de la séparation en client (`rusty_checklist`) et serveur (`rusty_checklist_server`).
 
 ## [0.13.0] - 2026-12-04
 

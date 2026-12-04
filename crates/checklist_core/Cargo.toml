@@ -1,0 +1,10 @@
+[package]
+name = "checklist_core"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Rusty Checklist : modèle, Markdown, protocole et règles communes au client et au serveur"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

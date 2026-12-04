@@ -798,6 +798,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "checklist_core"
+version = "0.13.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3313,6 +3320,7 @@ version = "0.13.0"
 dependencies = [
  "axum",
  "axum-server",
+ "checklist_core",
  "chrono",
  "eframe",
  "egui",
