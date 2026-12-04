@@ -6,7 +6,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/)
 et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) :
 `MAJEUR.MINEUR.CORRECTIF`, tags Git `vX.Y.Z` identiques à la version de `Cargo.toml`.
 
-## [Non publié]
+## [Non publié]
+
+## [0.14.0] - 2026-12-04
 
 ### Corrigé
 - Linux : le logo du programme s'affiche dans le dock et la barre des tâches (identifiant d'application = lanceur du paquet .deb).
