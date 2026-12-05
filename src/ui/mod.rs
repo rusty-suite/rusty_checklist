@@ -48,8 +48,13 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
             }
         }
         let dirty = app.current().is_some_and(|d| d.is_dirty());
-        let kind = if dirty { ButtonKind::Primary } else { ButtonKind::Secondary };
-        if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ui_kit::icons::phosphor::FLOPPY_DISK, &l.t("toolbar.save"), kind), crate::keys::SAVE).clicked() {
+        // Brouillon (connecté) : le même bouton l'envoie au serveur, mis en avant.
+        let draft = app.current().is_some_and(|d| d.draft) && app.remote_ui.conn.is_some();
+        let (icon, label) = if draft { (ui_kit::icons::phosphor::CLOUD_ARROW_UP, l.t("save_server.title")) } else { (ui_kit::icons::phosphor::FLOPPY_DISK, l.t("toolbar.save")) };
+        let kind = if dirty || draft { ButtonKind::Primary } else { ButtonKind::Secondary };
+        let r = ui_kit::button_icon(ui, icon, &label, kind);
+        let r = if draft { r.on_hover_text(l.t("save_server.draft_text")) } else { r };
+        if ui_kit::shortcut_hint(r, crate::keys::SAVE).clicked() {
             a = ToolbarAction::Save;
         }
         ui.separator();
