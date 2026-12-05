@@ -170,6 +170,8 @@ page_of = "Pagina {page} / {total}"
 
 [right]
 read = "Leggere"
+hidden = "Nascosto"
+hidden_help = "La cartella e tutto il suo contenuto sono invisibili, anche se un gruppo o una cartella superiore dà un diritto. Prevale su tutti gli altri diritti (tranne il ruolo di amministratore)."
 use = "Usare"
 collaborate = "Collaborare"
 create = "Creare"

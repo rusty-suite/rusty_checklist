@@ -170,6 +170,8 @@ page_of = "Page {page} / {total}"
 
 [right]
 read = "Read"
+hidden = "Hidden"
+hidden_help = "The folder and everything in it are invisible, even if a group or a parent folder gives a right. Wins over every other right (except the administrator role)."
 use = "Use"
 collaborate = "Collaborate"
 create = "Create"
