@@ -170,6 +170,8 @@ page_of = "Page {page} / {total}"
 
 [right]
 read = "Lire"
+hidden = "Masqué"
+hidden_help = "Le dossier et tout son contenu sont invisibles, même si un groupe ou un dossier parent donne un droit. L'emporte sur tous les autres droits (sauf le rôle d'administrateur)."
 use = "Utiliser"
 collaborate = "Collaborer"
 create = "Créer"

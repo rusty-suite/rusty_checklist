@@ -170,6 +170,8 @@ page_of = "Seite {page} / {total}"
 
 [right]
 read = "Lesen"
+hidden = "Verborgen"
+hidden_help = "Der Ordner und sein ganzer Inhalt sind unsichtbar, auch wenn eine Gruppe oder ein übergeordneter Ordner ein Recht gibt. Hat Vorrang vor allen anderen Rechten (ausser der Administratorrolle)."
 use = "Verwenden"
 collaborate = "Zusammenarbeiten"
 create = "Erstellen"

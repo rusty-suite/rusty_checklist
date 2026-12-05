@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Accès direct (serveur 0.4 ou plus) : la page Serveurs ne montre que les dossiers où l'on a un droit, en premier niveau, sans les dossiers parents ; droit « Masqué » dans la page Administration.
+
 ## [0.14.1] - 2026-12-04
 
 ### Corrigé
