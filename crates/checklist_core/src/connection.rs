@@ -50,6 +50,9 @@ pub enum RemoteError {
     /// Modification refusée par le serveur (`conflict`, `changed`, `locked`…).
     Refused(EditRefusal),
     Network(String),
+    /// Mot de passe accepté, double authentification active : le code temporaire est demandé
+    /// (jeton du second pas, à renvoyer avec le code par [`connect_code`]).
+    TwoFactor(String),
 }
 
 /// Empreinte SHA-256 d'un certificat, au format du serveur (`AB:CD:…`).
@@ -174,8 +177,35 @@ pub fn connect(base: &str, fingerprint: &str, user: &str, password: &str) -> Res
         Err(ureq::Error::Status(401 | 429, _)) => return Err(RemoteError::Login),
         Err(e) => return Err(call_error(e, &seen, fingerprint)),
     };
-    let cookie = resp.header("set-cookie").and_then(|c| c.split(';').next()).map(str::to_string).ok_or(RemoteError::Login)?;
-    let info: SessionInfo = a.get(&format!("{base}/api/session")).set("Cookie", &cookie).call().map_err(|e| call_error(e, &seen, fingerprint))?.into_json().map_err(|e| RemoteError::Network(e.to_string()))?;
+    let Some(cookie) = resp.header("set-cookie").and_then(|c| c.split(';').next()).map(str::to_string) else {
+        // Pas de session mais la page du code : double authentification active sur ce compte.
+        let page = resp.into_string().unwrap_or_default();
+        return Err(match page.split("name=\"token\" value=\"").nth(1).and_then(|r| r.split('"').next()) {
+            Some(token) if !token.is_empty() => RemoteError::TwoFactor(token.to_string()),
+            _ => RemoteError::Login,
+        });
+    };
+    session(a, base, fingerprint, cookie, &seen)
+}
+
+/// Second pas de la connexion : le code temporaire de l'application d'authentification, avec
+/// le jeton reçu dans [`RemoteError::TwoFactor`].
+pub fn connect_code(base: &str, fingerprint: &str, token: &str, code: &str) -> Result<Connection, RemoteError> {
+    let seen = Arc::new(Mutex::new(None));
+    let a = agent(Some(fingerprint.to_string()), seen.clone())?;
+    let resp = match a.post(&format!("{base}/login/code")).send_form(&[("token", token), ("code", code)]) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(401 | 429, _)) => return Err(RemoteError::Login),
+        Err(e) => return Err(call_error(e, &seen, fingerprint)),
+    };
+    // Jeton expiré (5 minutes) : le serveur renvoie vers la page de connexion, sans session.
+    let cookie = resp.header("set-cookie").and_then(|c| c.split(';').next()).map(str::to_string).ok_or(RemoteError::Session)?;
+    session(a, base, fingerprint, cookie, &seen)
+}
+
+/// Session ouverte : lit le compte et le jeton anti-CSRF.
+fn session(a: ureq::Agent, base: &str, fingerprint: &str, cookie: String, seen: &Arc<Mutex<Option<String>>>) -> Result<Connection, RemoteError> {
+    let info: SessionInfo = a.get(&format!("{base}/api/session")).set("Cookie", &cookie).call().map_err(|e| call_error(e, seen, fingerprint))?.into_json().map_err(|e| RemoteError::Network(e.to_string()))?;
     Ok(Connection { base: base.to_string(), fingerprint: fingerprint.to_string(), user: info.user, admin: info.admin, agent: a, cookie, csrf: info.csrf })
 }
 

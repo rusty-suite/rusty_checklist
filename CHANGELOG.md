@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.15.2] - 2026-12-06
+
+### Corrigé
+- **Connexion impossible avec la double authentification** : le client demande maintenant le code à 6 chiffres de l'application d'authentification après le mot de passe (code faux : nouvel essai ; « Rester connecté » mémorise le mot de passe, le code reste demandé).
+
 ## [0.15.1] - 2026-12-05
 
 ### Modifié
