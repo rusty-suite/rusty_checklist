@@ -500,3 +500,15 @@ err_self = "Non puoi eliminare il tuo account amministratore né toglierti quest
 err_last_admin = "Deve restare almeno un amministratore."
 err_right = "Diritto sconosciuto."
 err_folder = "Impossibile creare la cartella qui (nome usato, non valido o posizione sconosciuta)."
+
+[save_server]
+title = "Salva sul server"
+help = "Connessi a un server, le checklist si salvano solo lì. Per tenere una copia su questo computer: Esporta."
+name = "Nome"
+here = "Salva qui"
+no_folder = "Nessuna sottocartella qui."
+no_right = "Non puoi creare in questa cartella: scegli Le mie liste o una cartella in cui hai il diritto Creare."
+refused = "Rifiutato dal server (nome già usato o nessun diritto di creare qui)."
+saved = "Salvata sul server"
+draft_title = "Bozza: non ancora sul server"
+draft_text = "Componila, poi salvala sul server (Ctrl+S)."

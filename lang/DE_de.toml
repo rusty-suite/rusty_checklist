@@ -500,3 +500,15 @@ err_self = "Sie können Ihr eigenes Administratorkonto oder diese Rolle nicht en
 err_last_admin = "Es muss mindestens ein Administrator bleiben."
 err_right = "Unbekanntes Recht."
 err_folder = "Ordner kann hier nicht erstellt werden (Name vergeben, ungültig oder Ort unbekannt)."
+
+[save_server]
+title = "Auf dem Server speichern"
+help = "Mit einem Server verbunden, werden Checklisten nur dort gespeichert. Für eine Kopie auf diesem Rechner: Exportieren."
+name = "Name"
+here = "Hier speichern"
+no_folder = "Hier kein Unterordner."
+no_right = "Sie können in diesem Ordner nicht erstellen: wählen Sie Meine Listen oder einen Ordner mit dem Recht Erstellen."
+refused = "Vom Server abgelehnt (Name schon vergeben oder kein Recht, hier zu erstellen)."
+saved = "Auf dem Server gespeichert"
+draft_title = "Entwurf: noch nicht auf dem Server"
+draft_text = "Erstellen Sie sie und speichern Sie sie dann auf dem Server (Strg+S)."
