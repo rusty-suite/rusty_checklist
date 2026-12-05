@@ -657,9 +657,15 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             if ui.link(lang.t("web.folders")).clicked() {
                 go = Some(String::new());
             }
+            // Accès direct : les dossiers au-dessus du premier niveau du compte (`base`) ne
+            // sont pas montrés (même règle que la page web).
+            let hidden = app.remote_ui.browse.base.split('/').filter(|s| !s.is_empty()).count().saturating_sub(1);
             let mut acc = String::new();
-            for seg in app.remote_ui.browse.path.split('/').filter(|s| !s.is_empty()) {
+            for (i, seg) in app.remote_ui.browse.path.split('/').filter(|s| !s.is_empty()).enumerate() {
                 acc = if acc.is_empty() { seg.to_string() } else { format!("{acc}/{seg}") };
+                if i < hidden {
+                    continue;
+                }
                 ui.label("/");
                 if ui.link(seg).clicked() {
                     go = Some(acc.clone());

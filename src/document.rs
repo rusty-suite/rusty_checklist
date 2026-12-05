@@ -28,6 +28,9 @@ pub struct OpenDoc {
     /// Liste ouverte depuis un serveur : jamais écrite sur le disque, ses modifications
     /// partent au serveur sous forme d'instructions (voir `remote`).
     pub remote: Option<crate::remote::RemoteLink>,
+    /// Brouillon interne (connecté à un serveur) : « Enregistrer » l'envoie au serveur au lieu
+    /// de l'écrire sur le disque (voir `ui::server_save`).
+    pub draft: bool,
 }
 
 /// Prochain identifiant d'onglet.
@@ -61,13 +64,13 @@ impl OpenDoc {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         // UTF-8 attendu ; un caractère invalide est remplacé plutôt que de refuser le fichier.
         let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).into_owned();
-        Ok(Self { path: path.to_path_buf(), doc: markdown::parse(&text), mtime: meta.modified().ok(), dirty_since: None, id: next_id(), remote: None })
+        Ok(Self { path: path.to_path_buf(), doc: markdown::parse(&text), mtime: meta.modified().ok(), dirty_since: None, id: next_id(), remote: None, draft: false })
     }
 
     /// Liste d'un serveur, lue depuis `data`.
     pub fn remote(link: crate::remote::RemoteLink, label: &str) -> Self {
         let doc = link.synced.clone();
-        Self { path: PathBuf::from(label), doc, mtime: None, dirty_since: None, id: next_id(), remote: Some(link) }
+        Self { path: PathBuf::from(label), doc, mtime: None, dirty_since: None, id: next_id(), remote: Some(link), draft: false }
     }
 
     /// Nom affiché : liste d'un serveur, son nom (celui de la checklist de travail, distinct

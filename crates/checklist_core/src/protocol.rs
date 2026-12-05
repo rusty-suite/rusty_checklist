@@ -122,6 +122,14 @@ pub struct RemoteEntry {
 pub struct Browse {
     pub path: String,
     pub entries: Vec<RemoteEntry>,
+    /// Accès direct : dossier de premier niveau du compte qui contient `path` (vide : depuis
+    /// la racine). Le fil d'Ariane commence là ; les dossiers parents ne sont jamais montrés.
+    #[serde(default)]
+    pub base: String,
+    /// Le compte peut créer dans ce dossier (son espace, ou droit « Créer ») : le client y
+    /// propose « Enregistrer ici ».
+    #[serde(default)]
+    pub can_create: bool,
 }
 
 /// Accueil : mes listes en cours, celles où l'on m'a invité, celles que j'ai partagées.

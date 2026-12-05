@@ -170,6 +170,8 @@ page_of = "Page {page} / {total}"
 
 [right]
 read = "Lire"
+hidden = "Masqué"
+hidden_help = "Le dossier et tout son contenu sont invisibles, même si un groupe ou un dossier parent donne un droit. L'emporte sur tous les autres droits (sauf le rôle d'administrateur)."
 use = "Utiliser"
 collaborate = "Collaborer"
 create = "Créer"
@@ -498,3 +500,15 @@ err_self = "Vous ne pouvez pas supprimer votre propre compte administrateur ni v
 err_last_admin = "Il doit rester au moins un administrateur."
 err_right = "Droit inconnu."
 err_folder = "Dossier impossible à créer ici (nom pris, invalide, ou emplacement inconnu)."
+
+[save_server]
+title = "Enregistrer sur le serveur"
+help = "Connecté à un serveur, les checklists s'enregistrent uniquement sur lui. Pour garder une copie sur ce poste : Exporter."
+name = "Nom"
+here = "Enregistrer ici"
+no_folder = "Aucun sous-dossier ici."
+no_right = "Vous ne pouvez pas créer dans ce dossier : choisissez Mes listes ou un dossier où vous avez le droit Créer."
+refused = "Refusé par le serveur (nom déjà pris, ou pas le droit de créer ici)."
+saved = "Enregistrée sur le serveur"
+draft_title = "Brouillon : pas encore sur le serveur"
+draft_text = "Composez-la, puis enregistrez-la sur le serveur (Ctrl+S)."

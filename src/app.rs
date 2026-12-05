@@ -165,6 +165,8 @@ pub struct App {
     pub templates_all_languages: bool,
     /// Page Administration (serveur connecté, compte administrateur).
     pub admin_ui: crate::ui::admin::AdminUi,
+    /// « Enregistrer sur le serveur » (connecté : jamais sur le disque).
+    pub server_save: crate::ui::server_save::ServerSave,
     /// Client : connexion à un serveur et listes distantes.
     pub remote_ui: crate::ui::remote::RemoteUi,
     /// Checklist de travail tout juste créée depuis un modèle : nom proposé, à confirmer.
@@ -228,6 +230,7 @@ impl App {
             templates_rx: None,
             templates_all_languages: false,
             admin_ui: Default::default(),
+            server_save: Default::default(),
             discovery: Default::default(),
             mode: DocMode::Fill,
             remote_ui: Default::default(),
@@ -555,7 +558,12 @@ impl App {
     }
 
     /// Demande où créer une checklist, l'écrit puis l'ouvre ; `true` si elle est créée.
+    /// Connecté à un serveur : brouillon interne (jamais d'explorateur de fichiers), à
+    /// enregistrer ensuite sur le serveur.
     fn create_file(&mut self, title: &str, text: &str) -> bool {
+        if self.remote_ui.conn.is_some() {
+            return self.create_draft(title, text);
+        }
         let mut dialog = rfd::FileDialog::new().set_file_name(crate::templates::suggested_file_name(title)).add_filter(self.lang.t("open.filter"), &["md"]);
         if let Some(dir) = self.settings.recent.first().and_then(|p| p.parent()) {
             dialog = dialog.set_directory(dir);
@@ -573,6 +581,42 @@ impl App {
                 self.toasts.push(Tone::Error, self.lang.t("templates.failed"), e.to_string());
                 false
             }
+        }
+    }
+
+    /// Brouillon dans le dossier de données du programme, ouvert tout de suite.
+    fn create_draft(&mut self, title: &str, text: &str) -> bool {
+        let dir = self.work_dir.join("drafts");
+        let base = crate::templates::suggested_file_name(title);
+        let stem = base.trim_end_matches(".md").to_string();
+        let mut dest = dir.join(&base);
+        let mut n = 2;
+        while dest.exists() {
+            dest = dir.join(format!("{stem}-{n}.md"));
+            n += 1;
+        }
+        let written = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| crate::document::write_atomic(&dest, text).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            self.toasts.push(Tone::Error, self.lang.t("templates.failed"), e);
+            return false;
+        }
+        self.open(&dest);
+        if let Some(d) = self.docs.iter_mut().rev().find(|d| d.path == dest) {
+            d.draft = true;
+        }
+        self.toasts.push(Tone::Info, self.lang.t("save_server.draft_title"), self.lang.t("save_server.draft_text"));
+        true
+    }
+
+    /// « Enregistrer » demandé par l'utilisateur : un brouillon part au serveur (fenêtre
+    /// d'enregistrement), le reste s'enregistre comme d'habitude.
+    pub fn user_save(&mut self, ctx: &egui::Context, i: usize) {
+        if self.docs.get(i).is_some_and(|d| d.draft) && self.remote_ui.conn.is_some() {
+            // Contenu à jour dans le brouillon avant l'envoi.
+            self.save(i, false);
+            crate::ui::server_save::start(self, ctx, i);
+        } else {
+            self.save(i, false);
         }
     }
 
@@ -802,7 +846,7 @@ impl App {
             self.browse_open();
         }
         if pressed(Modifiers::COMMAND, Key::S) {
-            self.save(self.active, false);
+            self.user_save(ctx, self.active);
         }
         if pressed(Modifiers::COMMAND, Key::E) {
             self.export(ctx, Format::Pdf);
@@ -916,6 +960,7 @@ impl eframe::App for App {
         crate::ui::confirm(self, ctx);
         crate::ui::remote::rename_dialog(self, ctx);
         self.kit_windows(ctx);
+        crate::ui::server_save::show(self, ctx);
         crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
