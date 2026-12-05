@@ -7,6 +7,7 @@ pub mod home;
 pub mod list;
 pub mod page;
 pub mod remote;
+pub mod server_save;
 pub mod settings;
 pub mod templates;
 pub mod text_editor;
@@ -66,7 +67,7 @@ pub fn run_toolbar(app: &mut App, ctx: &egui::Context, a: ToolbarAction) {
     match a {
         ToolbarAction::None => {}
         ToolbarAction::Open => app.browse_open(),
-        ToolbarAction::Save => app.save(app.active, false),
+        ToolbarAction::Save => app.user_save(ctx, app.active),
         ToolbarAction::Export(f) => app.export(ctx, f),
         ToolbarAction::Reset => app.confirm = Some(Confirm::Reset(app.active)),
         ToolbarAction::Close => app.close(app.active),

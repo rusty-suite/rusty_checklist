@@ -126,6 +126,10 @@ pub struct Browse {
     /// la racine). Le fil d'Ariane commence là ; les dossiers parents ne sont jamais montrés.
     #[serde(default)]
     pub base: String,
+    /// Le compte peut créer dans ce dossier (son espace, ou droit « Créer ») : le client y
+    /// propose « Enregistrer ici ».
+    #[serde(default)]
+    pub can_create: bool,
 }
 
 /// Accueil : mes listes en cours, celles où l'on m'a invité, celles que j'ai partagées.
