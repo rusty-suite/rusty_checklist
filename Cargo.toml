@@ -2,7 +2,7 @@
 members = [".", "crates/checklist_core"]
 
 [workspace.package]
-version = "0.15.0"
+version = "0.15.1"
 
 [package]
 name = "rusty_checklist"

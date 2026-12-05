@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.15.1] - 2026-12-05
+
+### Modifié
+- Éditeur : plus de place pour la checklist. Brouillon non encore envoyé : le bouton « Enregistrer » de la barre d'outils devient « Enregistrer sur le serveur » et une petite étiquette « Brouillon » remplace le grand bandeau ; la barre de progression n'est plus affichée en mode Éditer / Texte.
+
 ## [0.15.0] - 2026-12-05
 
 ### Modifié
