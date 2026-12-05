@@ -74,6 +74,11 @@ pub struct RemoteUi {
     auto_running: bool,
     /// Animation d'ouverture : logo et serveur, de la connexion jusqu'au résultat affiché.
     splash: Option<(rusty_ui::rusty_logo::Logo, String)>,
+    /// Serveur et empreinte de la connexion en cours (pour le second pas).
+    connecting: Option<(String, String)>,
+    /// Double authentification : (serveur, empreinte, jeton) en attente du code saisi.
+    two_factor: Option<(String, String, String)>,
+    code: String,
 }
 
 impl RemoteUi {
@@ -179,6 +184,7 @@ pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
         RemoteError::NotFound => lang.t("web.msg_missing"),
         RemoteError::Refused(r) => lang.t(&format!("web.msg_{}", if r.error.is_empty() { "error" } else { &r.error })),
         RemoteError::Network(detail) => format!("{} ({detail})", lang.t("remote.err_network")),
+        RemoteError::TwoFactor(_) => lang.t("remote.code_needed"),
     }
 }
 
@@ -295,6 +301,8 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
             Ok(conn) => {
                 app.remote_ui.end_splash(ctx, true);
                 app.remote_ui.auto_running = false;
+                app.remote_ui.two_factor = None;
+                app.remote_ui.code.clear();
                 // « Rester connecté » : mot de passe chiffré pour ce compte sur ce poste.
                 if let Some(pw) = app.remote_ui.remember_pw.take() {
                     match rusty_core::secret::protect(&pw) {
@@ -312,10 +320,28 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 app.remote_ui.browse = Browse::default();
                 app.remote_ui.reload(ctx);
             }
+            // Mot de passe accepté, double authentification active : le code est demandé (le
+            // mot de passe à mémoriser est gardé jusqu'à la réussite du second pas).
+            Err(RemoteError::TwoFactor(token)) => {
+                app.remote_ui.splash = None;
+                app.remote_ui.auto_running = false;
+                app.remote_ui.password.clear();
+                if let Some((base, fp)) = app.remote_ui.connecting.clone() {
+                    app.remote_ui.two_factor = Some((base, fp, token));
+                }
+                app.remote_ui.code.clear();
+            }
+            // Code faux pendant le second pas : on peut réessayer (jeton encore valable).
+            Err(RemoteError::Login) if app.remote_ui.two_factor.is_some() => {
+                app.remote_ui.end_splash(ctx, false);
+                app.remote_ui.code.clear();
+                app.remote_ui.error = Some(lang.t("remote.code_wrong"));
+            }
             Err(e) => {
                 app.remote_ui.end_splash(ctx, false);
                 app.remote_ui.remember_pw = None;
                 app.remote_ui.password.clear();
+                app.remote_ui.two_factor = None;
                 // Mot de passe mémorisé refusé (changé sur le serveur) : oublié, à ressaisir.
                 if std::mem::take(&mut app.remote_ui.auto_running) && matches!(e, RemoteError::Login) {
                     let base = remote::normalize(&app.remote_ui.address);
@@ -374,6 +400,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
 fn login(app: &mut App, ctx: &egui::Context, base: String, fp: String) {
     let (user, password) = (app.remote_ui.user.trim().to_string(), app.remote_ui.password.clone());
     app.remote_ui.remember_pw = app.remote_ui.remember.then(|| password.clone());
+    app.remote_ui.connecting = Some((base.clone(), fp.clone()));
     if app.remote_ui.splash.is_none() {
         app.remote_ui.start_splash(ctx, &remote::host_key(&base));
     }
@@ -470,6 +497,36 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
         app.remote_ui.address = app.settings.last_server.clone();
         app.remote_ui.user = app.settings.last_user.clone();
         app.remote_ui.remember = app.settings.saved_logins.contains_key(&remote::host_key(&remote::normalize(&app.settings.last_server)));
+    }
+    // Double authentification : code de l'application d'authentification.
+    if let Some((base, fp, token)) = app.remote_ui.two_factor.clone() {
+        let mut send = false;
+        let mut cancel = false;
+        ui_kit::card(ui, |ui| {
+            ui.label(Text::LabelStrong.rich(lang.t("remote.code_title")).color(tk::TEXT_PRIMARY));
+            ui.label(Text::Body.rich(lang.t("remote.code_help")).color(tk::TEXT_SECONDARY));
+            ui.horizontal_wrapped(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut app.remote_ui.code).desired_width(120.0).char_limit(7).hint_text("123456"));
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if app.remote_ui.busy() {
+                    ui.spinner();
+                } else if ui_kit::button(ui, &lang.t("remote.connect"), ButtonKind::Primary).clicked() || enter {
+                    send = !app.remote_ui.code.trim().is_empty();
+                }
+                if ui_kit::button(ui, &lang.t("web.cancel"), ButtonKind::Quiet).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            app.remote_ui.two_factor = None;
+            app.remote_ui.remember_pw = None;
+        } else if send {
+            let code = app.remote_ui.code.trim().to_string();
+            app.remote_ui.start_splash(ui.ctx(), &remote::host_key(&base));
+            app.remote_ui.run(ui.ctx(), move || Task::Connected(remote::connect_code(&base, &fp, &token, &code)));
+        }
+        return;
     }
     // Premier contact : l'empreinte est montrée avant d'envoyer le mot de passe.
     if let Some((base, fp, announced)) = app.remote_ui.trust.clone() {
