@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Modifié
+- **Connecté à un serveur, les checklists s'enregistrent uniquement sur lui** : plus d'explorateur de fichiers du système ; une nouvelle checklist est un brouillon interne, puis « Enregistrer » (Ctrl+S) ouvre un explorateur intégré qui ne montre que Mes listes et les dossiers où l'on a un droit, « Enregistrer ici » seulement où l'on peut créer. Pour une copie sur son poste : Exporter.
+
 ### Ajouté
 - Accès direct (serveur 0.4 ou plus) : la page Serveurs ne montre que les dossiers où l'on a un droit, en premier niveau, sans les dossiers parents ; droit « Masqué » dans la page Administration.
 
