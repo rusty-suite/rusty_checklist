@@ -15,19 +15,6 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
     }
     tabs(app, ctx);
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tk::BG_WINDOW).inner_margin(ui_kit::theme::margin(tk::SPACE_4))).show(ctx, |ui| {
-        // Brouillon : pas encore sur le serveur.
-        if app.current().is_some_and(|d| d.draft) && app.remote_ui.conn.is_some() {
-            let mut send = false;
-            ui.horizontal_wrapped(|ui| {
-                ui_kit::banner(ui, ui_kit::Tone::Warning, &app.lang.t("save_server.draft_title"), Some(&app.lang.t("save_server.draft_text")));
-                send = ui_kit::button_icon(ui, ui_kit::icons::phosphor::CLOUD_ARROW_UP, &app.lang.t("save_server.title"), ui_kit::ButtonKind::Primary).clicked();
-            });
-            if send {
-                let i = app.active;
-                app.user_save(ui.ctx(), i);
-            }
-            ui.add_space(tk::SPACE_2);
-        }
         summary(app, ui);
         ui.add_space(tk::SPACE_3);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -145,10 +132,14 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
     let (counts, _) = stats::compute(&doc.doc);
     let lang = app.lang.clone();
     ui_kit::card(ui, |ui| {
-        // Barre segmentée : une couleur par état, dans l'ordre des états.
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 5.0, tk::BG_INPUT);
-        if counts.total > 0 {
+        // Barre segmentée : une couleur par état, dans l'ordre des états. Seulement pour
+        // remplir : en édition, la place va à l'éditeur.
+        let filling = app.mode == DocMode::Fill;
+        let (rect, _) = if filling { ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover()) } else { (egui::Rect::NOTHING, ui.response()) };
+        if filling {
+            ui.painter().rect_filled(rect, 5.0, tk::BG_INPUT);
+        }
+        if filling && counts.total > 0 {
             let mut x = rect.left();
             for s in State::ALL {
                 let n = counts.get(s);
@@ -160,8 +151,17 @@ fn summary(app: &mut App, ui: &mut egui::Ui) {
                 x += w;
             }
         }
-        ui.add_space(tk::SPACE_2);
+        if filling {
+            ui.add_space(tk::SPACE_2);
+        }
         ui.horizontal_wrapped(|ui| {
+            // Brouillon pas encore sur le serveur : petite étiquette (le bouton « Enregistrer
+            // sur le serveur » est dans la barre d'outils), pour laisser la place à l'éditeur.
+            if app.current().is_some_and(|d| d.draft) && app.remote_ui.conn.is_some() {
+                ui.label(Text::Label.rich(format!("{} {}", ui_kit::icons::phosphor::WARNING, lang.t("save_server.draft_title"))).color(tk::WARNING))
+                    .on_hover_text(lang.t("save_server.draft_text"));
+                ui.add_space(tk::SPACE_2);
+            }
             // Remplir les cases, ou éditer le contenu (types et textes des lignes).
             // Liste d'un serveur : elle se remplit (sa structure se modifie sur le serveur).
             let remote = app.current().is_some_and(|d| d.remote.is_some());
