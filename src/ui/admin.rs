@@ -160,7 +160,7 @@ fn accounts(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: 
                     }
                 });
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 // Renommer : droits, groupes, listes partagées et espace personnel suivent.
                 let new = a.renames.entry(format!("a:{}", acc.name)).or_default();
                 ui.add(egui::TextEdit::singleline(new).desired_width(160.0).char_limit(64).hint_text(lang.t("admin.new_name")));
@@ -168,7 +168,7 @@ fn accounts(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: 
                     *op = Some(AdminOp::RenameAccount { name: acc.name.clone(), new_name: std::mem::take(new).trim().to_string() });
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let pw = a.passwords.entry(acc.name.clone()).or_default();
                 ui_kit::password_field(ui, pw, None, Some(&lang.t("admin.new_password")));
                 if ui_kit::button(ui, &lang.t("admin.change_password"), ButtonKind::Secondary).clicked() && !pw.is_empty() {
@@ -233,7 +233,7 @@ fn groups(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: &A
         ui.add_space(tk::SPACE_1);
     }
     ui_kit::card(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut a.new_group).desired_width(180.0).char_limit(64).hint_text(lang.t("admin.new_group")));
             if ui_kit::button(ui, &lang.t("admin.create"), ButtonKind::Secondary).clicked() && !a.new_group.trim().is_empty() {
                 *op = Some(AdminOp::CreateGroup { name: std::mem::take(&mut a.new_group).trim().to_string() });

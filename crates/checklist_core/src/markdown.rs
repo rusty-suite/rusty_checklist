@@ -4,7 +4,7 @@
 //! |---|---|
 //! | `- [ ] texte {note}` | tâche vide, avec une note |
 //! | `[En cours]` `[Validé]` `[Annulé]` | états d'une tâche (lus aussi : `[x]` `[~]` `[-]` `[Fait]` `[Vide]`) |
-//! | `- ( ) texte {note}` | choix vide ; `(OK)` `(Pas OK)` (lu aussi : `(KO)`) |
+//! | `- ( ) texte {note}` | choix vide ; `(OK)` `(Pas OK)` (lu aussi : `(KO)`, `(Oui)`, `(Non)`, `(x)`…) |
 //! | `- Client {texte}` ou `### Client {texte}` | zone de texte seule |
 //! | `  > Note : …` sous une tâche | ancienne forme de note, reprise puis réécrite en `{ }` |
 //! | `<!-- noprint -->` en fin de ligne | ligne (ou section d'un titre) non imprimée |
@@ -60,11 +60,14 @@ fn parse_task(inner: &str) -> Option<TaskStatus> {
     }
 }
 
+/// Choix : vide, OK ou Pas OK. Lu aussi en oui / non (et leurs équivalents dans les langues
+/// de la suite) : une liste écrite à la main avec « (Oui) » reste une case cochable au lieu
+/// de devenir du texte. Écrit toujours `( )`, `(OK)`, `(Pas OK)`.
 fn parse_choice(inner: &str) -> Option<ChoiceStatus> {
     match norm(inner).as_str() {
-        "" => Some(ChoiceStatus::Todo),
-        "ok" => Some(ChoiceStatus::Ok),
-        "pas ok" | "ko" => Some(ChoiceStatus::Nok),
+        "" | "vide" => Some(ChoiceStatus::Todo),
+        "ok" | "x" | "oui" | "yes" | "ja" | "si" | "sì" | "o" | "y" => Some(ChoiceStatus::Ok),
+        "pas ok" | "ko" | "non" | "no" | "nein" | "n" | "nok" | "not ok" | "nicht ok" => Some(ChoiceStatus::Nok),
         _ => None,
     }
 }
@@ -253,6 +256,15 @@ mod tests {
         assert_eq!((items[1].kind, items[1].note.as_str()), (ItemKind::Task(TaskStatus::Done), "RAS"));
         assert_eq!(items[2].kind, ItemKind::Task(TaskStatus::Done));
         assert_eq!(items[3].kind, ItemKind::Choice(ChoiceStatus::Todo));
+        // Choix écrits en oui / non : toujours des cases.
+        let yn = parse("- (Oui) a
+- (non) b
+- (x) c
+- (Nein) d
+- (Yes) e
+");
+        let kinds: Vec<_> = yn.item_indices().filter_map(|i| yn.item(i).map(|it| it.kind)).collect();
+        assert_eq!(kinds, vec![ItemKind::Choice(ChoiceStatus::Ok), ItemKind::Choice(ChoiceStatus::Nok), ItemKind::Choice(ChoiceStatus::Ok), ItemKind::Choice(ChoiceStatus::Nok), ItemKind::Choice(ChoiceStatus::Ok)]);
         assert_eq!((items[4].kind, items[4].note.as_str()), (ItemKind::Choice(ChoiceStatus::Nok), "trop cher"));
         assert_eq!((items[5].kind, items[5].label.as_str()), (ItemKind::Field, "Client"));
         assert_eq!((items[6].kind, items[6].note.as_str()), (ItemKind::Field, "12.11.2026"));
