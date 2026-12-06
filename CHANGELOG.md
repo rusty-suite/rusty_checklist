@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- Fichiers, côté serveur : « Mes listes » se chargeait sans fin (le serveur écrit son espace personnel « ~/ », la page le redemandait sans arrêt) ; même correction dans les fenêtres Enregistrer et Importer.
+
 ## [0.19.0] - 2026-12-06
 
 ### Ajouté
