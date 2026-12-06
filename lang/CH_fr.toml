@@ -16,6 +16,7 @@ server = "Serveur"
 admin = "Administration"
 
 [remote]
+browse_files = "Parcourir les fichiers du serveur"
 err_conflict = "Le modèle a changé sur le serveur depuis son ouverture : rien n'a été écrasé. Rouvrez-le pour reprendre vos modifications."
 parent = "Dossier parent"
 title = "Listes d'un serveur"

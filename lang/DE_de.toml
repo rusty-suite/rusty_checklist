@@ -16,6 +16,7 @@ server = "Server"
 admin = "Verwaltung"
 
 [remote]
+browse_files = "Dateien des Servers durchsuchen"
 err_conflict = "Die Vorlage wurde seit dem Öffnen auf dem Server geändert: Es wurde nichts überschrieben. Öffnen Sie sie erneut, um Ihre Änderungen nachzutragen."
 parent = "Übergeordneter Ordner"
 title = "Listen eines Servers"

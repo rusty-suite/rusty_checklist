@@ -16,6 +16,7 @@ server = "Server"
 admin = "Administration"
 
 [remote]
+browse_files = "Browse the server files"
 err_conflict = "The template changed on the server since it was opened: nothing was overwritten. Reopen it to redo your changes."
 parent = "Parent folder"
 title = "Lists of a server"

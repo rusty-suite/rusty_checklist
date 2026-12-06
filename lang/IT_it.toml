@@ -16,6 +16,7 @@ server = "Server"
 admin = "Amministrazione"
 
 [remote]
+browse_files = "Sfoglia i file del server"
 err_conflict = "Il modello è cambiato sul server dopo l'apertura: non è stato sovrascritto nulla. Riapritelo per riprendere le vostre modifiche."
 parent = "Cartella superiore"
 title = "Liste di un server"

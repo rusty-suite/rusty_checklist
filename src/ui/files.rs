@@ -109,6 +109,10 @@ impl FilesUi {
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     poll(app, ctx);
+    if app.files.server && app.remote_ui.conn.is_some() {
+        // Listes du serveur relues seules : un accès retiré disparaît sans « Actualiser ».
+        crate::ui::remote::keep_fresh(app, ctx);
+    }
     let connected = app.remote_ui.conn.is_some();
     if !connected {
         app.files.server = false;
