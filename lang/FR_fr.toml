@@ -14,6 +14,7 @@ server = "Serveur"
 admin = "Administration"
 
 [remote]
+parent = "Dossier parent"
 title = "Listes d'un serveur"
 intro = "Connectez-vous à un serveur Rusty Checklist pour remplir vos checklists dans ce programme. Les modifications partent au serveur, qui vérifie les droits, garde l'historique et protège des conflits."
 address = "Adresse du serveur"
@@ -149,6 +150,9 @@ note_hint = "Note"
 field_hint = "À remplir"
 
 [home]
+server_intro = "Connecté à {server} : parcourez les dossiers pour ouvrir une checklist, ou créez-en une."
+server_page = "Page du serveur"
+server_folders = "Dossiers du serveur"
 title = "Vos checklists"
 intro = "Ouvrez une checklist Markdown : cases, choix, notes et champs sont enregistrés directement dans le fichier."
 recent = "Checklists récentes"
