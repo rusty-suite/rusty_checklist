@@ -8,6 +8,11 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.16.0] - 2026-12-06
+
+### Ajouté
+- **Cloche de notifications** dans le client (mêmes notifications que la vue web, serveur 0.5 ou plus) : nombre de non lues sur la cloche et dans le menu « Serveurs », nouvelle notification annoncée (la cloche s'anime 5 s), liste, « Tout marquer comme lu » (aussi au clic droit).
+
 ## [0.15.2] - 2026-12-06
 
 ### Corrigé
