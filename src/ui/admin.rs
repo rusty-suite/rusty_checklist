@@ -115,15 +115,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         a.fetch(ui.ctx(), conn.clone());
     }
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(Text::Title.rich(lang.t("admin.title")).color(tk::TEXT_PRIMARY));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if a.busy() {
-                ui.spinner();
-            } else if ui_kit::button(ui, &lang.t("remote.refresh"), ButtonKind::Secondary).clicked() {
-                a.fetch(ui.ctx(), conn.clone());
-            }
-        });
+        ui.add_space(tk::SPACE_2);
+        if a.busy() {
+            ui.spinner();
+        } else if ui_kit::button(ui, &lang.t("remote.refresh"), ButtonKind::Secondary).clicked() {
+            a.fetch(ui.ctx(), conn.clone());
+        }
     });
     ui.label(Text::Body.rich(lang.t("admin.intro")).color(tk::TEXT_SECONDARY));
     ui.add_space(tk::SPACE_2);
@@ -147,18 +146,19 @@ fn accounts(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: 
     ui.label(Text::Overline.rich(lang.t("admin.accounts")).color(tk::TEXT_SECONDARY));
     for acc in &view.accounts {
         ui_kit::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Nom sur sa ligne, réglages du compte sur la suivante (jamais l'un sur l'autre).
+            ui.horizontal_wrapped(|ui| {
                 ui.label(Text::LabelStrong.rich(&acc.name).color(tk::TEXT_PRIMARY));
                 if acc.name.eq_ignore_ascii_case(me) {
                     ui.label(Text::Caption.rich(lang.t("admin.you")).color(tk::ACCENT_TEAL_TEXT));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    delete_button(ui, lang, a, &format!("a:{}", acc.name), || AdminOp::DeleteAccount { name: acc.name.clone() }, op);
-                    let mut admin = acc.admin;
-                    if ui.checkbox(&mut admin, lang.t("admin.is_admin")).changed() {
-                        *op = Some(AdminOp::SetAdmin { name: acc.name.clone(), admin });
-                    }
-                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                let mut admin = acc.admin;
+                if ui.checkbox(&mut admin, lang.t("admin.is_admin")).changed() {
+                    *op = Some(AdminOp::SetAdmin { name: acc.name.clone(), admin });
+                }
+                delete_button(ui, lang, a, &format!("a:{}", acc.name), || AdminOp::DeleteAccount { name: acc.name.clone() }, op);
             });
             ui.horizontal_wrapped(|ui| {
                 // Renommer : droits, groupes, listes partagées et espace personnel suivent.
@@ -215,18 +215,19 @@ fn groups(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: &A
     ui.label(Text::Overline.rich(lang.t("admin.groups")).color(tk::TEXT_SECONDARY));
     for g in &view.groups {
         ui_kit::card(ui, |ui| {
-            ui.horizontal(|ui| {
+            // Nom du groupe sur sa ligne, renommer / supprimer sur la suivante.
+            ui.horizontal_wrapped(|ui| {
                 ui.label(Text::LabelStrong.rich(&g.name).color(tk::TEXT_PRIMARY));
                 let members = view.accounts.iter().filter(|acc| acc.groups.iter().any(|n| n.eq_ignore_ascii_case(&g.name))).count();
                 ui.label(Text::Caption.rich(lang.t("admin.members").replace("{n}", &members.to_string())).color(tk::TEXT_MUTED));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    delete_button(ui, lang, a, &format!("g:{}", g.name), || AdminOp::DeleteGroup { name: g.name.clone() }, op);
-                    let new = a.renames.entry(format!("g:{}", g.name)).or_default();
-                    if ui_kit::button(ui, &lang.t("admin.rename"), ButtonKind::Secondary).clicked() && !new.trim().is_empty() {
-                        *op = Some(AdminOp::RenameGroup { name: g.name.clone(), new_name: std::mem::take(new).trim().to_string() });
-                    }
-                    ui.add(egui::TextEdit::singleline(new).desired_width(140.0).char_limit(64).hint_text(lang.t("admin.new_name")));
-                });
+            });
+            ui.horizontal_wrapped(|ui| {
+                let new = a.renames.entry(format!("g:{}", g.name)).or_default();
+                ui.add(egui::TextEdit::singleline(new).desired_width(140.0).char_limit(64).hint_text(lang.t("admin.new_name")));
+                if ui_kit::button(ui, &lang.t("admin.rename"), ButtonKind::Secondary).clicked() && !new.trim().is_empty() {
+                    *op = Some(AdminOp::RenameGroup { name: g.name.clone(), new_name: std::mem::take(new).trim().to_string() });
+                }
+                delete_button(ui, lang, a, &format!("g:{}", g.name), || AdminOp::DeleteGroup { name: g.name.clone() }, op);
             });
             rules_editor(ui, lang, a, view, true, &g.name, &g.rights, op);
         });
