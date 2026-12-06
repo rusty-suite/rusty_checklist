@@ -3,14 +3,17 @@
 
 pub mod admin;
 pub mod bell;
-pub mod editor;
-pub mod home;
-pub mod list;
+pub mod checklist;
+pub mod files;
+pub mod import;
+pub mod mini_explorer;
 pub mod page;
+pub mod panels;
 pub mod remote;
-pub mod server_save;
+pub mod save;
+pub mod screen;
 pub mod settings;
-pub mod templates;
+pub mod template_open;
 pub mod text_editor;
 
 use crate::app::{App, Confirm, Section};
@@ -22,49 +25,74 @@ use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
 pub enum ToolbarAction {
     None,
     Open,
+    Import,
+    NewList,
     Save,
     Export(Format),
-    Reset,
+    Print,
     Close,
     NewWindow,
 }
 
-/// Boutons de la barre d'outils (ordre de droite à gauche, mise en page du kit).
+/// Boutons de la barre d'outils (ordre de droite à gauche, mise en page du kit) :
+/// - Fichiers : Importer (Ouvrir… sans serveur), Nouvelle liste (action orange) ;
+/// - Checklist : Enregistrer (orange s'il y a des modifications), Exporter ▾, Imprimer,
+///   Nouvelle fenêtre, puis Fermer.
 pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
+    use ui_kit::icons::phosphor as ph;
     let mut a = ToolbarAction::None;
     let l = &app.lang;
-    let doc = app.section == Section::Lists && app.current().is_some();
-    if doc {
-        if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &l.t("toolbar.close")), crate::keys::CLOSE).clicked() {
-            a = ToolbarAction::Close;
-        }
-        if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_COUNTER_CLOCKWISE, &l.t("toolbar.reset")).clicked() {
-            a = ToolbarAction::Reset;
-        }
-        for f in Format::ALL {
-            let r = ui_kit::button_icon(ui, ui_kit::icons::phosphor::EXPORT, &l.t(f.key()), ButtonKind::Secondary);
-            let r = if f == Format::Pdf { ui_kit::shortcut_hint(r, crate::keys::EXPORT) } else { r };
-            if r.on_hover_text(l.t("toolbar.export")).clicked() {
-                a = ToolbarAction::Export(f);
+    match app.section {
+        Section::Files => {
+            if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ph::PLUS, &l.t("files.new_list"), ButtonKind::Primary), crate::keys::NEW_LIST).clicked() {
+                a = ToolbarAction::NewList;
+            }
+            // Sans serveur, importer n'a pas de sens : on ouvre simplement un fichier local.
+            if app.remote_ui.conn.is_some() {
+                if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ph::DOWNLOAD_SIMPLE, &l.t("files.import"), ButtonKind::Secondary), crate::keys::IMPORT).clicked() {
+                    a = ToolbarAction::Import;
+                }
+            } else if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ph::FOLDER_OPEN, &l.t("files.open"), ButtonKind::Secondary), crate::keys::OPEN).clicked() {
+                a = ToolbarAction::Open;
             }
         }
-        let dirty = app.current().is_some_and(|d| d.is_dirty());
-        // Brouillon (connecté) : le même bouton l'envoie au serveur, mis en avant.
-        let draft = app.current().is_some_and(|d| d.draft) && app.remote_ui.conn.is_some();
-        let (icon, label) = if draft { (ui_kit::icons::phosphor::CLOUD_ARROW_UP, l.t("save_server.title")) } else { (ui_kit::icons::phosphor::FLOPPY_DISK, l.t("toolbar.save")) };
-        let kind = if dirty || draft { ButtonKind::Primary } else { ButtonKind::Secondary };
-        let r = ui_kit::button_icon(ui, icon, &label, kind);
-        let r = if draft { r.on_hover_text(l.t("save_server.draft_text")) } else { r };
-        if ui_kit::shortcut_hint(r, crate::keys::SAVE).clicked() {
-            a = ToolbarAction::Save;
+        Section::Checklist if app.current().is_some() => {
+            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &l.t("toolbar.close")), crate::keys::CLOSE).clicked() {
+                a = ToolbarAction::Close;
+            }
+            ui.separator();
+            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
+                a = ToolbarAction::NewWindow;
+            }
+            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::PRINTER, &l.t("toolbar.print")), crate::keys::PRINT).clicked() {
+                a = ToolbarAction::Print;
+            }
+            // Un seul « Exporter ▾ » : menu des formats.
+            let export = ui_kit::shortcut_hint(ui_kit::button_menu(ui, ph::EXPORT, &l.t("toolbar.export_menu"), ButtonKind::Secondary), crate::keys::EXPORT);
+            let menu = ui.make_persistent_id("rcl_export_menu");
+            if export.clicked() {
+                ui.memory_mut(|m| m.toggle_popup(menu));
+            }
+            egui::popup::popup_below_widget(ui, menu, &export, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                ui.set_min_width(180.0);
+                for f in Format::ALL {
+                    if ui.button(l.t(f.key())).clicked() {
+                        a = ToolbarAction::Export(f);
+                    }
+                }
+            });
+            let d = app.current();
+            let dirty = d.is_some_and(|d| d.is_dirty() || d.draft);
+            let kind = if dirty { ButtonKind::Primary } else { ButtonKind::Secondary };
+            if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ph::FLOPPY_DISK, &l.t("toolbar.save"), kind), crate::keys::SAVE).clicked() {
+                a = ToolbarAction::Save;
+            }
         }
-        ui.separator();
-    }
-    if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::phosphor::FOLDER_OPEN, &l.t("toolbar.open")), crate::keys::OPEN).clicked() {
-        a = ToolbarAction::Open;
-    }
-    if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ui_kit::icons::phosphor::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
-        a = ToolbarAction::NewWindow;
+        _ => {
+            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
+                a = ToolbarAction::NewWindow;
+            }
+        }
     }
     a
 }
@@ -73,9 +101,11 @@ pub fn run_toolbar(app: &mut App, ctx: &egui::Context, a: ToolbarAction) {
     match a {
         ToolbarAction::None => {}
         ToolbarAction::Open => app.browse_open(),
+        ToolbarAction::Import => import::start(app, ctx),
+        ToolbarAction::NewList => app.new_blank(),
         ToolbarAction::Save => app.user_save(ctx, app.active),
         ToolbarAction::Export(f) => app.export(ctx, f),
-        ToolbarAction::Reset => app.confirm = Some(Confirm::Reset(app.active)),
+        ToolbarAction::Print => app.print(ctx),
         ToolbarAction::Close => app.close(app.active),
         ToolbarAction::NewWindow => app.new_window(None),
     }
