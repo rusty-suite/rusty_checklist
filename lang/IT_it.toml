@@ -516,6 +516,8 @@ refused = "Rifiutato dal server (nome già usato o nessun diritto di creare qui)
 saved = "Salvata sul server"
 draft_title = "Bozza: non ancora sul server"
 draft_text = "Componila, poi salvala sul server (Ctrl+S)."
+folder_name = "Nome della nuova cartella"
+new_folder = "Crea la cartella"
 
 [bell]
 title = "Notifiche"

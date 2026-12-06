@@ -516,6 +516,8 @@ refused = "Vom Server abgelehnt (Name schon vergeben oder kein Recht, hier zu er
 saved = "Auf dem Server gespeichert"
 draft_title = "Entwurf: noch nicht auf dem Server"
 draft_text = "Erstellen Sie sie und speichern Sie sie dann auf dem Server (Strg+S)."
+folder_name = "Name des neuen Ordners"
+new_folder = "Ordner erstellen"
 
 [bell]
 title = "Benachrichtigungen"

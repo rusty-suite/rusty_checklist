@@ -64,31 +64,33 @@ pub fn recent(app: &mut App, ui: &mut egui::Ui) {
             .inner_margin(ui_kit::theme::margin_xy(tk::SPACE_3, tk::SPACE_2))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let icon_color = if exists { tk::ACCENT_RUST } else { tk::TEXT_MUTED };
-                    ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::LIST_CHECKS, 22.0).color(icon_color));
-                    let r = ui
-                        .vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            let color = if exists { tk::TEXT_PRIMARY } else { tk::TEXT_MUTED };
-                            let a = ui.add(egui::Label::new(Text::BodyStrong.rich(&name).color(color)).sense(egui::Sense::click()));
-                            let meta = if exists { dir.clone() } else { format!("{} · {dir}", lang.t("home.missing")) };
-                            let b = ui.add(egui::Label::new(Text::MonoSmall.rich(meta).color(tk::ACCENT_TEAL_TEXT)).truncate().sense(egui::Sense::click()));
-                            a.union(b)
-                        })
-                        .inner;
-                    if exists {
-                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(path.display().to_string());
-                        if r.clicked() {
-                            open = Some(path.clone());
-                        }
+                // Boutons placés d'abord (à droite), puis le nom et le dossier dans la place
+                // restante (coupés au besoin) : jamais l'un sur l'autre, quelle que soit la langue.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &lang.t("home.forget")).clicked() {
+                        forget = Some(i);
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &lang.t("home.forget")).clicked() {
-                            forget = Some(i);
-                        }
-                        if exists && ui_kit::button(ui, &lang.t("home.open"), ButtonKind::Secondary).clicked() {
-                            open = Some(path.clone());
+                    if exists && ui_kit::button(ui, &lang.t("home.open"), ButtonKind::Secondary).clicked() {
+                        open = Some(path.clone());
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let icon_color = if exists { tk::ACCENT_RUST } else { tk::TEXT_MUTED };
+                        ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::LIST_CHECKS, 22.0).color(icon_color));
+                        let r = ui
+                            .vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let color = if exists { tk::TEXT_PRIMARY } else { tk::TEXT_MUTED };
+                                let a = ui.add(egui::Label::new(Text::BodyStrong.rich(&name).color(color)).truncate().sense(egui::Sense::click()));
+                                let meta = if exists { dir.clone() } else { format!("{} · {dir}", lang.t("home.missing")) };
+                                let b = ui.add(egui::Label::new(Text::MonoSmall.rich(meta).color(tk::ACCENT_TEAL_TEXT)).truncate().sense(egui::Sense::click()));
+                                a.union(b)
+                            })
+                            .inner;
+                        if exists {
+                            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(path.display().to_string());
+                            if r.clicked() {
+                                open = Some(path.clone());
+                            }
                         }
                     });
                 });

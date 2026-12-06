@@ -119,13 +119,11 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let mut read_one = None;
     let mut read_all = false;
     ui_kit::card(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(Text::LabelStrong.rich(lang.t("bell.title")).color(tk::TEXT_PRIMARY));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui_kit::button(ui, &lang.t("bell.mark_all"), ButtonKind::Quiet).clicked() {
-                    read_all = true;
-                }
-            });
+            if ui_kit::button(ui, &lang.t("bell.mark_all"), ButtonKind::Quiet).clicked() {
+                read_all = true;
+            }
         });
         if app.bell.feed.items.is_empty() {
             ui.label(Text::Caption.rich(lang.t("bell.empty")).color(tk::TEXT_MUTED));
