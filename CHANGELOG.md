@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.18.0] - 2026-12-06
+
 ### Modifié
 - Page Serveur : les dossiers passent avant « Mes checklists ».
 
