@@ -11,8 +11,6 @@ use std::sync::mpsc::{channel, Receiver};
 
 /// Intervalle de relecture (secondes), comme la vue web.
 const POLL_SECS: f64 = 20.0;
-/// Durée de l'animation à l'arrivée d'une notification (secondes).
-const RING_SECS: f64 = 5.0;
 
 #[derive(Default)]
 pub struct Bell {
@@ -54,7 +52,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                     if let Some(n) = feed.items.iter().find(|n| n.id == new) {
                         app.toasts.push(Tone::Info, app.lang.t("bell.new"), n.text.clone());
                     }
-                    app.bell.ring_until = now + RING_SECS;
+                    app.bell.ring_until = now + ui_kit::RING_SECS;
                 }
             }
             app.bell.last_top = top.or(app.bell.last_top).or(Some(0));
@@ -87,18 +85,12 @@ fn mark(app: &mut App, ctx: &egui::Context, id: Option<u64>) {
     app.bell.rx = Some(rx);
 }
 
-/// Bouton de la cloche (nombre de non lues ; secoué pendant l'animation) et sa liste.
+/// Bouton de la cloche du kit (`rusty_ui::bell_button` : pastille des non lues, oscillation
+/// pendant 5 s à l'arrivée d'une notification) ; clic : liste ; clic droit : tout marquer lu.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     let now = ui.input(|i| i.time);
-    let n = app.bell.unread();
-    let ringing = now < app.bell.ring_until;
-    // Petite oscillation de l'icône pendant 5 s (comme la cloche web).
-    let wiggle = if ringing { ((now * 18.0).sin() * 2.5) as f32 } else { 0.0 };
-    let label = if n > 0 { format!("{}  {}", ui_kit::icons::phosphor::BELL_RINGING, if n > 99 { "99+".to_string() } else { n.to_string() }) } else { ui_kit::icons::phosphor::BELL.to_string() };
-    ui.add_space(wiggle.abs());
-    let kind = if n > 0 { ButtonKind::Primary } else { ButtonKind::Secondary };
-    let r = ui_kit::button(ui, &label, kind).on_hover_text(lang.t("bell.title"));
+    let r = ui_kit::bell_button(ui, app.bell.unread(), now < app.bell.ring_until, &lang.t("bell.title"));
     if r.clicked() {
         app.bell.open = !app.bell.open;
     }
