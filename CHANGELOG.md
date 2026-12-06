@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.17.0] - 2026-12-06
+
 ### Modifié
 - Composants du kit v0.16.0 : cloche de notifications (pastille rouge, oscillation de 5 s) et bouton « Envoyer des modèles… » qui s'allume dès qu'un fichier est glissé sur la fenêtre.
 
