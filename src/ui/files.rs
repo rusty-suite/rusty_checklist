@@ -169,13 +169,19 @@ fn entries(app: &mut App, ctx: &egui::Context) -> Vec<Entry> {
     explorer::arrange(v, sort, &app.files.search)
 }
 
+/// Même emplacement du serveur : le serveur écrit son espace personnel `~/` (et peut ajouter
+/// une barre finale) ; sans cette comparaison, la page redemanderait le dossier sans fin.
+pub fn same_path(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
 /// Contenu d'un dossier du serveur (relu par la page si ce n'est pas celui en mémoire).
 fn browse_entries(app: &mut App, path: &str) -> Vec<Entry> {
-    if app.remote_ui.browse.path != path && !app.remote_ui.busy() {
+    if !same_path(&app.remote_ui.browse.path, path) && !app.remote_ui.busy() {
         let ctx = app.ctx.clone();
         app.remote_ui.navigate(&ctx, path.to_string());
     }
-    if app.remote_ui.browse.path == path {
+    if same_path(&app.remote_ui.browse.path, path) {
         app.remote_ui.browse.entries.iter().map(explorer::remote).collect()
     } else {
         Vec::new()
@@ -848,5 +854,16 @@ fn new_folder_dialog(app: &mut App, ctx: &egui::Context) {
         let parent = app.remote_ui.browse.path.clone();
         app.remote_ui.create_folder(ctx, parent, name.trim().to_string());
         app.files.tree.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn my_space_is_the_same_place_with_or_without_slash() {
+        // Le serveur répond « ~/ » à une demande de « ~ » : même emplacement (sinon chargement sans fin).
+        assert!(super::same_path("~/", "~"));
+        assert!(super::same_path("Technique/Audits", "Technique/Audits/"));
+        assert!(!super::same_path("~", "Technique"));
     }
 }

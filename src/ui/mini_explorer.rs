@@ -56,7 +56,7 @@ impl MiniExplorer {
     /// Nom du dossier choisi (légende « Droit dans … »).
     pub fn folder_name(&self, lang: &crate::lang::Lang) -> String {
         if self.server {
-            match self.browse.path.as_str() {
+            match self.browse.path.trim_end_matches('/') {
                 "~" => lang.t("web.my_lists"),
                 "" => lang.t("files.server"),
                 p => p.rsplit('/').next().unwrap_or(p).to_string(),
@@ -191,7 +191,7 @@ impl MiniExplorer {
 
     fn is_at(&self, p: &Place) -> bool {
         match p {
-            Place::Server(path) => self.server && self.browse.path == *path,
+            Place::Server(path) => self.server && crate::ui::files::same_path(&self.browse.path, path),
             Place::Local(d) => !self.server && self.local_dir == *d,
         }
     }
