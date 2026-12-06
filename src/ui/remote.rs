@@ -739,7 +739,10 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::row_separator(ui);
         // Envoyer des modèles dans ce dossier (fichiers Markdown ; aussi par glisser-déposer).
         ui.horizontal_wrapped(|ui| {
-            if ui_kit::button_icon(ui, ui_kit::icons::phosphor::UPLOAD_SIMPLE, &lang.t("remote.upload"), ButtonKind::Secondary).on_hover_text(lang.t("remote.upload_help")).clicked() {
+            // Bouton de dépôt du kit : il s'allume dès qu'un fichier est glissé sur la fenêtre.
+            // Le dépôt lui-même est traité pour toute la fenêtre (`App::update`) : ses fichiers
+            // reçus ici ne sont pas envoyés une seconde fois.
+            if ui_kit::drop_button(ui, ui_kit::icons::phosphor::UPLOAD_SIMPLE, &lang.t("remote.upload"), &lang.t("remote.drop_hint")).clicked {
                 if let Some(files) = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown", "txt"]).pick_files() {
                     upload = Some(files);
                 }
