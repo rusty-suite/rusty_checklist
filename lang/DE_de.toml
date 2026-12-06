@@ -51,6 +51,7 @@ removed = "Liste gelöscht"
 upload = "Vorlagen hochladen…"
 upload_help = "Markdown-Dateien kommen in den angezeigten Ordner (Sie können sie auch auf das Fenster ziehen)."
 uploaded = "Vorlagen hochgeladen"
+drop_hint = "Markdown-Dateien zum Senden hier ablegen"
 code_title = "Zwei-Faktor-Authentifizierung"
 code_help = "Geben Sie den 6-stelligen Code Ihrer Authentifizierungs-App ein."
 code_needed = "Code der Authentifizierungs-App erforderlich."
@@ -516,6 +517,8 @@ refused = "Vom Server abgelehnt (Name schon vergeben oder kein Recht, hier zu er
 saved = "Auf dem Server gespeichert"
 draft_title = "Entwurf: noch nicht auf dem Server"
 draft_text = "Erstellen Sie sie und speichern Sie sie dann auf dem Server (Strg+S)."
+folder_name = "Name des neuen Ordners"
+new_folder = "Ordner erstellen"
 
 [bell]
 title = "Benachrichtigungen"

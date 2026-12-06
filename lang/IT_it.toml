@@ -51,6 +51,7 @@ removed = "Lista eliminata"
 upload = "Invia modelli…"
 upload_help = "I file Markdown vanno nella cartella mostrata (puoi anche trascinarli sulla finestra)."
 uploaded = "Modelli inviati"
+drop_hint = "Rilascia qui i file Markdown per inviarli"
 code_title = "Autenticazione a due fattori"
 code_help = "Inserisci il codice a 6 cifre mostrato dalla tua app di autenticazione."
 code_needed = "Serve il codice dell'app di autenticazione."
@@ -516,6 +517,8 @@ refused = "Rifiutato dal server (nome già usato o nessun diritto di creare qui)
 saved = "Salvata sul server"
 draft_title = "Bozza: non ancora sul server"
 draft_text = "Componila, poi salvala sul server (Ctrl+S)."
+folder_name = "Nome della nuova cartella"
+new_folder = "Crea la cartella"
 
 [bell]
 title = "Notifiche"

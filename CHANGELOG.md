@@ -8,6 +8,17 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.17.0] - 2026-12-06
+
+### Modifié
+- Composants du kit v0.16.0 : cloche de notifications (pastille rouge, oscillation de 5 s) et bouton « Envoyer des modèles… » qui s'allume dès qu'un fichier est glissé sur la fenêtre.
+
+### Corrigé
+- Textes et boutons qui se chevauchaient (carte « Connecté à … », administration, fichiers récents, modèles, cloche), quelle que soit la langue : le texte passe à la ligne ou laisse la place aux boutons.
+
+### Ajouté
+- Enregistrer sur le serveur : **créer un dossier** depuis l'explorateur intégré (là où l'on peut créer : son espace, ou droit « Créer »), puis y enregistrer directement.
+
 ## [0.16.0] - 2026-12-06
 
 ### Ajouté

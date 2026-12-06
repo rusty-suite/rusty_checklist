@@ -30,19 +30,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         for l in langs {
             let items = templates::content(&app.work_dir, &t.id, &l).map(|c| crate::markdown::parse(&c).item_indices().count()).unwrap_or(0);
             ui_kit::card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::CLIPBOARD_TEXT, 28.0).color(tk::ACCENT_RUST));
-                    ui.add_space(tk::SPACE_2);
-                    ui.vertical(|ui| {
-                        ui.label(Text::BodyStrong.rich(t.title_in(&l)).color(tk::TEXT_PRIMARY));
-                        ui.label(Text::Caption.rich(t.description_in(&l)).color(tk::TEXT_SECONDARY));
-                        let meta = lang.tf("templates.meta", &[("count", &items.to_string()), ("lang", &l.to_uppercase())]);
-                        ui.label(Text::Caption.rich(meta).color(tk::TEXT_MUTED));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui_kit::button_icon(ui, ui_kit::icons::phosphor::PLUS, &lang.t("templates.use"), ButtonKind::Primary).clicked() {
-                            create = Some((t.id.clone(), l.clone()));
-                        }
+                // Bouton placé d'abord (à droite), puis le titre et la description dans la place
+                // restante, à la ligne au besoin : rien ne passe sous le bouton.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui_kit::button_icon(ui, ui_kit::icons::phosphor::PLUS, &lang.t("templates.use"), ButtonKind::Primary).clicked() {
+                        create = Some((t.id.clone(), l.clone()));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::CLIPBOARD_TEXT, 28.0).color(tk::ACCENT_RUST));
+                        ui.add_space(tk::SPACE_2);
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(Text::BodyStrong.rich(t.title_in(&l)).color(tk::TEXT_PRIMARY)).wrap());
+                            ui.add(egui::Label::new(Text::Caption.rich(t.description_in(&l)).color(tk::TEXT_SECONDARY)).wrap());
+                            let meta = lang.tf("templates.meta", &[("count", &items.to_string()), ("lang", &l.to_uppercase())]);
+                            ui.label(Text::Caption.rich(meta).color(tk::TEXT_MUTED));
+                        });
                     });
                 });
             });

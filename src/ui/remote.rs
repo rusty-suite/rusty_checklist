@@ -611,29 +611,33 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
     ui_kit::card(ui, |ui| {
-        ui.horizontal(|ui| {
+        // Texte sur sa propre ligne (qui passe à la ligne), boutons sur la suivante : le nom du
+        // serveur, le compte et les textes plus longs de certaines langues (allemand…) ne
+        // passent jamais sous les boutons.
+        ui.horizontal_wrapped(|ui| {
             ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::CLOUD_CHECK, 18.0).color(tk::SUCCESS));
             ui.label(Text::Body.rich(lang.tf("remote.connected", &[("server", &remote::host_key(&conn.base)), ("user", &conn.user)])).color(tk::TEXT_PRIMARY));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui_kit::button(ui, &lang.t("remote.disconnect"), ButtonKind::Quiet).clicked() {
-                    disconnect(app, None);
-                }
-                if app.settings.saved_logins.contains_key(&remote::host_key(&conn.base)) && ui_kit::button(ui, &lang.t("remote.forget"), ButtonKind::Quiet).clicked() {
-                    forget(app, &conn.base);
-                    app.toasts.push(Tone::Success, lang.t("remote.forgotten"), String::new());
-                }
-                // Le même serveur dans le navigateur (gestion des partages, modèles…).
-                if ui_kit::button(ui, &lang.t("remote.open_site"), ButtonKind::Secondary).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(&conn.base));
-                }
-                if app.remote_ui.busy() {
-                    ui.spinner();
-                } else if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_CLOCKWISE, &lang.t("remote.refresh")).clicked() {
-                    app.remote_ui.reload(ui.ctx());
-                }
-                // Cloche : mêmes notifications que la vue web.
-                crate::ui::bell::show(app, ui);
-            });
+        });
+        ui.add_space(tk::SPACE_1);
+        ui.horizontal_wrapped(|ui| {
+            // Cloche : mêmes notifications que la vue web.
+            crate::ui::bell::show(app, ui);
+            if app.remote_ui.busy() {
+                ui.spinner();
+            } else if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_CLOCKWISE, &lang.t("remote.refresh")).clicked() {
+                app.remote_ui.reload(ui.ctx());
+            }
+            // Le même serveur dans le navigateur (gestion des partages, modèles…).
+            if ui_kit::button(ui, &lang.t("remote.open_site"), ButtonKind::Secondary).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(&conn.base));
+            }
+            if app.settings.saved_logins.contains_key(&remote::host_key(&conn.base)) && ui_kit::button(ui, &lang.t("remote.forget"), ButtonKind::Quiet).clicked() {
+                forget(app, &conn.base);
+                app.toasts.push(Tone::Success, lang.t("remote.forgotten"), String::new());
+            }
+            if ui_kit::button(ui, &lang.t("remote.disconnect"), ButtonKind::Quiet).clicked() {
+                disconnect(app, None);
+            }
         });
     });
     if app.remote_ui.conn.is_none() {
@@ -735,7 +739,10 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
         ui_kit::row_separator(ui);
         // Envoyer des modèles dans ce dossier (fichiers Markdown ; aussi par glisser-déposer).
         ui.horizontal_wrapped(|ui| {
-            if ui_kit::button_icon(ui, ui_kit::icons::phosphor::UPLOAD_SIMPLE, &lang.t("remote.upload"), ButtonKind::Secondary).on_hover_text(lang.t("remote.upload_help")).clicked() {
+            // Bouton de dépôt du kit : il s'allume dès qu'un fichier est glissé sur la fenêtre.
+            // Le dépôt lui-même est traité pour toute la fenêtre (`App::update`) : ses fichiers
+            // reçus ici ne sont pas envoyés une seconde fois.
+            if ui_kit::drop_button(ui, ui_kit::icons::phosphor::UPLOAD_SIMPLE, &lang.t("remote.upload"), &lang.t("remote.drop_hint")).clicked {
                 if let Some(files) = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown", "txt"]).pick_files() {
                     upload = Some(files);
                 }

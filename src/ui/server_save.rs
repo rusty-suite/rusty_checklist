@@ -32,6 +32,8 @@ pub struct ServerSave {
     pending: Option<Pending>,
     task: Option<Receiver<Step>>,
     error: Option<String>,
+    /// Nom du dossier à créer dans le dossier affiché.
+    new_dir: String,
 }
 
 impl ServerSave {
@@ -106,6 +108,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // Nom de l'image précédente : le bouton du bas ne peut pas lire le champ en cours d'édition.
     let has_name = !p.name.trim().is_empty();
     let (mut go, mut save, mut open) = (None::<String>, false, true);
+    let mut new_dir = app.server_save.new_dir.clone();
+    let mut make_dir = false;
     let title = lang.t("save_server.title");
     ui_kit::dialog(
         ctx,
@@ -155,6 +159,16 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     }
                 }
             });
+            // Nouveau dossier, là où l'on peut créer (même droit que la page web).
+            if browse.can_create {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut new_dir).desired_width(200.0).char_limit(120).hint_text(lang.t("save_server.folder_name")));
+                    let ok = !new_dir.trim().is_empty() && !busy;
+                    if ui_kit::button_icon(ui, ui_kit::icons::phosphor::FOLDER_PLUS, &lang.t("save_server.new_folder"), ButtonKind::Secondary).clicked() && ok {
+                        make_dir = true;
+                    }
+                });
+            }
             ui_kit::row_separator(ui);
             ui_kit::setting_row(ui, &lang.t("save_server.name"), None, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0).char_limit(120));
@@ -181,6 +195,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     );
     if let Some(p) = app.server_save.pending.as_mut() {
         p.name = name.clone();
+    }
+    app.server_save.new_dir = new_dir.clone();
+    // Dossier créé puis ouvert : on y enregistre directement.
+    if make_dir {
+        let (c, parent, dir) = (conn.clone(), browse.path.clone(), new_dir.trim().to_string());
+        app.server_save.new_dir.clear();
+        app.server_save.run(ctx, move || Step::Browsed(c.create_folder(&parent, &dir).and_then(|path| c.browse(&path))));
+        return;
     }
     if !open {
         app.server_save.pending = None;
