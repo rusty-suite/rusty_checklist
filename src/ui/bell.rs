@@ -26,6 +26,11 @@ pub struct Bell {
 }
 
 impl Bell {
+    /// La cloche oscille (notification arrivée il y a moins de `RING_SECS`).
+    pub fn ringing(&self, now: f64) -> bool {
+        now < self.ring_until
+    }
+
     pub fn unread(&self) -> usize {
         self.feed.unread
     }

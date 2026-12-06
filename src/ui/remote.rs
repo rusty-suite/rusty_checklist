@@ -29,7 +29,6 @@ enum Task {
 /// Action du menu du clic droit d'une liste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryAction {
-    Open,
     Rename,
     Leave,
     Remove,
@@ -37,7 +36,7 @@ pub enum EntryAction {
 
 /// Fenêtre ouverte par le menu : renommer (nom saisi) ou confirmer (case « je confirme »).
 #[derive(Clone, Debug)]
-enum EntryDialog {
+pub(crate) enum EntryDialog {
     Rename { path: String, name: String },
     Confirm { action: EntryAction, path: String, name: String, checked: bool },
 }
@@ -49,8 +48,8 @@ pub struct RemoteUi {
     pub user: String,
     pub password: String,
     pub conn: Option<Arc<Connection>>,
-    home: Home,
-    browse: Browse,
+    pub(crate) home: Home,
+    pub(crate) browse: Browse,
     task: Option<Receiver<Task>>,
     pub(crate) error: Option<String>,
     /// Premier contact : empreinte à confirmer (adresse, empreinte, empreinte annoncée).
@@ -58,10 +57,10 @@ pub struct RemoteUi {
     /// Dernière lecture des listes (relues seules toutes les 15 s quand la page est ouverte).
     loaded_at: f64,
     /// Recherche saisie et ses derniers résultats.
-    search: String,
-    results: Option<Search>,
+    pub(crate) search: String,
+    pub(crate) results: Option<Search>,
     /// Fenêtre du menu du clic droit en cours.
-    dialog: Option<EntryDialog>,
+    pub(crate) dialog: Option<EntryDialog>,
     /// « Rester connecté » coché dans le formulaire.
     pub remember: bool,
     /// Mot de passe de la connexion en cours, gardé jusqu'à la réponse pour être mémorisé
@@ -122,12 +121,12 @@ impl RemoteUi {
         self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
     }
 
-    fn navigate(&mut self, ctx: &egui::Context, path: String) {
+    pub(crate) fn navigate(&mut self, ctx: &egui::Context, path: String) {
         let Some(conn) = self.conn.clone() else { return };
         self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
     }
 
-    fn search(&mut self, ctx: &egui::Context) {
+    pub(crate) fn search(&mut self, ctx: &egui::Context) {
         let Some(conn) = self.conn.clone() else { return };
         let q = self.search.trim().to_string();
         if q.is_empty() {
@@ -160,7 +159,21 @@ impl RemoteUi {
         });
     }
 
-    fn open(&mut self, ctx: &egui::Context, path: String) {
+    /// Ouvre la fenêtre d'une action du menu (renommer, ou confirmer se retirer / supprimer).
+    pub(crate) fn ask(&mut self, action: EntryAction, e: &RemoteEntry) {
+        self.dialog = Some(match action {
+            EntryAction::Rename => EntryDialog::Rename { path: e.path.clone(), name: e.name.clone() },
+            a => EntryDialog::Confirm { action: a, path: e.path.clone(), name: e.name.clone(), checked: false },
+        });
+    }
+
+    /// Crée un dossier dans `parent` puis relit les listes.
+    pub(crate) fn create_folder(&mut self, ctx: &egui::Context, parent: String, name: String) {
+        let Some(conn) = self.conn.clone() else { return };
+        self.run(ctx, move || Task::Acted(conn.create_folder(&parent, &name).map(|_| ()), "files.folder_created"));
+    }
+
+    pub(crate) fn open(&mut self, ctx: &egui::Context, path: String) {
         let Some(conn) = self.conn.clone() else { return };
         self.run(ctx, move || Task::Opened(conn.list(&path)));
     }
@@ -185,6 +198,7 @@ pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
         RemoteError::Refused(r) => lang.t(&format!("web.msg_{}", if r.error.is_empty() { "error" } else { &r.error })),
         RemoteError::Network(detail) => format!("{} ({detail})", lang.t("remote.err_network")),
         RemoteError::TwoFactor(_) => lang.t("remote.code_needed"),
+        RemoteError::Conflict => lang.t("remote.err_conflict"),
     }
 }
 
@@ -317,6 +331,9 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 app.settings.last_user = conn.user.clone();
                 app.save_settings();
                 app.remote_ui.conn = Some(Arc::new(conn));
+                // Connecté : l'explorateur passe sur le serveur (« Mes listes »).
+                app.files.connected();
+                app.section = crate::app::Section::Files;
                 app.remote_ui.browse = Browse::default();
                 app.remote_ui.reload(ctx);
             }
@@ -604,7 +621,7 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
 fn connected(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     let Some(conn) = app.remote_ui.conn.clone() else { return };
-    keep_fresh(app, ui);
+    keep_fresh(app, ui.ctx());
     ui_kit::card(ui, |ui| {
         // Texte sur sa propre ligne (qui passe à la ligne), boutons sur la suivante : le nom du
         // serveur, le compte et les textes plus longs de certaines langues (allemand…) ne
@@ -638,234 +655,24 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     if app.remote_ui.conn.is_none() {
         return;
     }
+    // Les listes du serveur se parcourent dans Fichiers (même explorateur qu'en local).
+    if ui_kit::button_icon(ui, ui_kit::icons::phosphor::FOLDER_OPEN, &lang.t("remote.browse_files"), ButtonKind::Primary).clicked() {
+        app.files.connected();
+        app.section = crate::app::Section::Files;
+    }
     crate::ui::bell::list(app, ui);
-    let mut open: Option<String> = None;
-    let mut act: Option<(EntryAction, RemoteEntry)> = None;
-    // Recherche : mots, fautes de frappe tolérées (calculée par le serveur, selon les droits).
-    ui.add_space(tk::SPACE_2);
-    let mut do_search = false;
-    ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut app.remote_ui.search).desired_width(320.0).hint_text(lang.t("web.search_placeholder")).char_limit(200));
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            do_search = true;
-        }
-        if ui_kit::button(ui, &lang.t("web.search"), ButtonKind::Secondary).clicked() {
-            do_search = true;
-        }
-        if app.remote_ui.results.is_some() && ui_kit::button(ui, &lang.t("remote.search_clear"), ButtonKind::Quiet).clicked() {
-            app.remote_ui.results = None;
-            app.remote_ui.search.clear();
-        }
-    });
-    if do_search {
-        app.remote_ui.search(ui.ctx());
-    }
-    if let Some(res) = app.remote_ui.results.clone() {
-        ui_kit::card(ui, |ui| {
-            if res.entries.is_empty() {
-                ui.label(Text::Body.rich(lang.t("web.search_none").replace("{q}", &res.query)).color(tk::TEXT_MUTED));
-            } else {
-                ui.label(Text::Caption.rich(lang.t("web.search_count").replace("{n}", &res.entries.len().to_string())).color(tk::TEXT_SECONDARY));
-            }
-            for e in &res.entries {
-                if let Some(a) = entry_row(ui, &lang, e) {
-                    act = Some((a, e.clone()));
-                }
-            }
-        });
-    }
-    // Dossiers du serveur d'abord : c'est là qu'on choisit une liste à ouvrir.
-    ui.add_space(tk::SPACE_2);
-    ui.label(Text::Overline.rich(lang.t("home.server_folders")).color(tk::TEXT_SECONDARY));
-    folder_browser(app, ui);
-    // Mes checklists en cours, puis mes partages (on m'a invité / j'ai invité).
-    ui.add_space(tk::SPACE_2);
-    ui.label(Text::Overline.rich(lang.t("web.my_checklists")).color(tk::TEXT_SECONDARY));
-    let home = app.remote_ui.home.clone();
-    ui_kit::card(ui, |ui| {
-        if home.mine.is_empty() {
-            ui.label(Text::Body.rich(lang.t("web.no_mine")).color(tk::TEXT_MUTED));
-        }
-        for e in &home.mine {
-            if let Some(a) = entry_row(ui, &lang, e) {
-                act = Some((a, e.clone()));
-            }
-        }
-    });
-    if !home.shared_with_me.is_empty() || !home.shared_by_me.is_empty() {
-        ui.add_space(tk::SPACE_2);
-        ui.label(Text::Overline.rich(lang.t("web.my_shares")).color(tk::TEXT_SECONDARY));
-        ui_kit::card(ui, |ui| {
-            for (key, list) in [("web.invited_me", &home.shared_with_me), ("web.invited_by_me", &home.shared_by_me)] {
-                if list.is_empty() {
-                    continue;
-                }
-                ui.label(Text::LabelStrong.rich(lang.t(key)).color(tk::TEXT_PRIMARY));
-                for e in list {
-                    if let Some(a) = entry_row(ui, &lang, e) {
-                        act = Some((a, e.clone()));
-                    }
-                }
-                ui.add_space(tk::SPACE_1);
-            }
-        });
-    }
     let ctx = ui.ctx().clone();
-    match act {
-        Some((EntryAction::Open, e)) => open = Some(e.path),
-        Some((EntryAction::Rename, e)) => app.remote_ui.dialog = Some(EntryDialog::Rename { path: e.path, name: e.name }),
-        Some((a, e)) => app.remote_ui.dialog = Some(EntryDialog::Confirm { action: a, path: e.path, name: e.name, checked: false }),
-        None => {}
-    }
-    if let Some(p) = open {
-        app.remote_ui.open(&ctx, p);
-    }
     entry_dialog(app, &ctx);
-}
-
-/// Explorateur des dossiers du serveur : fil d'Ariane, dossier parent, sous-dossiers et
-/// checklists du dossier (clic : ouvrir ; clic droit : actions permises), envoi de modèles.
-/// Utilisé par la page Serveur et par l'accueil des Listes quand on est connecté.
-pub fn folder_browser(app: &mut App, ui: &mut egui::Ui) {
-    let lang = app.lang.clone();
-    let mut open: Option<String> = None;
-    let mut go: Option<String> = None;
-    let mut act: Option<(EntryAction, RemoteEntry)> = None;
-    let mut upload: Option<Vec<std::path::PathBuf>> = None;
-    ui_kit::card(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            if ui.link(lang.t("web.folders")).clicked() {
-                go = Some(String::new());
-            }
-            // Accès direct : les dossiers au-dessus du premier niveau du compte (`base`) ne
-            // sont pas montrés (même règle que la page web).
-            let hidden = app.remote_ui.browse.base.split('/').filter(|s| !s.is_empty()).count().saturating_sub(1);
-            let mut acc = String::new();
-            for (i, seg) in app.remote_ui.browse.path.split('/').filter(|s| !s.is_empty()).enumerate() {
-                acc = if acc.is_empty() { seg.to_string() } else { format!("{acc}/{seg}") };
-                if i < hidden {
-                    continue;
-                }
-                ui.label("/");
-                if ui.link(seg).clicked() {
-                    go = Some(acc.clone());
-                }
-            }
-        });
-        ui_kit::row_separator(ui);
-        // Envoyer des modèles dans ce dossier (fichiers Markdown ; aussi par glisser-déposer).
-        ui.horizontal_wrapped(|ui| {
-            // Bouton de dépôt du kit : il s'allume dès qu'un fichier est glissé sur la fenêtre.
-            // Le dépôt lui-même est traité pour toute la fenêtre (`App::update`) : ses fichiers
-            // reçus ici ne sont pas envoyés une seconde fois.
-            if ui_kit::drop_button(ui, ui_kit::icons::phosphor::UPLOAD_SIMPLE, &lang.t("remote.upload"), &lang.t("remote.drop_hint")).clicked {
-                if let Some(files) = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown", "txt"]).pick_files() {
-                    upload = Some(files);
-                }
-            }
-            ui.label(Text::Caption.rich(lang.t("remote.upload_help")).color(tk::TEXT_MUTED));
-        });
-        // Remonter d'un dossier (jamais au-dessus du premier dossier accessible du compte).
-        let path = app.remote_ui.browse.path.clone();
-        let base = app.remote_ui.browse.base.clone();
-        if !path.is_empty() && path != base {
-            let parent = path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
-            let parent = if parent.len() < base.len() { base.clone() } else { parent };
-            let r = ui.horizontal(|ui| {
-                ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::ARROW_BEND_LEFT_UP, 18.0).color(tk::TEXT_SECONDARY));
-                ui.add(egui::Label::new(Text::Body.rich(lang.t("remote.parent")).color(tk::TEXT_SECONDARY)).sense(egui::Sense::click()))
-            });
-            if r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                go = Some(parent);
-            }
-        }
-        if app.remote_ui.browse.entries.is_empty() {
-            ui.label(Text::Body.rich(lang.t("web.empty_folder")).color(tk::TEXT_MUTED));
-        }
-        for e in app.remote_ui.browse.entries.clone() {
-            if e.is_dir {
-                let r = ui.horizontal(|ui| {
-                    ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::FOLDER, 18.0).color(tk::ACCENT_RUST));
-                    ui.add(egui::Label::new(Text::BodyStrong.rich(&e.name).color(tk::TEXT_PRIMARY)).sense(egui::Sense::click()))
-                });
-                if r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    go = Some(e.path.clone());
-                }
-            } else if let Some(a) = entry_row(ui, &lang, &e) {
-                act = Some((a, e.clone()));
-            }
-        }
-    });
-    let ctx = ui.ctx().clone();
-    match act {
-        Some((EntryAction::Open, e)) => open = Some(e.path),
-        Some((EntryAction::Rename, e)) => app.remote_ui.dialog = Some(EntryDialog::Rename { path: e.path, name: e.name }),
-        Some((a, e)) => app.remote_ui.dialog = Some(EntryDialog::Confirm { action: a, path: e.path, name: e.name, checked: false }),
-        None => {}
-    }
-    if let Some(p) = go {
-        app.remote_ui.navigate(&ctx, p);
-    }
-    if let Some(p) = open {
-        app.remote_ui.open(&ctx, p);
-    }
-    if let Some(files) = upload {
-        app.remote_ui.upload(&ctx, files);
-    }
 }
 
 /// Listes relues seules toutes les 15 s tant qu'une vue du serveur est affichée : un accès
 /// retiré ou une liste supprimée disparaît sans « Actualiser ».
-pub fn keep_fresh(app: &mut App, ui: &egui::Ui) {
-    let now = ui.input(|i| i.time);
+pub fn keep_fresh(app: &mut App, ctx: &egui::Context) {
+    let now = ctx.input(|i| i.time);
     if now - app.remote_ui.loaded_at > 15.0 && !app.remote_ui.busy() {
-        app.remote_ui.reload(ui.ctx());
+        app.remote_ui.reload(ctx);
     }
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
-}
-
-/// Rangée d'une checklist (nom, état, progression) : clic pour l'ouvrir, clic droit pour
-/// le menu des actions permises.
-fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> Option<EntryAction> {
-    let (badge, color, icon) = match e.state.as_str() {
-        "progress" => ("web.badge_mine", tk::ACCENT_RUST, ui_kit::icons::phosphor::LIST_CHECKS),
-        "shared" => ("web.badge_shared", tk::SUCCESS, ui_kit::icons::phosphor::USERS),
-        _ => ("web.badge_template", tk::ACCENT_TEAL_TEXT, ui_kit::icons::phosphor::CLIPBOARD_TEXT),
-    };
-    let r = ui.horizontal(|ui| {
-        ui.label(ui_kit::icons::rich(icon, 18.0).color(color));
-        let name = ui.add(egui::Label::new(Text::BodyStrong.rich(&e.name).color(tk::TEXT_PRIMARY)).sense(egui::Sense::click()));
-        ui.label(Text::Caption.rich(lang.t(badge)).color(color));
-        if let Some((done, total, _)) = e.progress.filter(|_| e.state != "start") {
-            ui.label(Text::Caption.rich(format!("{done}/{total}")).color(tk::TEXT_SECONDARY));
-        }
-        if !e.sub.is_empty() {
-            ui.label(Text::Caption.rich(&e.sub).color(tk::TEXT_MUTED));
-        }
-        name
-    });
-    let resp = r.inner.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let mut action = resp.clicked().then_some(EntryAction::Open);
-    let menu = |ui: &mut egui::Ui, action: &mut Option<EntryAction>| {
-        let mut item = |ui: &mut egui::Ui, key: &str, a: EntryAction| {
-            if ui.button(lang.t(key)).clicked() {
-                *action = Some(a);
-                ui.close_menu();
-            }
-        };
-        item(ui, "web.menu_open", EntryAction::Open);
-        if e.can_rename {
-            item(ui, "web.rename", EntryAction::Rename);
-        }
-        if e.can_leave {
-            item(ui, "web.leave", EntryAction::Leave);
-        }
-        if e.can_remove {
-            item(ui, "web.remove", EntryAction::Remove);
-        }
-    };
-    resp.context_menu(|ui| menu(ui, &mut action));
-    action
+    ctx.request_repaint_after(std::time::Duration::from_secs(5));
 }
 
 /// Fenêtres du menu : renommer, ou confirmer (double validation : case puis bouton).

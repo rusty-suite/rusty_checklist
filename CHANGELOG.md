@@ -8,6 +8,18 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Barre d'outils : Exporter ▾ (PDF, HTML, Markdown) et Imprimer ; barre d'état : serveur connecté et heure du dernier enregistrement ; raccourcis Ctrl+1 / 2 / 3, Ctrl+N, Ctrl+I, Ctrl+P, Ctrl+Z / Y, Ctrl+Maj+L.
+- Modèles du serveur : « Utiliser » crée sa copie, « Éditer le modèle » (droit « Modifier les modèles ») l'enregistre sans jamais écraser une version plus récente ; bandeau d'avertissement pendant l'édition d'un modèle d'origine.
+- Fenêtres **Enregistrer** (sur ce poste ou sur le serveur, avec la nature de la liste), **Importer** en trois étapes (fichiers, destination, vérification des noms en double) et **Ouvrir un modèle** (Utiliser ou Éditer, avec la raison quand Éditer n'est pas permis ; « Ne plus demander »).
+- Mode **Éditer** sur la page : ligne choisie modifiable sur place, poignées pour déplacer une ligne ou une section entière, barre « + » pour insérer dessous, propriétés de la ligne (type, imprimer), dupliquer, supprimer ; mode **Texte** avec l'aperçu de la page à côté (ligne du curseur cadrée, clic dans l'aperçu pour aller à la ligne).
+- **Checklist** : éditeur de pages comme Rusty PDF. Onglets avec la nature et un point « modifié », annuler / rétablir, mode Remplir · Éditer · Texte, vue, zoom (Ctrl + molette, Ctrl+0), format du papier, recherche (Ctrl+F), colonne Plan / Pages avec la progression de chaque section, panneau de droite selon le mode.
+- **Fichiers** : un seul explorateur pour ce poste et pour le serveur (sélecteur Local ⇄ Serveur, fil d'Ariane, accès rapide, dossiers favoris, arbre du serveur) ; tableau avec nature (Modèle, Ma copie, Partagée, Brouillon, Markdown), progression et date ; aperçu de la première page et une seule action principale (Utiliser ce modèle, Ouvrir, Ouvrir le dossier) ; dépôt de fichiers pour importer (serveur) ou ouvrir (local).
+
+### Modifié
+- Page Serveurs : connexion, comptes mémorisés et notifications ; les listes du serveur se parcourent dans Fichiers.
+- **Nouvelle interface** (charte Rusty Suite, section 12) : quatre sections, **Fichiers**, **Checklist**, **Serveurs** et **Administration** ; le menu est réduit dans l'éditeur, et cet état est mémorisé par section.
+
 ## [0.18.0] - 2026-12-06
 
 ### Ajouté

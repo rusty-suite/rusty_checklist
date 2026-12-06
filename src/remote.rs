@@ -25,6 +25,13 @@ pub struct RemoteLink {
     pub is_template: bool,
     /// Checklist de travail du compte (son espace personnel).
     pub mine: bool,
+    /// Le compte peut modifier ce modèle (droit « Modifier les modèles »).
+    pub can_edit_template: bool,
+    /// Modèle ouvert pour être **édité** (structure et textes) : « Enregistrer » envoie le
+    /// texte entier au serveur, qui refuse s'il a changé entre-temps (`base`).
+    pub editing_template: bool,
+    /// Texte du serveur à la lecture (base de l'enregistrement d'un modèle édité).
+    pub base: String,
 }
 
 impl RemoteLink {
@@ -38,6 +45,9 @@ impl RemoteLink {
             name: data.name.clone(),
             is_template: data.copy && !data.fill && !data.mine && !data.shared,
             mine: data.mine,
+            can_edit_template: data.edit_template,
+            editing_template: false,
+            base: data.text.clone(),
         }
     }
 }

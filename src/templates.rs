@@ -165,13 +165,6 @@ pub fn refresh_remote(work_dir: &Path, user_agent: &str) -> Result<usize, String
     Ok(count)
 }
 
-/// Nom de fichier proposé pour une nouvelle checklist : titre et date, caractères sûrs.
-pub fn suggested_file_name(title: &str) -> String {
-    let clean: String = title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { ' ' }).collect();
-    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("{} {}.md", clean, chrono::Local::now().format("%Y-%m-%d"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,10 +220,4 @@ languages = ["en", "pt-br"]
         assert!(content(Path::new("."), "poste-de-travail", "..").is_none());
     }
 
-    #[test]
-    fn suggested_name_is_a_safe_file_name() {
-        let name = suggested_file_name("Audit : sécurité / réseau?");
-        assert!(name.starts_with("Audit sécurité réseau ") && name.ends_with(".md"));
-        assert!(!name.contains(['/', '\\', ':', '?']));
-    }
 }
