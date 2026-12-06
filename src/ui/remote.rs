@@ -52,7 +52,7 @@ pub struct RemoteUi {
     home: Home,
     browse: Browse,
     task: Option<Receiver<Task>>,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     /// Premier contact : empreinte à confirmer (adresse, empreinte, empreinte annoncée).
     trust: Option<(String, String, Option<String>)>,
     /// Dernière lecture des listes (relues seules toutes les 15 s quand la page est ouverte).
@@ -604,12 +604,7 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
 fn connected(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     let Some(conn) = app.remote_ui.conn.clone() else { return };
-    // Listes relues seules : un accès retiré ou une liste supprimée disparaît sans « Actualiser ».
-    let now = ui.input(|i| i.time);
-    if now - app.remote_ui.loaded_at > 15.0 && !app.remote_ui.busy() {
-        app.remote_ui.reload(ui.ctx());
-    }
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
+    keep_fresh(app, ui);
     ui_kit::card(ui, |ui| {
         // Texte sur sa propre ligne (qui passe à la ligne), boutons sur la suivante : le nom du
         // serveur, le compte et les textes plus longs de certaines langues (allemand…) ne
@@ -645,9 +640,7 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     }
     crate::ui::bell::list(app, ui);
     let mut open: Option<String> = None;
-    let mut go: Option<String> = None;
     let mut act: Option<(EntryAction, RemoteEntry)> = None;
-    let mut upload: Option<Vec<std::path::PathBuf>> = None;
     // Recherche : mots, fautes de frappe tolérées (calculée par le serveur, selon les droits).
     ui.add_space(tk::SPACE_2);
     let mut do_search = false;
@@ -681,6 +674,10 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+    // Dossiers du serveur d'abord : c'est là qu'on choisit une liste à ouvrir.
+    ui.add_space(tk::SPACE_2);
+    ui.label(Text::Overline.rich(lang.t("home.server_folders")).color(tk::TEXT_SECONDARY));
+    folder_browser(app, ui);
     // Mes checklists en cours, puis mes partages (on m'a invité / j'ai invité).
     ui.add_space(tk::SPACE_2);
     ui.label(Text::Overline.rich(lang.t("web.my_checklists")).color(tk::TEXT_SECONDARY));
@@ -713,9 +710,28 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
-    // Dossiers : fil d'Ariane puis contenu.
-    ui.add_space(tk::SPACE_2);
-    ui.label(Text::Overline.rich(lang.t("web.start_checklist")).color(tk::TEXT_SECONDARY));
+    let ctx = ui.ctx().clone();
+    match act {
+        Some((EntryAction::Open, e)) => open = Some(e.path),
+        Some((EntryAction::Rename, e)) => app.remote_ui.dialog = Some(EntryDialog::Rename { path: e.path, name: e.name }),
+        Some((a, e)) => app.remote_ui.dialog = Some(EntryDialog::Confirm { action: a, path: e.path, name: e.name, checked: false }),
+        None => {}
+    }
+    if let Some(p) = open {
+        app.remote_ui.open(&ctx, p);
+    }
+    entry_dialog(app, &ctx);
+}
+
+/// Explorateur des dossiers du serveur : fil d'Ariane, dossier parent, sous-dossiers et
+/// checklists du dossier (clic : ouvrir ; clic droit : actions permises), envoi de modèles.
+/// Utilisé par la page Serveur et par l'accueil des Listes quand on est connecté.
+pub fn folder_browser(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    let mut open: Option<String> = None;
+    let mut go: Option<String> = None;
+    let mut act: Option<(EntryAction, RemoteEntry)> = None;
+    let mut upload: Option<Vec<std::path::PathBuf>> = None;
     ui_kit::card(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             if ui.link(lang.t("web.folders")).clicked() {
@@ -749,6 +765,20 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.label(Text::Caption.rich(lang.t("remote.upload_help")).color(tk::TEXT_MUTED));
         });
+        // Remonter d'un dossier (jamais au-dessus du premier dossier accessible du compte).
+        let path = app.remote_ui.browse.path.clone();
+        let base = app.remote_ui.browse.base.clone();
+        if !path.is_empty() && path != base {
+            let parent = path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+            let parent = if parent.len() < base.len() { base.clone() } else { parent };
+            let r = ui.horizontal(|ui| {
+                ui.label(ui_kit::icons::rich(ui_kit::icons::phosphor::ARROW_BEND_LEFT_UP, 18.0).color(tk::TEXT_SECONDARY));
+                ui.add(egui::Label::new(Text::Body.rich(lang.t("remote.parent")).color(tk::TEXT_SECONDARY)).sense(egui::Sense::click()))
+            });
+            if r.inner.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                go = Some(parent);
+            }
+        }
         if app.remote_ui.browse.entries.is_empty() {
             ui.label(Text::Body.rich(lang.t("web.empty_folder")).color(tk::TEXT_MUTED));
         }
@@ -782,7 +812,16 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     if let Some(files) = upload {
         app.remote_ui.upload(&ctx, files);
     }
-    entry_dialog(app, &ctx);
+}
+
+/// Listes relues seules toutes les 15 s tant qu'une vue du serveur est affichée : un accès
+/// retiré ou une liste supprimée disparaît sans « Actualiser ».
+pub fn keep_fresh(app: &mut App, ui: &egui::Ui) {
+    let now = ui.input(|i| i.time);
+    if now - app.remote_ui.loaded_at > 15.0 && !app.remote_ui.busy() {
+        app.remote_ui.reload(ui.ctx());
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
 }
 
 /// Rangée d'une checklist (nom, état, progression) : clic pour l'ouvrir, clic droit pour
@@ -830,7 +869,7 @@ fn entry_row(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &RemoteEntry) -> Op
 }
 
 /// Fenêtres du menu : renommer, ou confirmer (double validation : case puis bouton).
-fn entry_dialog(app: &mut App, ctx: &egui::Context) {
+pub fn entry_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(dialog) = app.remote_ui.dialog.as_mut() else { return };
     let lang = app.lang.clone();
     let mut open = true;

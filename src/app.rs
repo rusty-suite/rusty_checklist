@@ -902,9 +902,11 @@ impl eframe::App for App {
 
         // Fichiers déposés sur la fenêtre.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        // Page « Serveurs » connectée : les fichiers Markdown partent dans le dossier affiché
-        // (nouveaux modèles) ; ailleurs, ils s'ouvrent ici.
-        if self.section == Section::Remote && self.remote_ui.conn.is_some() && dropped.iter().any(|f| crate::ui::remote::is_markdown(f)) {
+        // Explorateur du serveur affiché (page « Serveurs », ou accueil des Listes connecté) :
+        // les fichiers Markdown partent dans le dossier affiché (nouveaux modèles) ; ailleurs,
+        // ils s'ouvrent ici.
+        let explorer = self.section == Section::Remote || (self.section == Section::Lists && self.current().is_none());
+        if explorer && self.remote_ui.conn.is_some() && dropped.iter().any(|f| crate::ui::remote::is_markdown(f)) {
             self.remote_ui.upload(ctx, dropped);
         } else {
             for f in dropped {
