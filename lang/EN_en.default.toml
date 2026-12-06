@@ -516,6 +516,8 @@ refused = "Refused by the server (name already used, or no right to create here)
 saved = "Saved on the server"
 draft_title = "Draft: not on the server yet"
 draft_text = "Compose it, then save it on the server (Ctrl+S)."
+folder_name = "New folder name"
+new_folder = "Create the folder"
 
 [bell]
 title = "Notifications"

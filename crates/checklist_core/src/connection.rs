@@ -270,6 +270,22 @@ impl Connection {
         Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
     }
 
+    /// Crée un dossier dans `parent` (son espace `~…`, ou un dossier où l'on peut créer) ;
+    /// renvoie son chemin, pour l'ouvrir aussitôt.
+    pub fn create_folder(&self, parent: &str, name: &str) -> Result<String, RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let resp = self
+            .agent
+            .post(&format!("{}/api/mkdir", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&[("parent", parent), ("name", name), ("csrf", &self.csrf)])
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        // Réussite : redirection vers la page du dossier créé (`/f/<chemin encodé>`).
+        let location = resp.header("location").unwrap_or_default();
+        let encoded = location.strip_prefix("/f/").ok_or(RemoteError::Forbidden)?;
+        Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
+    }
+
     /// Se retirer d'une liste partagée (le serveur exige la confirmation explicite).
     pub fn leave(&self, path: &str) -> Result<(), RemoteError> {
         self.post_form("/api/leave", &[("path", path), ("confirm", "1")])
