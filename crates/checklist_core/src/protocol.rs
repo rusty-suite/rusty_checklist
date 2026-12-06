@@ -219,3 +219,29 @@ pub fn parse_state(current: ItemKind, name: &str) -> Option<ItemKind> {
         _ => return None,
     })
 }
+
+// ─── Notifications (cloche) ─────────────────────────────────────────────────
+//
+// `GET /api/notifications` (même format que `rusty_server::notify::Feed`) et
+// `POST /api/notifications/read` (`{"id": n}` ou `{"all": true}`, en-tête `X-CSRF`).
+
+/// Une notification du compte.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: u64,
+    pub kind: String,
+    pub text: String,
+    #[serde(default)]
+    pub link: String,
+    /// Heure Unix (secondes).
+    pub at: u64,
+    #[serde(default)]
+    pub read: bool,
+}
+
+/// Notifications du compte, les plus récentes d'abord.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NoteFeed {
+    pub unread: usize,
+    pub items: Vec<Note>,
+}

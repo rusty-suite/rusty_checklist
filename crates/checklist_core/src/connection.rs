@@ -299,6 +299,30 @@ impl Connection {
             .map_err(|e| RemoteError::Network(e.to_string()))
     }
 
+    /// Notifications du compte (cloche) ; serveur sans notifications (avant 0.5) : liste vide.
+    pub fn notifications(&self) -> Result<crate::protocol::NoteFeed, RemoteError> {
+        match self.get("/api/notifications") {
+            Err(RemoteError::NotFound) => Ok(Default::default()),
+            other => other,
+        }
+    }
+
+    /// Marque une notification (`Some(id)`) ou toutes (`None`) comme lues.
+    pub fn notifications_read(&self, id: Option<u64>) -> Result<(), RemoteError> {
+        let body = match id {
+            Some(id) => serde_json::json!({ "id": id }),
+            None => serde_json::json!({ "all": true }),
+        };
+        let seen = Arc::new(Mutex::new(None));
+        self.agent
+            .post(&format!("{}/api/notifications/read", self.base))
+            .set("Cookie", &self.cookie)
+            .set("X-CSRF", &self.csrf)
+            .send_json(body)
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        Ok(())
+    }
+
     /// Formulaire envoyé comme par la page web (jeton anti-CSRF joint).
     fn post_form(&self, route: &str, fields: &[(&str, &str)]) -> Result<(), RemoteError> {
         let seen = Arc::new(Mutex::new(None));

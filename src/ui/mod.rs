@@ -2,6 +2,7 @@
 //! texte Markdown en ligne).
 
 pub mod admin;
+pub mod bell;
 pub mod editor;
 pub mod home;
 pub mod list;

@@ -516,3 +516,9 @@ refused = "Refusé par le serveur (nom déjà pris, ou pas le droit de créer ic
 saved = "Enregistrée sur le serveur"
 draft_title = "Brouillon : pas encore sur le serveur"
 draft_text = "Composez-la, puis enregistrez-la sur le serveur (Ctrl+S)."
+
+[bell]
+title = "Notifications"
+mark_all = "Tout marquer comme lu"
+empty = "Aucune notification."
+new = "Nouvelle notification"
