@@ -29,8 +29,12 @@ pub struct OpenDoc {
     /// partent au serveur sous forme d'instructions (voir `remote`).
     pub remote: Option<crate::remote::RemoteLink>,
     /// Brouillon interne (connecté à un serveur) : « Enregistrer » l'envoie au serveur au lieu
-    /// de l'écrire sur le disque (voir `ui::server_save`).
+    /// de l'écrire sur le disque (voir `ui::save`).
     pub draft: bool,
+    /// Annuler / rétablir.
+    pub history: crate::history::History,
+    /// Ligne choisie (anneau teal sur la page, panneau de droite).
+    pub selected: Option<usize>,
 }
 
 /// Prochain identifiant d'onglet.
@@ -64,13 +68,46 @@ impl OpenDoc {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         // UTF-8 attendu ; un caractère invalide est remplacé plutôt que de refuser le fichier.
         let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).into_owned();
-        Ok(Self { path: path.to_path_buf(), doc: markdown::parse(&text), mtime: meta.modified().ok(), dirty_since: None, id: next_id(), remote: None, draft: false })
+        Ok(Self::new(path.to_path_buf(), markdown::parse(&text), meta.modified().ok(), None))
     }
 
     /// Liste d'un serveur, lue depuis `data`.
     pub fn remote(link: crate::remote::RemoteLink, label: &str) -> Self {
         let doc = link.synced.clone();
-        Self { path: PathBuf::from(label), doc, mtime: None, dirty_since: None, id: next_id(), remote: Some(link), draft: false }
+        Self::new(PathBuf::from(label), doc, None, Some(link))
+    }
+
+    fn new(path: PathBuf, doc: crate::model::Document, mtime: Option<SystemTime>, remote: Option<crate::remote::RemoteLink>) -> Self {
+        Self { path, doc, mtime, dirty_since: None, id: next_id(), remote, draft: false, history: Default::default(), selected: None }
+    }
+
+    /// Nature du document ouvert (badge de la barre d'outils, icône de l'onglet).
+    pub fn nature(&self) -> crate::nature::Nature {
+        use crate::nature::Nature;
+        match &self.remote {
+            Some(r) if r.is_template => Nature::Template,
+            Some(r) if r.mine => Nature::Mine,
+            Some(_) => Nature::Shared,
+            None if self.draft => Nature::Draft,
+            None => Nature::of_local(&self.doc),
+        }
+    }
+
+    /// Note l'état actuel pour annuler / rétablir (appelé à chaque image pour l'onglet affiché).
+    pub fn observe(&mut self, now: f64) {
+        let text = markdown::write(&self.doc);
+        self.history.observe(&text, now);
+    }
+
+    /// Annule (`redo` faux) ou rétablit la dernière modification.
+    pub fn step_history(&mut self, redo: bool, now: f64) -> bool {
+        let text = if redo { self.history.redo() } else { self.history.undo() };
+        let Some(text) = text else { return false };
+        let newline = self.doc.newline.clone();
+        self.doc = markdown::parse(&text);
+        self.doc.newline = newline;
+        self.touch(now);
+        true
     }
 
     /// Nom affiché : liste d'un serveur, son nom (celui de la checklist de travail, distinct
@@ -106,7 +143,9 @@ impl OpenDoc {
                 self.dirty_since = None;
                 // Les lignes enregistrées deviennent la nouvelle référence.
                 let text = markdown::write(&self.doc);
+                let newline = self.doc.newline.clone();
                 self.doc = markdown::parse(&text);
+                self.doc.newline = newline;
                 SaveOutcome::Saved
             }
             Err(e) => SaveOutcome::Failed(e.to_string()),
@@ -119,7 +158,12 @@ impl OpenDoc {
             // Liste d'un serveur : relue par l'actualisation, jamais depuis le disque.
             return Ok(());
         }
-        *self = Self::open(&self.path)?;
+        let fresh = Self::open(&self.path)?;
+        // Même onglet (identifiant, brouillon) : seul le contenu est relu.
+        self.doc = fresh.doc;
+        self.mtime = fresh.mtime;
+        self.dirty_since = None;
+        self.selected = None;
         Ok(())
     }
 }

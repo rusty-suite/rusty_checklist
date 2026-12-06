@@ -65,7 +65,23 @@ pub struct Settings {
     /// de passe chiffré pour ce compte sur ce poste (`rusty_core::secret`), jamais en clair.
     #[serde(default)]
     pub saved_logins: std::collections::BTreeMap<String, SavedLogin>,
+    /// Dossiers favoris de l'explorateur local.
+    #[serde(default)]
+    pub favorites: Vec<PathBuf>,
+    /// Dernier dossier local où une liste a été enregistrée ou copiée.
+    #[serde(default)]
+    pub last_local_dir: Option<PathBuf>,
+    /// « Ne plus demander » : ouvrir un modèle (double-clic) l'utilise directement.
+    #[serde(default)]
+    pub use_on_double_click: bool,
+    /// Mode Texte : aperçu de la page masqué (par défaut, il est à côté du Markdown).
+    #[serde(default)]
+    pub hide_text_preview: bool,
+    /// Menu latéral réduit, par section (clé : nom de la section).
+    #[serde(default)]
+    pub collapsed: std::collections::BTreeMap<String, bool>,
 }
+
 
 /// Connexion mémorisée à un serveur.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -101,26 +117,56 @@ impl DocMode {
     }
 }
 
+/// Sections du menu (charte 12) : trouver une liste, la travailler, se connecter, administrer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    Lists,
-    Templates,
-    Recent,
-    /// Client : listes d'un serveur distant.
+    /// Explorateur unique, local ou serveur.
+    Files,
+    /// Les checklists ouvertes en onglets (éditeur).
+    Checklist,
+    /// Connexion à un serveur, empreinte, comptes mémorisés, notifications.
     Remote,
     /// Administration du serveur connecté (comptes, groupes, droits, dossiers) : visible
     /// seulement pour un compte administrateur.
     Admin,
 }
 
+impl Section {
+    /// Clé du réglage « menu réduit » de la section.
+    fn key(self) -> &'static str {
+        match self {
+            Section::Files => "files",
+            Section::Checklist => "checklist",
+            Section::Remote => "remote",
+            Section::Admin => "admin",
+        }
+    }
+}
+
 /// Sections du menu : (section, clé de langue, icône).
-pub const SECTIONS: [(Section, &str, &str); 5] = [
-    (Section::Lists, "nav.lists", ui_kit::icons::phosphor::LIST_CHECKS),
-    (Section::Templates, "nav.templates", ui_kit::icons::phosphor::CLIPBOARD_TEXT),
-    (Section::Recent, "nav.recent", ui_kit::icons::phosphor::CLOCK_COUNTER_CLOCKWISE),
+pub const SECTIONS: [(Section, &str, &str); 4] = [
+    (Section::Files, "nav.files", ui_kit::icons::phosphor::FOLDER_OPEN),
+    (Section::Checklist, "nav.checklist", ui_kit::icons::phosphor::LIST_CHECKS),
     (Section::Remote, "nav.remote", ui_kit::icons::phosphor::CLOUD),
     (Section::Admin, "nav.admin", ui_kit::icons::phosphor::USERS_THREE),
 ];
+
+/// Modèle à utiliser ou à éditer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TemplateSource {
+    Local(PathBuf),
+    Server { path: String },
+    /// Modèle d'exemple du programme (identifiant).
+    Example(String),
+}
+
+/// Réponse d'un travail en arrière-plan lancé par l'explorateur ou l'éditeur.
+pub enum Job {
+    /// Liste du serveur à ouvrir (`true` : modèle ouvert pour être édité).
+    OpenRemote(Result<crate::protocol::ListData, crate::remote::RemoteError>, bool),
+    /// Modèle du serveur enregistré (onglet, texte envoyé).
+    TemplateSaved(u64, Result<String, crate::remote::RemoteError>),
+}
 
 /// Question en attente.
 #[derive(Clone, Debug, PartialEq)]
@@ -161,12 +207,39 @@ pub struct App {
     /// Modèles d'exemple (copie intégrée ou relue depuis le dépôt).
     pub templates: Vec<crate::templates::Template>,
     templates_rx: Option<Receiver<Result<usize, String>>>,
-    /// Page des modèles : toutes les langues, ou seulement celle de l'interface.
-    pub templates_all_languages: bool,
     /// Page Administration (serveur connecté, compte administrateur).
     pub admin_ui: crate::ui::admin::AdminUi,
-    /// « Enregistrer sur le serveur » (connecté : jamais sur le disque).
-    pub server_save: crate::ui::server_save::ServerSave,
+    /// Fenêtre « Enregistrer » (local ou serveur).
+    pub save: crate::ui::save::Save,
+    /// Assistant « Importer ».
+    pub import: Option<crate::ui::import::ImportWizard>,
+    /// Fenêtre « Ouvrir un modèle ».
+    pub template_open: Option<crate::ui::template_open::TemplateOpen>,
+    /// Section « Fichiers » (explorateur).
+    pub files: crate::ui::files::FilesUi,
+    /// Contexte egui (travaux en arrière-plan qui doivent redessiner).
+    pub ctx: egui::Context,
+    /// Travaux en arrière-plan (ouverture d'une liste du serveur, modèle enregistré…).
+    jobs: Vec<Receiver<Job>>,
+    /// Éditeur : zoom, échelle « pleine largeur », colonne Plan / Pages, page et ligne
+    /// visibles, défilement demandé, recherche.
+    pub zoom: ui_kit::page_editor::Zoom,
+    pub fit_scale: f32,
+    pub outline_tab: usize,
+    pub current_page: usize,
+    pub page_count: usize,
+    pub visible_line: Option<usize>,
+    pub scroll_to_line: Option<usize>,
+    pub scroll_to_page: Option<usize>,
+    pub search: String,
+    search_hit: usize,
+    /// Mode Texte : extrait à insérer au curseur, position du curseur (ligne, colonne),
+    /// ligne que l'aperçu doit montrer.
+    pub text_insert: Option<usize>,
+    pub text_cursor: Option<(usize, usize)>,
+    pub preview_follow: Option<usize>,
+    /// Heure du dernier enregistrement (barre d'état).
+    pub last_saved: Option<String>,
     /// Cloche de notifications du serveur connecté.
     pub bell: crate::ui::bell::Bell,
     /// Client : connexion à un serveur et listes distantes.
@@ -183,7 +256,7 @@ pub struct App {
     pub discovery: crate::discovery::Discovery,
     /// Remplir les cases, éditer les lignes, ou écrire le Markdown.
     pub mode: DocMode,
-    pub edit_state: crate::ui::editor::EditState,
+    pub edit_state: crate::ui::page::EditState,
     pub confirm: Option<Confirm>,
 }
 
@@ -223,16 +296,34 @@ impl App {
             update_manual: false,
             install_rx: None,
             args_rx,
-            section: Section::Lists,
+            section: Section::Files,
             docs: Vec::new(),
             active: 0,
             filter: None,
             confirm: None,
             templates: Vec::new(),
             templates_rx: None,
-            templates_all_languages: false,
             admin_ui: Default::default(),
-            server_save: Default::default(),
+            save: Default::default(),
+            import: None,
+            template_open: None,
+            files: Default::default(),
+            ctx: cc.egui_ctx.clone(),
+            jobs: Vec::new(),
+            zoom: Default::default(),
+            fit_scale: 1.0,
+            outline_tab: 0,
+            current_page: 0,
+            page_count: 1,
+            visible_line: None,
+            scroll_to_line: None,
+            scroll_to_page: None,
+            search: String::new(),
+            search_hit: 0,
+            text_insert: None,
+            text_cursor: None,
+            preview_follow: None,
+            last_saved: None,
             bell: Default::default(),
             discovery: Default::default(),
             mode: DocMode::Fill,
@@ -272,14 +363,14 @@ impl App {
     pub fn open_remote(&mut self, conn: std::sync::Arc<crate::remote::Connection>, data: &crate::protocol::ListData) {
         if let Some(i) = self.docs.iter().position(|d| d.remote.as_ref().is_some_and(|r| r.path == data.path && r.conn.base == conn.base)) {
             self.active = i;
-            self.section = Section::Lists;
+            self.section = Section::Checklist;
             return;
         }
         let label = format!("{}/{}", crate::remote::host_key(&conn.base), data.path);
         let link = crate::remote::RemoteLink::new(conn, data);
         self.docs.push(OpenDoc::remote(link, &label));
         self.active = self.docs.len() - 1;
-        self.section = Section::Lists;
+        self.section = Section::Checklist;
         // Une liste du serveur se remplit : pas d'édition de structure à distance.
         self.mode = DocMode::Fill;
     }
@@ -292,6 +383,20 @@ impl App {
             return;
         }
         let Some(link) = &doc.remote else { return };
+        // Modèle en édition : le texte entier part au serveur, qui refuse s'il a changé depuis.
+        if link.editing_template {
+            let (conn, path, base, text) = (link.conn.clone(), link.path.clone(), link.base.clone(), crate::markdown::write(&doc.doc));
+            doc.dirty_since = None;
+            let (tx, rx) = mpsc::channel();
+            let ctx = self.ctx.clone();
+            std::thread::spawn(move || {
+                let r = conn.save_template(&path, &base, &text).map(|_| text);
+                let _ = tx.send(Job::TemplateSaved(id, r));
+                ctx.request_repaint();
+            });
+            self.jobs.push(rx);
+            return;
+        }
         // Liste en lecture seule pour ce compte : la modification est annulée tout de suite.
         if !link.can_fill {
             doc.doc = link.synced.clone();
@@ -413,6 +518,7 @@ impl App {
             None => {
                 let pending = !crate::remote::diff(&link.synced, &doc.doc).is_empty();
                 doc.dirty_since = if pending { Some(now) } else { None };
+                self.last_saved = Some(chrono::Local::now().format("%H:%M").to_string());
             }
             Some(e) => {
                 // Gardé sur ce poste : nouvel essai dans quelques secondes.
@@ -428,14 +534,15 @@ impl App {
     pub fn open(&mut self, path: &Path) {
         if let Some(i) = self.docs.iter().position(|d| d.path == path) {
             self.active = i;
-            self.section = Section::Lists;
+            self.section = Section::Checklist;
             return;
         }
         match OpenDoc::open(path) {
             Ok(doc) => {
                 self.docs.push(doc);
                 self.active = self.docs.len() - 1;
-                self.section = Section::Lists;
+                self.section = Section::Checklist;
+                self.set_mode(DocMode::Fill);
                 self.remember(path);
             }
             Err(e) => {
@@ -444,7 +551,7 @@ impl App {
         }
     }
 
-    fn remember(&mut self, path: &Path) {
+    pub fn remember(&mut self, path: &Path) {
         self.settings.recent.retain(|p| p != path);
         self.settings.recent.insert(0, path.to_path_buf());
         self.settings.recent.truncate(RECENT_MAX);
@@ -472,7 +579,7 @@ impl App {
         }
         let Some(doc) = self.docs.get_mut(i) else { return };
         match doc.save(force) {
-            SaveOutcome::Saved => {}
+            SaveOutcome::Saved => self.last_saved = Some(chrono::Local::now().format("%H:%M").to_string()),
             SaveOutcome::Conflict => self.confirm = Some(Confirm::Conflict(i)),
             SaveOutcome::Failed(e) => {
                 // Pas de nouvel essai immédiat : la modification reste marquée, nouvel essai plus tard.
@@ -488,7 +595,10 @@ impl App {
             return;
         }
         for i in 0..self.docs.len() {
-            if self.docs[i].autosave_due(now) {
+            // Un modèle du serveur en édition s'enregistre seulement sur demande (Ctrl+S) :
+            // chaque enregistrement le remplace pour toutes les futures copies.
+            let template = self.docs[i].remote.as_ref().is_some_and(|r| r.editing_template);
+            if self.docs[i].autosave_due(now) && !template {
                 self.save(i, false);
             }
         }
@@ -543,46 +653,16 @@ impl App {
         }
     }
 
-    /// Démarre la vue web (dossier des listes, comptes, HTTPS).
-    /// Nouvelle checklist depuis un modèle : copie nommée par l'utilisateur, puis ouverte.
-    /// Le modèle lui-même n'est jamais modifié.
-    pub fn create_from_template(&mut self, id: &str, lang: &str) {
-        let Some(text) = crate::templates::content(&self.work_dir, id, lang) else { return };
-        let title = self.templates.iter().find(|t| t.id == id).map(|t| t.title_in(lang).to_string()).unwrap_or_else(|| id.to_string());
-        self.create_file(&title, &text);
-    }
-
-    /// Nouvelle checklist vierge, ouverte en mode édition.
+    /// Nouvelle liste : un **modèle** vierge (règle de la suite), ouvert en mode Éditer comme
+    /// brouillon interne ; « Enregistrer » choisit ensuite où le ranger (local ou serveur).
     pub fn new_blank(&mut self) {
         let title = self.lang.t("editor.new_title");
-        if self.create_file(&title, &crate::editor::blank(&title)) {
+        if self.create_draft(&title, &crate::editor::blank(&title)) {
             self.mode = DocMode::Edit;
-        }
-    }
-
-    /// Demande où créer une checklist, l'écrit puis l'ouvre ; `true` si elle est créée.
-    /// Connecté à un serveur : brouillon interne (jamais d'explorateur de fichiers), à
-    /// enregistrer ensuite sur le serveur.
-    fn create_file(&mut self, title: &str, text: &str) -> bool {
-        if self.remote_ui.conn.is_some() {
-            return self.create_draft(title, text);
-        }
-        let mut dialog = rfd::FileDialog::new().set_file_name(crate::templates::suggested_file_name(title)).add_filter(self.lang.t("open.filter"), &["md"]);
-        if let Some(dir) = self.settings.recent.first().and_then(|p| p.parent()) {
-            dialog = dialog.set_directory(dir);
-        }
-        let Some(dest) = dialog.save_file() else { return false };
-        // Nom tapé sans « .md » : extension ajoutée (sinon le fichier ne s'ouvrirait plus d'un double-clic).
-        let dest = crate::document::with_extension(dest, "md");
-        match crate::document::write_atomic(&dest, text) {
-            Ok(()) => {
-                self.open(&dest);
-                self.toasts.push(Tone::Success, self.lang.t("templates.created"), dest.display().to_string());
-                true
-            }
-            Err(e) => {
-                self.toasts.push(Tone::Error, self.lang.t("templates.failed"), e.to_string());
-                false
+            if let Some(d) = self.docs.last_mut() {
+                // Le texte du titre est sélectionné pour être renommé tout de suite.
+                d.selected = Some(0);
+                self.edit_state.focus = Some(0);
             }
         }
     }
@@ -590,36 +670,311 @@ impl App {
     /// Brouillon dans le dossier de données du programme, ouvert tout de suite.
     fn create_draft(&mut self, title: &str, text: &str) -> bool {
         let dir = self.work_dir.join("drafts");
-        let base = crate::templates::suggested_file_name(title);
-        let stem = base.trim_end_matches(".md").to_string();
-        let mut dest = dir.join(&base);
-        let mut n = 2;
-        while dest.exists() {
-            dest = dir.join(format!("{stem}-{n}.md"));
-            n += 1;
-        }
+        let dest = crate::explorer::free_path(&dir, title);
         let written = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| crate::document::write_atomic(&dest, text).map_err(|e| e.to_string()));
         if let Err(e) = written {
             self.toasts.push(Tone::Error, self.lang.t("templates.failed"), e);
             return false;
         }
-        self.open(&dest);
-        if let Some(d) = self.docs.iter_mut().rev().find(|d| d.path == dest) {
-            d.draft = true;
+        match OpenDoc::open(&dest) {
+            Ok(mut d) => {
+                d.draft = true;
+                self.docs.push(d);
+                self.active = self.docs.len() - 1;
+                self.section = Section::Checklist;
+                true
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("open.failed"), e);
+                false
+            }
         }
-        self.toasts.push(Tone::Info, self.lang.t("save_server.draft_title"), self.lang.t("save_server.draft_text"));
-        true
     }
 
-    /// « Enregistrer » demandé par l'utilisateur : un brouillon part au serveur (fenêtre
-    /// d'enregistrement), le reste s'enregistre comme d'habitude.
+    /// « Enregistrer » demandé par l'utilisateur : un brouillon ouvre la fenêtre Enregistrer,
+    /// un modèle du serveur en édition envoie son texte, le reste s'enregistre comme d'habitude.
     pub fn user_save(&mut self, ctx: &egui::Context, i: usize) {
-        if self.docs.get(i).is_some_and(|d| d.draft) && self.remote_ui.conn.is_some() {
+        if self.docs.get(i).is_some_and(|d| d.draft) {
             // Contenu à jour dans le brouillon avant l'envoi.
             self.save(i, false);
-            crate::ui::server_save::start(self, ctx, i);
+            crate::ui::save::start_doc(self, ctx, i);
         } else {
             self.save(i, false);
+        }
+    }
+
+    /// Change le mode de l'éditeur (la saisie en cours sur la feuille est abandonnée).
+    pub fn set_mode(&mut self, mode: DocMode) {
+        self.mode = mode;
+        self.edit_state.clear();
+    }
+
+    /// Annuler (`redo` faux) ou rétablir sur l'onglet actif.
+    pub fn step_history(&mut self, redo: bool, now: f64) {
+        if let Some(d) = self.docs.get_mut(self.active) {
+            if d.step_history(redo, now) {
+                self.edit_state.clear();
+            }
+        }
+    }
+
+    /// Insère une ligne du type voulu sous `after` (`None` : à la fin) et la choisit.
+    pub fn insert_line(&mut self, ty: crate::editor::LineType, after: Option<usize>) {
+        let now = self.ctx.input(|i| i.time);
+        let Some(d) = self.docs.get_mut(self.active) else { return };
+        let after = after.or(d.doc.lines.len().checked_sub(1));
+        let at = crate::editor::insert(&mut d.doc, after, ty, "");
+        d.selected = Some(at);
+        d.touch(now);
+        self.edit_state.clear();
+        if ty.has_text() {
+            self.edit_state.focus = Some(at);
+        }
+    }
+
+    /// Nouvelle ligne du même type que `after` (une case, sinon une tâche), juste dessous.
+    pub fn insert_line_like(&mut self, after: usize) {
+        use crate::editor::LineType;
+        let ty = match self.current().and_then(|d| crate::editor::view(&d.doc, after)).map(|v| v.ty) {
+            Some(t @ (LineType::Task | LineType::Choice | LineType::Field)) => t,
+            _ => LineType::Task,
+        };
+        self.insert_line(ty, Some(after));
+    }
+
+    /// Recherche de l'éditeur : va à la ligne suivante qui contient le texte cherché.
+    pub fn next_search_hit(&mut self) {
+        let needle = self.search.trim().to_lowercase();
+        let Some(d) = self.docs.get_mut(self.active) else { return };
+        if needle.is_empty() {
+            return;
+        }
+        let hits: Vec<usize> = d.doc.lines.iter().enumerate().filter(|(_, l)| l.raw.to_lowercase().contains(&needle)).map(|(i, _)| i).collect();
+        if hits.is_empty() {
+            return;
+        }
+        self.search_hit = (self.search_hit + 1) % hits.len();
+        d.selected = Some(hits[self.search_hit]);
+        self.scroll_to_line = d.selected;
+    }
+
+    // ── Explorateur : ouvrir, utiliser, éditer ─────────────────────────────────
+
+    /// Ouvre un élément de l'explorateur (double-clic, Entrée, bouton « Ouvrir »). Un modèle
+    /// demande « Utiliser / Éditer » (sauf « Ne plus demander »).
+    pub fn open_entry(&mut self, e: &crate::explorer::Entry) {
+        use crate::explorer::{LocalPlace, ServerPlace, Target};
+        let ctx = self.ctx.clone();
+        match &e.target {
+            Target::LocalDir(p) => self.files.local_place = LocalPlace::Dir(p.clone()),
+            Target::Remote(r) if r.is_dir => {
+                self.files.server_place = if r.path.starts_with('~') && r.path == "~" { ServerPlace::Mine } else { ServerPlace::Folder(r.path.clone()) };
+                self.remote_ui.results = None;
+                self.remote_ui.navigate(&ctx, r.path.clone());
+            }
+            _ if e.nature.is_template() => {
+                if self.settings.use_on_double_click {
+                    self.use_entry(e);
+                } else {
+                    self.ask_template(e);
+                }
+            }
+            Target::LocalFile(p) => self.open(p),
+            Target::Remote(r) => self.remote_ui.open(&ctx, r.path.clone()),
+            Target::Example(_) => self.ask_template(e),
+        }
+    }
+
+    fn template_source(e: &crate::explorer::Entry) -> Option<TemplateSource> {
+        use crate::explorer::Target;
+        Some(match &e.target {
+            Target::LocalFile(p) => TemplateSource::Local(p.clone()),
+            Target::Remote(r) => TemplateSource::Server { path: r.path.clone() },
+            Target::Example(id) => TemplateSource::Example(id.clone()),
+            Target::LocalDir(_) => return None,
+        })
+    }
+
+    /// Fenêtre « Ouvrir un modèle ».
+    fn ask_template(&mut self, e: &crate::explorer::Entry) {
+        let Some(src) = Self::template_source(e) else { return };
+        let refused = crate::ui::files::edit_refusal(self, e);
+        let dest = match &src {
+            TemplateSource::Local(p) => p.parent().map(Path::to_path_buf),
+            _ => Some(crate::ui::save::default_dir(self)),
+        };
+        self.template_open = Some(crate::ui::template_open::TemplateOpen::new(src, &e.name, refused, dest));
+    }
+
+    /// « Utiliser ce modèle » (aperçu) : copie au nom proposé, sans question.
+    pub fn use_entry(&mut self, e: &crate::explorer::Entry) {
+        let Some(src) = Self::template_source(e) else { return };
+        let date = chrono::Local::now().format("%d.%m.%Y").to_string();
+        let dest = match &src {
+            TemplateSource::Local(p) => p.parent().map(Path::to_path_buf),
+            _ => Some(crate::ui::save::default_dir(self)),
+        };
+        let ctx = self.ctx.clone();
+        self.use_template(&ctx, src, format!("{} – {date}", e.name), dest);
+    }
+
+    /// « Éditer le modèle » (aperçu).
+    pub fn edit_entry(&mut self, e: &crate::explorer::Entry) {
+        let Some(src) = Self::template_source(e) else { return };
+        let ctx = self.ctx.clone();
+        self.edit_template(&ctx, src);
+    }
+
+    /// Utiliser un modèle : crée la copie (l'original ne change jamais) puis l'ouvre.
+    /// Serveur : la copie va dans « Mes listes » ; local : dans `dest` (à côté du modèle).
+    pub fn use_template(&mut self, ctx: &egui::Context, src: TemplateSource, name: String, dest: Option<PathBuf>) {
+        let lang = self.lang.clone();
+        let example_text = |app: &App, id: &str| {
+            let code = crate::templates::lang_code(&app.lang.stem);
+            let l = app.templates.iter().find(|t| t.id == id).map(|t| t.best_language(&code)).unwrap_or(code);
+            crate::templates::content(&app.work_dir, id, &l)
+        };
+        let server_copy = matches!(src, TemplateSource::Server { .. }) || (matches!(src, TemplateSource::Example(_)) && self.files.server);
+        if server_copy {
+            let Some(conn) = self.remote_ui.conn.clone() else { return };
+            let example = match &src {
+                TemplateSource::Example(id) => example_text(self, id),
+                _ => None,
+            };
+            let (tx, rx) = mpsc::channel();
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                let result = match (&src, example) {
+                    (TemplateSource::Server { path }, _) => conn.use_template(path).and_then(|copy| {
+                        // Nom choisi : la copie est renommée (le serveur lui donne d'abord un nom daté).
+                        if !name.is_empty() {
+                            let _ = conn.rename(&copy, &name);
+                        }
+                        conn.list(&copy)
+                    }),
+                    (_, Some(text)) => conn.create_list("~", &name, &text).and_then(|p| conn.list(&p)),
+                    _ => Err(crate::remote::RemoteError::NotFound),
+                };
+                let _ = tx.send(Job::OpenRemote(result, false));
+                ctx2.request_repaint();
+            });
+            self.jobs.push(rx);
+            return;
+        }
+        // Copie locale : contenu du modèle, cases remises à vide, à côté du modèle.
+        let text = match &src {
+            TemplateSource::Local(p) => std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
+            TemplateSource::Example(id) => example_text(self, id),
+            TemplateSource::Server { .. } => None,
+        };
+        let Some(text) = text else {
+            self.toasts.push(Tone::Error, lang.t("templates.failed"), String::new());
+            return;
+        };
+        let mut doc = crate::markdown::parse(&text);
+        doc.reset();
+        let dir = dest.unwrap_or_else(|| crate::ui::save::default_dir(self));
+        let file = crate::explorer::free_path(&dir, &name);
+        match crate::document::write_atomic(&file, &crate::markdown::write(&doc)) {
+            Ok(()) => {
+                self.settings.last_local_dir = Some(dir);
+                self.open(&file);
+                self.mode = DocMode::Fill;
+                self.files.refresh_local();
+                self.toasts.push(Tone::Success, lang.t("templates.created"), file.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, lang.t("templates.failed"), e.to_string());
+            }
+        }
+    }
+
+    /// Éditer un modèle : l'original s'ouvre en mode Éditer (bandeau d'avertissement).
+    pub fn edit_template(&mut self, ctx: &egui::Context, src: TemplateSource) {
+        match src {
+            TemplateSource::Local(p) => {
+                self.open(&p);
+                self.set_mode(DocMode::Edit);
+            }
+            TemplateSource::Server { path } => {
+                let Some(conn) = self.remote_ui.conn.clone() else { return };
+                let (tx, rx) = mpsc::channel();
+                let ctx2 = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(Job::OpenRemote(conn.list(&path), true));
+                    ctx2.request_repaint();
+                });
+                self.jobs.push(rx);
+            }
+            TemplateSource::Example(_) => {}
+        }
+    }
+
+    /// « Utiliser plutôt » (bandeau du modèle en édition) : copie du modèle ouvert.
+    pub fn use_open_template(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.current() else { return };
+        let name = format!("{} – {}", d.name(), chrono::Local::now().format("%d.%m.%Y"));
+        let src = match &d.remote {
+            Some(r) => TemplateSource::Server { path: r.path.clone() },
+            None => TemplateSource::Local(d.path.clone()),
+        };
+        let dest = d.path.parent().map(Path::to_path_buf);
+        self.use_template(ctx, src, name, dest);
+    }
+
+    /// « Envoyer au serveur… » : fenêtre Enregistrer côté serveur pour un fichier local.
+    pub fn send_to_server(&mut self, path: PathBuf) {
+        let ctx = self.ctx.clone();
+        crate::ui::save::start_file(self, &ctx, path);
+    }
+
+    /// Réponses des travaux en arrière-plan.
+    fn poll_jobs(&mut self, ctx: &egui::Context) {
+        let mut done = Vec::new();
+        self.jobs.retain(|rx| match rx.try_recv() {
+            Ok(j) => {
+                done.push(j);
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        let lang = self.lang.clone();
+        for job in done {
+            match job {
+                Job::OpenRemote(Ok(data), editing) => {
+                    if let Some(conn) = self.remote_ui.conn.clone() {
+                        self.open_remote(conn, &data);
+                        if let Some(link) = self.docs.get_mut(self.active).and_then(|d| d.remote.as_mut()) {
+                            link.editing_template = editing && link.can_edit_template;
+                        }
+                        self.set_mode(if editing { DocMode::Edit } else { DocMode::Fill });
+                        self.remote_ui.reload(ctx);
+                    }
+                }
+                Job::OpenRemote(Err(e), _) => {
+                    self.toasts.push(Tone::Error, lang.t("open.failed"), crate::ui::remote::error_text(&lang, &e));
+                }
+                Job::TemplateSaved(id, result) => {
+                    let Some(d) = self.docs.iter_mut().find(|d| d.id == id) else { continue };
+                    match result {
+                        Ok(text) => {
+                            if let Some(link) = d.remote.as_mut() {
+                                link.synced = crate::markdown::parse(&text);
+                                link.base = text;
+                            }
+                            d.dirty_since = None;
+                            self.last_saved = Some(chrono::Local::now().format("%H:%M").to_string());
+                            self.toasts.push(Tone::Success, lang.t("save.template_saved"), d.name());
+                        }
+                        Err(e) => {
+                            // Gardé ici : rien n'est perdu ; l'utilisateur peut réessayer.
+                            d.dirty_since = Some(f64::MAX / 2.0);
+                            self.toasts.push(Tone::Error, lang.t("web.msg_unsaved"), crate::ui::remote::error_text(&lang, &e));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -841,6 +1196,74 @@ impl App {
         }
     }
 
+    /// Barre d'état (serveur, dernier enregistrement), menu latéral (nombre d'onglets,
+    /// notifications, réduit par section) et barre d'outils (titre + nature du document).
+    fn chrome(&mut self, ctx: &egui::Context) -> ui_kit::ChromeAction {
+        let lang = self.lang.clone();
+        let languages = lang.tf("kit.languages_count", &[("count", &rusty_core::lang::STEMS.len().to_string())]);
+        let update_version = self.update.as_ref().map(|r| r.version.clone());
+        let server = self.remote_ui.conn.as_ref().map(|c| format!("{} · {}", crate::remote::host_key(&c.base), c.user));
+        let saved = self.last_saved.as_ref().map(|t| lang.tf("status.saved_at", &[("time", t)]));
+        let local = lang.t("status.local");
+        let server_tip = lang.t("status.server_tip");
+        let mut extras = vec![match &server {
+            Some(s) => ui_kit::StatusExtra { icon: Some(ui_kit::icons::phosphor::CLOUD_CHECK), icon_color: rusty_ui::tokens::SUCCESS, text: s, mono: true, hover: Some(&server_tip) },
+            None => ui_kit::StatusExtra { icon: Some(ui_kit::icons::phosphor::DESKTOP), icon_color: rusty_ui::tokens::TEXT_SECONDARY, text: &local, mono: false, hover: Some(&server_tip) },
+        }];
+        if let Some(t) = &saved {
+            extras.push(ui_kit::StatusExtra { icon: Some(ui_kit::icons::phosphor::FLOPPY_DISK), icon_color: rusty_ui::tokens::TEXT_SECONDARY, text: t, mono: false, hover: None });
+        }
+        let status = ui_kit::status_bar_with(ctx, &ui_kit::StatusInfo { online: self.online, languages: &languages, update: update_version.as_deref(), version: VERSION }, &extras);
+        let mut action = status.action;
+        if status.extra == Some(0) {
+            self.section = Section::Remote;
+        }
+        let info = self.app_info();
+        // Administration : seulement connecté à un serveur avec un compte administrateur.
+        let is_admin = self.remote_ui.conn.as_ref().is_some_and(|c| c.admin);
+        if self.section == Section::Admin && !is_admin {
+            self.section = Section::Remote;
+        }
+        let sections: Vec<&(Section, &str, &str)> = SECTIONS.iter().filter(|(s, _, _)| *s != Section::Admin || is_admin).collect();
+        let labels: Vec<String> = sections.iter().map(|(_, key, _)| lang.t(key)).collect();
+        let unread = self.bell.unread();
+        let entries: Vec<ui_kit::SidebarEntry> = sections
+            .iter()
+            .zip(&labels)
+            .map(|((s, _, icon), label)| ui_kit::SidebarEntry {
+                icon,
+                label,
+                count: (*s == Section::Checklist && !self.docs.is_empty()).then_some(self.docs.len()),
+                alert: if *s == Section::Remote { unread } else { 0 },
+            })
+            .collect();
+        let mut selected = sections.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
+        // Menu réduit mémorisé par section : réduit par défaut dans l'éditeur (place aux pages).
+        let key = self.section.key();
+        let mut collapsed = self.settings.collapsed.get(key).copied().unwrap_or(self.section == Section::Checklist);
+        let before = collapsed;
+        let a = ui_kit::sidebar_entries(ctx, &mut self.logo, &info, &entries, &mut selected, &mut collapsed);
+        if a != ui_kit::ChromeAction::None {
+            action = a;
+        }
+        if collapsed != before {
+            self.settings.collapsed.insert(key.to_string(), collapsed);
+            self.save_settings();
+        }
+        self.section = sections[selected.min(sections.len() - 1)].0;
+        let (title, badge) = match (self.section, self.current()) {
+            (Section::Checklist, Some(d)) => (d.name(), d.nature().badge().map(|(k, kind)| (lang.t(k), kind))),
+            _ => (labels[selected.min(labels.len() - 1)].clone(), None),
+        };
+        let mut toolbar = crate::ui::ToolbarAction::None;
+        let a = ui_kit::toolbar_titled(ctx, &title, badge.as_ref().map(|(t, k)| (t.as_str(), *k)), |ui| toolbar = crate::ui::toolbar(self, ui));
+        if a != ui_kit::ChromeAction::None {
+            action = a;
+        }
+        crate::ui::run_toolbar(self, ctx, toolbar);
+        action
+    }
+
     /// Raccourcis valables partout.
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
@@ -862,6 +1285,55 @@ impl App {
         }
         if pressed(Modifiers::COMMAND, Key::Tab) && !self.docs.is_empty() {
             self.active = (self.active + 1) % self.docs.len();
+        }
+        if pressed(Modifiers::COMMAND, Key::N) {
+            self.new_blank();
+        }
+        if pressed(Modifiers::COMMAND, Key::I) {
+            crate::ui::import::start(self, ctx);
+        }
+        if pressed(Modifiers::COMMAND, Key::P) {
+            self.print(ctx);
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::L) && self.remote_ui.conn.is_some() {
+            self.files.server = !self.files.server;
+            self.section = Section::Files;
+        }
+        // Modes de l'éditeur (seulement ceux permis pour l'onglet).
+        for (k, mode) in [(Key::Num1, DocMode::Fill), (Key::Num2, DocMode::Edit), (Key::Num3, DocMode::Text)] {
+            if self.section == Section::Checklist && pressed(Modifiers::COMMAND, k) {
+                let i = DocMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+                if crate::ui::checklist::allowed_modes(self)[i] {
+                    self.set_mode(mode);
+                }
+            }
+        }
+        // Annuler / rétablir du document (un champ de texte garde les siens).
+        if self.section == Section::Checklist && !ctx.wants_keyboard_input() {
+            let now = ctx.input(|i| i.time);
+            if pressed(Modifiers::COMMAND, Key::Z) {
+                self.step_history(false, now);
+            }
+            if pressed(Modifiers::COMMAND, Key::Y) || pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
+                self.step_history(true, now);
+            }
+        }
+    }
+
+    /// Imprimer : le PDF du document (même rendu que l'export) s'ouvre dans le lecteur du
+    /// système, qui imprime.
+    pub fn print(&mut self, ctx: &egui::Context) {
+        let Some(doc) = self.current() else { return };
+        let lang = self.lang.clone();
+        let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
+        let bytes = crate::pdf::render(ctx, &doc.doc, &self.settings.page, &doc.name(), &footer);
+        let dir = std::env::temp_dir().join("rusty_checklist_print");
+        let file = dir.join(crate::explorer::safe_file_name(&doc.name()).replace(".md", ".pdf"));
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, bytes)) {
+            Ok(()) => ui_kit::open_path(&file.display().to_string()),
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("export.failed"), e.to_string());
+            }
         }
     }
 }
@@ -897,61 +1369,21 @@ impl eframe::App for App {
         crate::ui::remote::poll(self, ctx);
         crate::ui::bell::poll(self, ctx);
         self.poll_remote_docs(ctx, now);
+        self.poll_jobs(ctx);
         self.shortcuts(ctx);
         self.autosave(now);
 
-        // Fichiers déposés sur la fenêtre.
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        // Explorateur du serveur affiché (page « Serveurs », ou accueil des Listes connecté) :
-        // les fichiers Markdown partent dans le dossier affiché (nouveaux modèles) ; ailleurs,
-        // ils s'ouvrent ici.
-        let explorer = self.section == Section::Remote || (self.section == Section::Lists && self.current().is_none());
-        if explorer && self.remote_ui.conn.is_some() && dropped.iter().any(|f| crate::ui::remote::is_markdown(f)) {
-            self.remote_ui.upload(ctx, dropped);
-        } else {
+        // Fichiers déposés sur la fenêtre : dans Fichiers, le bandeau de dépôt les reçoit ;
+        // ailleurs, ils s'ouvrent ici.
+        if self.section != Section::Files {
+            let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
             for f in dropped {
                 self.open(&f);
             }
         }
 
         // ── Châssis : barre d'état, menu latéral, barre d'outils ─────────────────
-        let languages = self.lang.tf("kit.languages_count", &[("count", &rusty_core::lang::STEMS.len().to_string())]);
-        let update_version = self.update.as_ref().map(|r| r.version.clone());
-        let mut action = ui_kit::status_bar(ctx, &ui_kit::StatusInfo { online: self.online, languages: &languages, update: update_version.as_deref(), version: VERSION });
-        let info = self.app_info();
-        // Administration : seulement connecté à un serveur avec un compte administrateur.
-        let is_admin = self.remote_ui.conn.as_ref().is_some_and(|c| c.admin);
-        if self.section == Section::Admin && !is_admin {
-            self.section = Section::Remote;
-        }
-        let sections: Vec<&(Section, &str, &str)> = SECTIONS.iter().filter(|(s, _, _)| *s != Section::Admin || is_admin).collect();
-        // Menu « Serveurs » : nombre de notifications non lues, visible depuis toutes les pages.
-        let unread = self.bell.unread();
-        let labels: Vec<String> = sections
-            .iter()
-            .map(|(s, key, _)| if *s == Section::Remote && unread > 0 { format!("{} ({unread})", self.lang.t(key)) } else { self.lang.t(key) })
-            .collect();
-        let items: Vec<ui_kit::SidebarItem> = sections.iter().zip(&labels).map(|((_, _, icon), label)| ui_kit::SidebarItem { icon, label }).collect();
-        let mut selected = sections.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
-        let collapsed_before = self.settings.common.sidebar_collapsed;
-        let a = ui_kit::sidebar(ctx, &mut self.logo, &info, &items, &mut selected, &mut self.settings.common.sidebar_collapsed);
-        if a != ui_kit::ChromeAction::None {
-            action = a;
-        }
-        self.section = sections[selected.min(sections.len() - 1)].0;
-        if self.settings.common.sidebar_collapsed != collapsed_before {
-            self.save_settings();
-        }
-        let title = match (self.section, self.current()) {
-            (Section::Lists, Some(d)) => d.name(),
-            _ => labels[selected.min(labels.len() - 1)].clone(),
-        };
-        let mut toolbar = crate::ui::ToolbarAction::None;
-        let a = ui_kit::toolbar(ctx, &title, |ui| toolbar = crate::ui::toolbar(self, ui));
-        if a != ui_kit::ChromeAction::None {
-            action = a;
-        }
-        crate::ui::run_toolbar(self, ctx, toolbar);
+        let action = self.chrome(ctx);
         match action {
             // « À propos » est dans la fenêtre des paramètres (rouage).
             ui_kit::ChromeAction::Settings | ui_kit::ChromeAction::About => self.show_settings = true,
@@ -961,9 +1393,8 @@ impl eframe::App for App {
         }
 
         match self.section {
-            Section::Lists => crate::ui::list::show(self, ctx, now),
-            Section::Templates => ui_kit::content(ctx, false, |ui| crate::ui::templates::show(self, ui)),
-            Section::Recent => ui_kit::content(ctx, true, |ui| crate::ui::home::recent(self, ui)),
+            Section::Files => crate::ui::files::show(self, ctx),
+            Section::Checklist => crate::ui::checklist::show(self, ctx, now),
             Section::Remote => ui_kit::content(ctx, true, |ui| crate::ui::remote::show(self, ui)),
             Section::Admin => ui_kit::content(ctx, true, |ui| crate::ui::admin::show(self, ui)),
         }
@@ -971,12 +1402,14 @@ impl eframe::App for App {
         crate::ui::confirm(self, ctx);
         crate::ui::remote::rename_dialog(self, ctx);
         self.kit_windows(ctx);
-        crate::ui::server_save::show(self, ctx);
+        crate::ui::save::show(self, ctx);
+        crate::ui::import::show(self, ctx);
+        crate::ui::template_open::show(self, ctx);
         crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
         // Enregistrement automatique à venir : un redessin le déclenche à temps.
-        if self.docs.iter().any(|d| d.is_dirty()) {
+        if self.docs.iter().any(|d| d.is_dirty()) || !self.jobs.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
     }

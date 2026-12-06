@@ -228,6 +228,112 @@ pub fn shift(doc: &mut Document, i: usize, up: bool) -> usize {
     j
 }
 
+/// Déplace la ligne `from` juste avant la ligne `before` (`before` = nombre de lignes : à la
+/// fin) ; renvoie son nouvel index. Glisser une ligne à la poignée sur la feuille.
+pub fn move_to(doc: &mut Document, from: usize, before: usize) -> usize {
+    let n = doc.lines.len();
+    if from >= n || before > n || before == from || before == from + 1 {
+        return from;
+    }
+    let mut all = raws(doc);
+    let line = all.remove(from);
+    let at = if before > from { before - 1 } else { before };
+    all.insert(at, line);
+    rebuild(doc, all);
+    at
+}
+
+/// Déplace une section entière (son titre et ses lignes jusqu'au titre suivant de même
+/// niveau ou plus haut) avant la ligne `before` ; renvoie le nouvel index de son titre.
+pub fn move_section(doc: &mut Document, start: usize, before: usize) -> usize {
+    let end = section_end(doc, start);
+    if before >= start && before <= end {
+        return start;
+    }
+    let mut all = raws(doc);
+    let block: Vec<String> = all.drain(start..end).collect();
+    let at = if before > start { before - (end - start) } else { before };
+    for (k, l) in block.into_iter().enumerate() {
+        all.insert(at + k, l);
+    }
+    rebuild(doc, all);
+    at
+}
+
+/// Fin (exclue) de la section qui commence à la ligne `start`.
+pub fn section_end(doc: &Document, start: usize) -> usize {
+    let level = match doc.lines.get(start).map(|l| &l.kind) {
+        Some(LineKind::Heading { level, .. }) => *level,
+        _ => return (start + 1).min(doc.lines.len()),
+    };
+    doc.lines.iter().enumerate().skip(start + 1).find(|(_, l)| matches!(l.kind, LineKind::Heading { level: lv, .. } if lv <= level)).map(|(i, _)| i).unwrap_or(doc.lines.len())
+}
+
+/// Duplique une ligne (la copie arrive dessous) ; renvoie l'index de la copie.
+pub fn duplicate(doc: &mut Document, i: usize) -> usize {
+    if i >= doc.lines.len() {
+        return i;
+    }
+    let mut all = raws(doc);
+    let copy = all[i].clone();
+    all.insert(i + 1, copy);
+    rebuild(doc, all);
+    i + 1
+}
+
+/// Une entrée du plan d'un document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineItem {
+    /// Ligne du titre (0 pour l'en-tête).
+    pub line: usize,
+    /// Titre de la section ; vide pour l'en-tête (les lignes avant la première section).
+    pub title: String,
+    /// Cases (tâches et choix) : traitées, en cours, refusées, total.
+    pub done: usize,
+    pub progress: usize,
+    pub refused: usize,
+    pub total: usize,
+    /// Champs à remplir et nombre de lignes de la section.
+    pub fields: usize,
+    pub lines: usize,
+}
+
+/// Plan : l'en-tête (s'il contient des cases ou des champs), puis une entrée par titre de
+/// niveau 2 ou plus, avec ses compteurs.
+pub fn outline(doc: &Document) -> Vec<OutlineItem> {
+    use crate::model::State;
+    let mut out = vec![OutlineItem { line: 0, title: String::new(), done: 0, progress: 0, refused: 0, total: 0, fields: 0, lines: 0 }];
+    for (i, l) in doc.lines.iter().enumerate() {
+        match &l.kind {
+            LineKind::Heading { level, text, .. } if *level >= 2 => {
+                out.push(OutlineItem { line: i, title: text.clone(), done: 0, progress: 0, refused: 0, total: 0, fields: 0, lines: 0 });
+            }
+            LineKind::Heading { .. } | LineKind::Blank => {}
+            LineKind::Item(it) => {
+                let cur = out.last_mut().unwrap();
+                cur.lines += 1;
+                if it.kind == ItemKind::Field {
+                    cur.fields += 1;
+                    continue;
+                }
+                cur.total += 1;
+                match it.kind.state(&it.note) {
+                    State::Todo => {}
+                    State::Progress => cur.progress += 1,
+                    State::Cancel | State::Nok => cur.refused += 1,
+                    State::Done | State::Ok => cur.done += 1,
+                }
+            }
+            _ => out.last_mut().unwrap().lines += 1,
+        }
+    }
+    // En-tête sans case ni champ (seulement le titre) : pas d'entrée.
+    if out[0].total == 0 && out[0].fields == 0 {
+        out.remove(0);
+    }
+    out
+}
+
 /// Contenu d'une nouvelle checklist vierge.
 pub fn blank(title: &str) -> String {
     let title = clean_text(title);
@@ -292,6 +398,63 @@ mod tests {
         d.edit_item(0, |it| it.kind = ItemKind::Task(TaskStatus::Done));
         set(&mut d, 1, LineType::Task, "b2", false);
         assert_eq!(markdown::write(&d), "- [Validé] a\n- [ ] b2\n");
+    }
+
+    #[test]
+    fn move_duplicate_and_sections() {
+        let mut d = doc("# T
+## A
+- [ ] a1
+- [ ] a2
+## B
+- [ ] b1
+");
+        assert_eq!(move_to(&mut d, 3, 2), 2);
+        assert_eq!(markdown::write(&d), "# T
+## A
+- [ ] a2
+- [ ] a1
+## B
+- [ ] b1
+");
+        assert_eq!(move_to(&mut d, 2, 6), 5);
+        assert_eq!(markdown::write(&d), "# T
+## A
+- [ ] a1
+## B
+- [ ] b1
+- [ ] a2
+");
+        assert_eq!(duplicate(&mut d, 2), 3);
+        assert_eq!(section_end(&d, 1), 4);
+        // Section B (titre et lignes) avant la section A.
+        assert_eq!(move_section(&mut d, 4, 1), 1);
+        assert_eq!(markdown::write(&d), "# T
+## B
+- [ ] b1
+- [ ] a2
+## A
+- [ ] a1
+- [ ] a1
+");
+    }
+
+    #[test]
+    fn outline_counts_each_section() {
+        let d = doc("# T
+- Date {}
+## A
+- [Validé] x
+- [En cours] y
+- (Pas OK) z
+## Remarques
+- Note {}
+");
+        let o = outline(&d);
+        assert_eq!(o.len(), 3);
+        assert_eq!((o[0].title.as_str(), o[0].fields), ("", 1));
+        assert_eq!((o[1].done, o[1].progress, o[1].refused, o[1].total), (1, 1, 1, 3));
+        assert_eq!((o[2].title.as_str(), o[2].fields, o[2].total), ("Remarques", 1, 0));
     }
 
     #[test]

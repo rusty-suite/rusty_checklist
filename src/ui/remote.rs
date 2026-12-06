@@ -37,7 +37,7 @@ pub enum EntryAction {
 
 /// Fenêtre ouverte par le menu : renommer (nom saisi) ou confirmer (case « je confirme »).
 #[derive(Clone, Debug)]
-enum EntryDialog {
+pub(crate) enum EntryDialog {
     Rename { path: String, name: String },
     Confirm { action: EntryAction, path: String, name: String, checked: bool },
 }
@@ -49,8 +49,8 @@ pub struct RemoteUi {
     pub user: String,
     pub password: String,
     pub conn: Option<Arc<Connection>>,
-    home: Home,
-    browse: Browse,
+    pub(crate) home: Home,
+    pub(crate) browse: Browse,
     task: Option<Receiver<Task>>,
     pub(crate) error: Option<String>,
     /// Premier contact : empreinte à confirmer (adresse, empreinte, empreinte annoncée).
@@ -58,10 +58,10 @@ pub struct RemoteUi {
     /// Dernière lecture des listes (relues seules toutes les 15 s quand la page est ouverte).
     loaded_at: f64,
     /// Recherche saisie et ses derniers résultats.
-    search: String,
-    results: Option<Search>,
+    pub(crate) search: String,
+    pub(crate) results: Option<Search>,
     /// Fenêtre du menu du clic droit en cours.
-    dialog: Option<EntryDialog>,
+    pub(crate) dialog: Option<EntryDialog>,
     /// « Rester connecté » coché dans le formulaire.
     pub remember: bool,
     /// Mot de passe de la connexion en cours, gardé jusqu'à la réponse pour être mémorisé
@@ -122,12 +122,12 @@ impl RemoteUi {
         self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
     }
 
-    fn navigate(&mut self, ctx: &egui::Context, path: String) {
+    pub(crate) fn navigate(&mut self, ctx: &egui::Context, path: String) {
         let Some(conn) = self.conn.clone() else { return };
         self.run(ctx, move || Task::Loaded(conn.home().and_then(|h| conn.browse(&path).map(|b| (h, b)))));
     }
 
-    fn search(&mut self, ctx: &egui::Context) {
+    pub(crate) fn search(&mut self, ctx: &egui::Context) {
         let Some(conn) = self.conn.clone() else { return };
         let q = self.search.trim().to_string();
         if q.is_empty() {
@@ -160,7 +160,21 @@ impl RemoteUi {
         });
     }
 
-    fn open(&mut self, ctx: &egui::Context, path: String) {
+    /// Ouvre la fenêtre d'une action du menu (renommer, ou confirmer se retirer / supprimer).
+    pub(crate) fn ask(&mut self, action: EntryAction, e: &RemoteEntry) {
+        self.dialog = Some(match action {
+            EntryAction::Rename => EntryDialog::Rename { path: e.path.clone(), name: e.name.clone() },
+            a => EntryDialog::Confirm { action: a, path: e.path.clone(), name: e.name.clone(), checked: false },
+        });
+    }
+
+    /// Crée un dossier dans `parent` puis relit les listes.
+    pub(crate) fn create_folder(&mut self, ctx: &egui::Context, parent: String, name: String) {
+        let Some(conn) = self.conn.clone() else { return };
+        self.run(ctx, move || Task::Acted(conn.create_folder(&parent, &name).map(|_| ()), "files.folder_created"));
+    }
+
+    pub(crate) fn open(&mut self, ctx: &egui::Context, path: String) {
         let Some(conn) = self.conn.clone() else { return };
         self.run(ctx, move || Task::Opened(conn.list(&path)));
     }
@@ -185,6 +199,7 @@ pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
         RemoteError::Refused(r) => lang.t(&format!("web.msg_{}", if r.error.is_empty() { "error" } else { &r.error })),
         RemoteError::Network(detail) => format!("{} ({detail})", lang.t("remote.err_network")),
         RemoteError::TwoFactor(_) => lang.t("remote.code_needed"),
+        RemoteError::Conflict => lang.t("remote.err_conflict"),
     }
 }
 
@@ -317,6 +332,9 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 app.settings.last_user = conn.user.clone();
                 app.save_settings();
                 app.remote_ui.conn = Some(Arc::new(conn));
+                // Connecté : l'explorateur passe sur le serveur (« Mes listes »).
+                app.files.connected();
+                app.section = crate::app::Section::Files;
                 app.remote_ui.browse = Browse::default();
                 app.remote_ui.reload(ctx);
             }

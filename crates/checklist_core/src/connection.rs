@@ -53,6 +53,14 @@ pub enum RemoteError {
     /// Mot de passe accepté, double authentification active : le code temporaire est demandé
     /// (jeton du second pas, à renvoyer avec le code par [`connect_code`]).
     TwoFactor(String),
+    /// Le document a changé sur le serveur depuis sa lecture : rien n'a été écrit.
+    Conflict,
+}
+
+/// Empreinte d'un texte telle que le serveur la calcule (`rusty_server::auth::token_hash` :
+/// SHA-256 en hexadécimal) : base d'un enregistrement sans écrasement silencieux.
+pub fn content_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Empreinte SHA-256 d'un certificat, au format du serveur (`AB:CD:…`).
@@ -284,6 +292,40 @@ impl Connection {
         let location = resp.header("location").unwrap_or_default();
         let encoded = location.strip_prefix("/f/").ok_or(RemoteError::Forbidden)?;
         Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
+    }
+
+    /// Utiliser un modèle : le serveur crée (ou retrouve : une copie par modèle et par compte)
+    /// la copie personnelle ; renvoie son chemin (`~/…`), pour l'ouvrir aussitôt.
+    pub fn use_template(&self, path: &str) -> Result<String, RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let resp = self
+            .agent
+            .post(&format!("{}/api/use", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&[("path", path), ("csrf", &self.csrf)])
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        let location = resp.header("location").unwrap_or_default();
+        let encoded = location.strip_prefix("/l/").ok_or(RemoteError::Forbidden)?;
+        Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
+    }
+
+    /// Enregistre le texte modifié d'un modèle (droit « Modifier les modèles »). `base` : le
+    /// texte lu à l'ouverture ; si le modèle a changé depuis sur le serveur, rien n'est écrit
+    /// et l'erreur est `RemoteError::Conflict`.
+    pub fn save_template(&self, path: &str, base: &str, text: &str) -> Result<(), RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let hash = content_hash(base);
+        let resp = self
+            .agent
+            .post(&format!("{}/api/template", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&[("path", path), ("base", &hash), ("text", text), ("csrf", &self.csrf)]);
+        match resp {
+            // Réussite : redirection vers la liste ; la page de l'éditeur revient en cas de conflit.
+            Ok(r) if r.header("location").is_some() => Ok(()),
+            Ok(_) | Err(ureq::Error::Status(409, _)) => Err(RemoteError::Conflict),
+            Err(e) => Err(call_error(e, &seen, &self.fingerprint)),
+        }
     }
 
     /// Se retirer d'une liste partagée (le serveur exige la confirmation explicite).

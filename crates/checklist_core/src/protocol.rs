@@ -115,6 +115,9 @@ pub struct RemoteEntry {
     pub can_leave: bool,
     #[serde(default)]
     pub can_remove: bool,
+    /// Date de modification (secondes depuis 1970) ; absente des serveurs plus anciens.
+    #[serde(default)]
+    pub modified: Option<u64>,
 }
 
 /// Contenu d'un dossier visible par le compte.
@@ -164,6 +167,10 @@ pub struct ListData {
     /// Nom affiché (checklist de travail : le nom qu'on lui a donné ; modèle : son nom).
     #[serde(default)]
     pub name: String,
+    /// Le compte peut modifier ce modèle (droit « Modifier les modèles ») ; absent des
+    /// serveurs plus anciens : faux.
+    #[serde(default)]
+    pub edit_template: bool,
 }
 
 /// Réponse à une instruction acceptée.
