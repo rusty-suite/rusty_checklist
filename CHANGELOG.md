@@ -8,6 +8,12 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Modifié
+- Page Serveur : les dossiers passent avant « Mes checklists ».
+
+### Ajouté
+- Connecté à un serveur, l'accueil des Listes montre d'abord ses dossiers (fil d'Ariane, dossier parent, sous-dossiers et checklists) pour choisir la liste à ouvrir ; la création passe sur une seule ligne.
+
 ## [0.17.0] - 2026-12-06
 
 ### Modifié

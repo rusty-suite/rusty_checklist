@@ -3,8 +3,13 @@
 use crate::app::App;
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
 
-/// Aucune checklist ouverte : zone de dépôt, bouton « Ouvrir », récents.
+/// Aucune checklist ouverte : connecté à un serveur, ses dossiers pour choisir une liste ;
+/// sinon zone de dépôt, bouton « Ouvrir », récents.
 pub fn empty(app: &mut App, ui: &mut egui::Ui) {
+    if app.remote_ui.conn.is_some() {
+        server_home(app, ui);
+        return;
+    }
     let lang = app.lang.clone();
     ui.label(Text::Title.rich(lang.t("home.title")).color(tk::TEXT_PRIMARY));
     ui.label(Text::Body.rich(lang.t("home.intro")).color(tk::TEXT_SECONDARY));
@@ -31,6 +36,36 @@ pub fn empty(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(tk::SPACE_4);
         recent(app, ui);
     }
+}
+
+/// Accueil connecté : la navigation dans les dossiers du serveur passe en premier (c'est là
+/// qu'on choisit la liste à ouvrir), la création vient ensuite sur une seule ligne.
+fn server_home(app: &mut App, ui: &mut egui::Ui) {
+    let lang = app.lang.clone();
+    let server = app.remote_ui.conn.as_ref().map(|c| crate::remote::host_key(&c.base)).unwrap_or_default();
+    ui.label(Text::Title.rich(lang.t("home.title")).color(tk::TEXT_PRIMARY));
+    ui.label(Text::Body.rich(lang.tf("home.server_intro", &[("server", &server)])).color(tk::TEXT_SECONDARY));
+    ui.add_space(tk::SPACE_3);
+    ui.horizontal_wrapped(|ui| {
+        if ui_kit::button_icon(ui, ui_kit::icons::phosphor::PLUS, &lang.t("home.new_blank"), ButtonKind::Primary).clicked() {
+            app.new_blank();
+        }
+        if ui_kit::button_icon(ui, ui_kit::icons::phosphor::CLIPBOARD_TEXT, &lang.t("home.from_template"), ButtonKind::Secondary).clicked() {
+            app.section = crate::app::Section::Templates;
+        }
+        if ui_kit::button_icon(ui, ui_kit::icons::phosphor::CLOUD, &lang.t("home.server_page"), ButtonKind::Quiet).clicked() {
+            app.section = crate::app::Section::Remote;
+        }
+    });
+    ui.add_space(tk::SPACE_3);
+    if let Some(e) = app.remote_ui.error.clone() {
+        ui_kit::banner(ui, ui_kit::Tone::Error, &e, None);
+    }
+    ui.label(Text::Overline.rich(lang.t("home.server_folders")).color(tk::TEXT_SECONDARY));
+    crate::ui::remote::keep_fresh(app, ui);
+    crate::ui::remote::folder_browser(app, ui);
+    let ctx = ui.ctx().clone();
+    crate::ui::remote::entry_dialog(app, &ctx);
 }
 
 /// Checklists récentes : une rangée par fichier. Un clic sur le nom (ou le dossier) ouvre
