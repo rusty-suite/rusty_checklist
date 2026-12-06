@@ -631,12 +631,15 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
                 } else if ui_kit::icon_button(ui, ui_kit::icons::phosphor::ARROW_CLOCKWISE, &lang.t("remote.refresh")).clicked() {
                     app.remote_ui.reload(ui.ctx());
                 }
+                // Cloche : mêmes notifications que la vue web.
+                crate::ui::bell::show(app, ui);
             });
         });
     });
     if app.remote_ui.conn.is_none() {
         return;
     }
+    crate::ui::bell::list(app, ui);
     let mut open: Option<String> = None;
     let mut go: Option<String> = None;
     let mut act: Option<(EntryAction, RemoteEntry)> = None;

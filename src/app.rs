@@ -167,6 +167,8 @@ pub struct App {
     pub admin_ui: crate::ui::admin::AdminUi,
     /// « Enregistrer sur le serveur » (connecté : jamais sur le disque).
     pub server_save: crate::ui::server_save::ServerSave,
+    /// Cloche de notifications du serveur connecté.
+    pub bell: crate::ui::bell::Bell,
     /// Client : connexion à un serveur et listes distantes.
     pub remote_ui: crate::ui::remote::RemoteUi,
     /// Checklist de travail tout juste créée depuis un modèle : nom proposé, à confirmer.
@@ -231,6 +233,7 @@ impl App {
             templates_all_languages: false,
             admin_ui: Default::default(),
             server_save: Default::default(),
+            bell: Default::default(),
             discovery: Default::default(),
             mode: DocMode::Fill,
             remote_ui: Default::default(),
@@ -892,6 +895,7 @@ impl eframe::App for App {
         self.key_help.begin_frame(ctx);
         self.poll_kit(ctx);
         crate::ui::remote::poll(self, ctx);
+        crate::ui::bell::poll(self, ctx);
         self.poll_remote_docs(ctx, now);
         self.shortcuts(ctx);
         self.autosave(now);
@@ -919,7 +923,12 @@ impl eframe::App for App {
             self.section = Section::Remote;
         }
         let sections: Vec<&(Section, &str, &str)> = SECTIONS.iter().filter(|(s, _, _)| *s != Section::Admin || is_admin).collect();
-        let labels: Vec<String> = sections.iter().map(|(_, key, _)| self.lang.t(key)).collect();
+        // Menu « Serveurs » : nombre de notifications non lues, visible depuis toutes les pages.
+        let unread = self.bell.unread();
+        let labels: Vec<String> = sections
+            .iter()
+            .map(|(s, key, _)| if *s == Section::Remote && unread > 0 { format!("{} ({unread})", self.lang.t(key)) } else { self.lang.t(key) })
+            .collect();
         let items: Vec<ui_kit::SidebarItem> = sections.iter().zip(&labels).map(|((_, _, icon), label)| ui_kit::SidebarItem { icon, label }).collect();
         let mut selected = sections.iter().position(|(s, _, _)| *s == self.section).unwrap_or(0);
         let collapsed_before = self.settings.common.sidebar_collapsed;
