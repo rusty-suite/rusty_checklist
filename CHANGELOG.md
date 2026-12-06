@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.19.0] - 2026-12-06
+
 ### Ajouté
 - Barre d'outils : Exporter ▾ (PDF, HTML, Markdown) et Imprimer ; barre d'état : serveur connecté et heure du dernier enregistrement ; raccourcis Ctrl+1 / 2 / 3, Ctrl+N, Ctrl+I, Ctrl+P, Ctrl+Z / Y, Ctrl+Maj+L.
 - Modèles du serveur : « Utiliser » crée sa copie, « Éditer le modèle » (droit « Modifier les modèles ») l'enregistre sans jamais écraser une version plus récente ; bandeau d'avertissement pendant l'édition d'un modèle d'origine.
