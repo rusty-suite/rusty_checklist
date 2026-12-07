@@ -741,3 +741,13 @@ title = "Titel"
 choice_short = "Auswahl"
 note = "Notiz"
 noprint = "Nicht gedruckt"
+
+[conn]
+connected_as = "Verbunden: {user} · {server}"
+offline = "Nicht verbunden (Dateien dieses Computers)"
+profiles = "Serverprofile"
+no_profile = "Kein gespeichertes Profil: Aktivieren Sie beim Verbinden «Verbunden bleiben»."
+reachable = "erreichbar"
+unreachable = "nicht erreichbar"
+checking = "wird geprüft…"
+manage = "Server verwalten…"

@@ -290,6 +290,12 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
         Task::Probed { base, fingerprint } => match fingerprint {
             Ok(fp) => {
                 let key = remote::host_key(&base);
+                // Connexion mémorisée : identifiants du profil qui a répondu.
+                if app.remote_ui.auto_running && !load_saved(app, &base) {
+                    app.remote_ui.end_splash(ctx, false);
+                    app.remote_ui.auto_running = false;
+                    return;
+                }
                 match app.settings.known_servers.get(&key) {
                     Some(known) if known.eq_ignore_ascii_case(&fp) => login(app, ctx, base, fp),
                     // Empreinte différente de celle déjà connue : refus (serveur remplacé ou usurpé).
@@ -424,35 +430,55 @@ fn login(app: &mut App, ctx: &egui::Context, base: String, fp: String) {
     app.remote_ui.run(ctx, move || Task::Connected(remote::connect(&base, &fp, &user, &password)));
 }
 
-/// Une fois par session : connexion mémorisée au dernier serveur utilisé, lancée seule.
+/// Une fois par session : connexion mémorisée, lancée seule. Le dernier serveur utilisé
+/// d'abord ; s'il ne répond pas, le premier autre profil joignable (voir `ui::servers`).
 fn auto_connect(app: &mut App, ctx: &egui::Context) {
     if app.remote_ui.auto_tried || app.remote_ui.conn.is_some() || app.remote_ui.busy() {
         return;
     }
     app.remote_ui.auto_tried = true;
-    let base = remote::normalize(&app.settings.last_server);
-    let key = remote::host_key(&base);
-    let Some(saved) = app.settings.saved_logins.get(&key).cloned() else { return };
-    // Empreinte déjà confirmée exigée : jamais de mot de passe envoyé à un serveur inconnu.
-    if !app.settings.known_servers.contains_key(&key) {
-        return;
-    }
+    let keys: Vec<String> = crate::ui::servers::profiles(app).into_iter().map(|p| p.key).collect();
+    connect_saved(app, ctx, &keys);
+}
+
+/// Connexion avec un profil mémorisé : les profils `keys` sont sondés dans l'ordre et le
+/// premier qui répond est utilisé (identifiants lus à ce moment, voir `poll`). Seulement les
+/// serveurs dont l'empreinte est déjà confirmée : jamais de mot de passe envoyé à un inconnu.
+pub fn connect_saved(app: &mut App, ctx: &egui::Context, keys: &[String]) {
+    let keys: Vec<String> = keys.iter().filter(|k| app.settings.saved_logins.contains_key(*k) && app.settings.known_servers.contains_key(*k)).cloned().collect();
+    let Some(first) = keys.first().cloned() else { return };
+    app.remote_ui.auto_running = true;
+    app.remote_ui.error = None;
+    app.remote_ui.start_splash(ctx, &first);
+    app.remote_ui.run(ctx, move || {
+        let mut last = None;
+        for k in &keys {
+            let base = remote::normalize(k);
+            match remote::probe(&base) {
+                Ok(fp) => return Task::Probed { base, fingerprint: Ok(fp) },
+                Err(e) => last = Some(e),
+            }
+        }
+        Task::Probed { base: remote::normalize(&first), fingerprint: Err(last.unwrap_or(RemoteError::NotFound)) }
+    });
+}
+
+/// Identifiants mémorisés du serveur `base` placés dans le formulaire (mot de passe
+/// déchiffré pour cette connexion seulement) ; `false` s'ils sont illisibles.
+fn load_saved(app: &mut App, base: &str) -> bool {
+    let key = remote::host_key(base);
+    let Some(saved) = app.settings.saved_logins.get(&key).cloned() else { return false };
     let Ok(password) = rusty_core::secret::unprotect(&saved.secret) else {
         // Secret illisible (autre poste, autre compte) : on l'oublie, le formulaire reste.
         app.settings.saved_logins.remove(&key);
         app.save_settings();
-        return;
+        return false;
     };
-    app.remote_ui.address = base.clone();
+    app.remote_ui.address = base.to_string();
     app.remote_ui.user = saved.user;
     app.remote_ui.password = password;
     app.remote_ui.remember = true;
-    app.remote_ui.auto_running = true;
-    app.remote_ui.start_splash(ctx, &key);
-    app.remote_ui.run(ctx, move || {
-        let fingerprint = remote::probe(&base);
-        Task::Probed { base, fingerprint }
-    });
+    true
 }
 
 /// Retire la connexion mémorisée du serveur `base`.
@@ -485,7 +511,18 @@ pub fn splash(app: &mut App, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
+/// Déconnexion demandée (voyant de la barre d'outils, changement de profil) : l'explorateur
+/// repasse sur ce poste.
+pub fn disconnect_now(app: &mut App) {
+    disconnect(app, None);
+}
+
 fn disconnect(app: &mut App, message: Option<String>) {
+    // Plus de serveur : l'explorateur passe automatiquement en local.
+    app.files.server = false;
+    if app.section == crate::app::Section::Admin {
+        app.section = crate::app::Section::Remote;
+    }
     app.remote_ui.conn = None;
     app.remote_ui.home = Home::default();
     app.remote_ui.browse = Browse::default();

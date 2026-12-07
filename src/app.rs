@@ -217,6 +217,8 @@ pub struct App {
     pub template_open: Option<crate::ui::template_open::TemplateOpen>,
     /// Section « Fichiers » (explorateur).
     pub files: crate::ui::files::FilesUi,
+    /// Disponibilité des serveurs mémorisés (voyant de connexion, changement de profil).
+    pub servers: crate::ui::servers::Reach,
     /// Contexte egui (travaux en arrière-plan qui doivent redessiner).
     pub ctx: egui::Context,
     /// Travaux en arrière-plan (ouverture d'une liste du serveur, modèle enregistré…).
@@ -308,6 +310,7 @@ impl App {
             import: None,
             template_open: None,
             files: Default::default(),
+            servers: Default::default(),
             ctx: cc.egui_ctx.clone(),
             jobs: Vec::new(),
             zoom: Default::default(),
@@ -1368,6 +1371,7 @@ impl eframe::App for App {
         self.poll_kit(ctx);
         crate::ui::remote::poll(self, ctx);
         crate::ui::bell::poll(self, ctx);
+        crate::ui::servers::poll(self, ctx);
         self.poll_remote_docs(ctx, now);
         self.poll_jobs(ctx);
         self.shortcuts(ctx);
