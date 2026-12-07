@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.20.0] - 2026-12-07
+
 ### Ajouté
 - **Profils de serveurs** : plusieurs serveurs mémorisés (« Rester connecté »), sondés en arrière-plan (pastille verte joignable, rouge injoignable). Au démarrage, connexion au dernier serveur utilisé s'il répond, sinon au premier profil joignable ; sans serveur, l'explorateur passe en local.
 - **Voyant de connexion** dans la barre d'outils, à gauche de « Nouvelle fenêtre » : vert connecté, rouge non connecté ; au survol, le profil utilisé ; au clic, les profils pour changer de serveur, se déconnecter ou gérer les serveurs.
