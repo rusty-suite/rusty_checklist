@@ -12,6 +12,7 @@ pub mod panels;
 pub mod remote;
 pub mod save;
 pub mod screen;
+pub mod servers;
 pub mod settings;
 pub mod template_open;
 pub mod text_editor;
@@ -38,12 +39,21 @@ pub enum ToolbarAction {
 /// - Fichiers : Importer (Ouvrir… sans serveur), Nouvelle liste (action orange) ;
 /// - Checklist : Enregistrer (orange s'il y a des modifications), Exporter ▾, Imprimer,
 ///   Nouvelle fenêtre, puis Fermer.
-pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
+pub fn toolbar(app: &mut App, ui: &mut egui::Ui) -> ToolbarAction {
     use ui_kit::icons::phosphor as ph;
     let mut a = ToolbarAction::None;
-    let l = &app.lang;
+    let l = &app.lang.clone();
+    // « Nouvelle fenêtre » puis, à sa gauche, le voyant de connexion (profil au survol).
+    let new_window_and_status = |app: &mut App, ui: &mut egui::Ui, a: &mut ToolbarAction| {
+        if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
+            *a = ToolbarAction::NewWindow;
+        }
+        servers::indicator(app, ui);
+    };
     match app.section {
         Section::Files => {
+            new_window_and_status(app, ui, &mut a);
+            ui.separator();
             if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ph::PLUS, &l.t("files.new_list"), ButtonKind::Primary), crate::keys::NEW_LIST).clicked() {
                 a = ToolbarAction::NewList;
             }
@@ -61,9 +71,7 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
                 a = ToolbarAction::Close;
             }
             ui.separator();
-            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
-                a = ToolbarAction::NewWindow;
-            }
+            new_window_and_status(app, ui, &mut a);
             if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::PRINTER, &l.t("toolbar.print")), crate::keys::PRINT).clicked() {
                 a = ToolbarAction::Print;
             }
@@ -88,11 +96,7 @@ pub fn toolbar(app: &App, ui: &mut egui::Ui) -> ToolbarAction {
                 a = ToolbarAction::Save;
             }
         }
-        _ => {
-            if ui_kit::shortcut_hint(ui_kit::icon_button(ui, ph::APP_WINDOW, &l.t("toolbar.new_window")), crate::keys::NEW_WINDOW).clicked() {
-                a = ToolbarAction::NewWindow;
-            }
-        }
+        _ => new_window_and_status(app, ui, &mut a),
     }
     a
 }

@@ -741,3 +741,13 @@ title = "Titre"
 choice_short = "Choix"
 note = "Note"
 noprint = "Non imprimé"
+
+[conn]
+connected_as = "Connecté : {user} · {server}"
+offline = "Non connecté (fichiers de ce poste)"
+profiles = "Profils de serveurs"
+no_profile = "Aucun profil mémorisé : cochez « Rester connecté » en vous connectant."
+reachable = "joignable"
+unreachable = "injoignable"
+checking = "vérification…"
+manage = "Gérer les serveurs…"

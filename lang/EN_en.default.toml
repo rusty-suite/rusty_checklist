@@ -741,3 +741,13 @@ title = "Title"
 choice_short = "Choice"
 note = "Note"
 noprint = "Not printed"
+
+[conn]
+connected_as = "Connected: {user} · {server}"
+offline = "Not connected (files on this computer)"
+profiles = "Server profiles"
+no_profile = "No saved profile: tick “Stay connected” when you connect."
+reachable = "reachable"
+unreachable = "unreachable"
+checking = "checking…"
+manage = "Manage servers…"
