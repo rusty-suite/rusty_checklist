@@ -741,3 +741,13 @@ title = "Titolo"
 choice_short = "Scelta"
 note = "Nota"
 noprint = "Non stampato"
+
+[conn]
+connected_as = "Connesso: {user} · {server}"
+offline = "Non connesso (file di questo computer)"
+profiles = "Profili dei server"
+no_profile = "Nessun profilo memorizzato: attivate «Resta connesso» quando vi connettete."
+reachable = "raggiungibile"
+unreachable = "non raggiungibile"
+checking = "verifica…"
+manage = "Gestisci i server…"
