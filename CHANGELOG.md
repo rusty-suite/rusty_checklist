@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.22.2] - 2026-12-09
+
 ### Corrigé
 - **Choix « ( ) » invisibles en remplissant** quand « Aperçu d'impression » est activé : les choix pas encore répondus (non imprimés) disparaissaient et ne pouvaient plus être remplis. Ils restent affichés en mode Remplir ; l'impression et le PDF ne changent pas.
 
