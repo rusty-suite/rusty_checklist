@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "checklist_core"
-version = "0.22.2"
+version = "0.22.3"
 dependencies = [
  "percent-encoding",
  "rustls",
@@ -3162,7 +3162,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty_checklist"
-version = "0.22.2"
+version = "0.22.3"
 dependencies = [
  "checklist_core",
  "chrono",

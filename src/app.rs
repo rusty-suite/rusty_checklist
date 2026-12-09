@@ -1091,7 +1091,14 @@ impl App {
                         Err(e) => {
                             // Gardé ici : rien n'est perdu ; l'utilisateur peut réessayer.
                             d.dirty_since = Some(f64::MAX / 2.0);
-                            self.toasts.push(Tone::Error, lang.t("web.msg_unsaved"), crate::ui::remote::error_text(&lang, &e));
+                            let structure = d.remote.as_ref().is_some_and(|r| !r.editing_template);
+                            if let Some(link) = d.remote.as_mut() {
+                                link.finish_after_save = false;
+                            }
+                            // Refus du serveur pour sa propre liste : dire pourquoi (serveur trop
+                            // ancien, ou liste partagée), pas « pas permis pour votre compte ».
+                            let text = if structure && matches!(e, crate::remote::RemoteError::Forbidden) { lang.t("save.structure_refused") } else { crate::ui::remote::error_text(&lang, &e) };
+                            self.toasts.push(Tone::Error, lang.t("web.msg_unsaved"), text);
                         }
                     }
                 }
