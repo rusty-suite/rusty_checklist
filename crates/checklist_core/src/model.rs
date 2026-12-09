@@ -31,6 +31,16 @@ pub enum ItemKind {
     Field,
 }
 
+/// Ce qu'on saisit dans un champ (`ItemKind::Field`) : texte libre, date (calendrier) ou
+/// mot de passe (généré, masqué ; `locked` : verrouillé, on ne le régénère plus).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldInput {
+    #[default]
+    Text,
+    Date,
+    Password { locked: bool },
+}
+
 /// Ligne avec une case ou un champ.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -43,6 +53,8 @@ pub struct Item {
     pub note: String,
     /// `<!-- noprint -->` : la ligne n'est pas imprimée ni exportée dans le rapport.
     pub noprint: bool,
+    /// Type de saisie d'un champ (`<!-- date -->`, `<!-- password -->`…) ; `Text` ailleurs.
+    pub input: FieldInput,
 }
 
 /// Une ligne du fichier.
@@ -83,6 +95,16 @@ pub struct Document {
 }
 
 impl Document {
+    /// Réglage `<!-- keep-sections -->` présent dans l'en-tête du fichier (lignes du début
+    /// faites de commentaires ou vides) : les sections ne sont pas coupées entre deux pages
+    /// quand elles tiennent sur une page.
+    pub fn keeps_sections(&self) -> bool {
+        self.lines
+            .iter()
+            .take_while(|l| matches!(l.kind, LineKind::Blank) || crate::markdown::is_comment_line(&l.raw))
+            .any(|l| l.raw.trim() == crate::markdown::KEEP_SECTIONS)
+    }
+
     /// Titre : premier titre de niveau 1, sinon `None`.
     pub fn title(&self) -> Option<&str> {
         self.lines.iter().find_map(|l| match &l.kind {
@@ -114,7 +136,9 @@ impl Document {
         }
     }
 
-    /// Remet toutes les cases à vide et efface les notes (pas les champs).
+    /// Remet toutes les cases à vide et efface les notes (pas les champs). Un mot de passe
+    /// non verrouillé est effacé aussi (chaque nouvelle liste génère le sien) ; verrouillé,
+    /// il est conservé.
     pub fn reset(&mut self) {
         for i in self.item_indices().collect::<Vec<_>>() {
             self.edit_item(i, |it| match &mut it.kind {
@@ -126,6 +150,7 @@ impl Document {
                     *s = ChoiceStatus::Todo;
                     it.note.clear();
                 }
+                ItemKind::Field if it.input == FieldInput::Password { locked: false } => it.note.clear(),
                 ItemKind::Field => {}
             });
         }

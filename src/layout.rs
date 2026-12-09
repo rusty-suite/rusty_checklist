@@ -148,15 +148,34 @@ pub struct Block {
     pub height: f32,
     /// Titre : ne pas le laisser seul en bas de page, il passe avec le bloc suivant.
     pub keep_with_next: bool,
+    /// Niveau du titre (1 à 6) : début d'une section, pour « ne pas couper les sections ».
+    pub level: Option<u8>,
+}
+
+/// Hauteur de la section qui commence au bloc `i` (un titre) : jusqu'au prochain titre de
+/// même niveau ou plus haut (ses sous-sections comprises).
+fn section_height(blocks: &[Block], i: usize) -> f32 {
+    let Some(level) = blocks[i].level else { return blocks[i].height };
+    let end = blocks[i + 1..].iter().position(|b| b.level.is_some_and(|l| l <= level)).map_or(blocks.len(), |k| i + 1 + k);
+    blocks[i..end].iter().map(|b| b.height).sum()
 }
 
 /// Découpe les blocs en pages de `content_height` points. Un titre n'est jamais laissé seul
 /// en bas de page ; un bloc plus haut qu'une page occupe une page à lui seul.
-pub fn paginate(blocks: &[Block], content_height: f32) -> Vec<Vec<usize>> {
+/// `keep_sections` : une section qui tient sur une page mais pas dans la place restante
+/// commence sur la page suivante (sinon, trop haute, elle est coupée comme d'habitude ; ses
+/// sous-sections essaient à leur tour de rester entières).
+pub fn paginate(blocks: &[Block], content_height: f32, keep_sections: bool) -> Vec<Vec<usize>> {
     let mut pages: Vec<Vec<usize>> = vec![Vec::new()];
     let mut used = 0.0;
     for (i, b) in blocks.iter().enumerate() {
-        let needed = if b.keep_with_next { b.height + blocks.get(i + 1).map_or(0.0, |n| n.height) } else { b.height };
+        let mut needed = if b.keep_with_next { b.height + blocks.get(i + 1).map_or(0.0, |n| n.height) } else { b.height };
+        if keep_sections && b.level.is_some() {
+            let whole = section_height(blocks, i);
+            if whole <= content_height {
+                needed = needed.max(whole);
+            }
+        }
         let page_empty = pages.last().is_some_and(|p| p.is_empty());
         if !page_empty && used + needed > content_height {
             pages.push(Vec::new());
@@ -176,7 +195,28 @@ mod tests {
     use super::*;
 
     fn block(h: f32, keep: bool) -> Block {
-        Block { line: 0, height: h, keep_with_next: keep }
+        Block { line: 0, height: h, keep_with_next: keep, level: None }
+    }
+
+    fn heading(h: f32, level: u8) -> Block {
+        Block { line: 0, height: h, keep_with_next: true, level: Some(level) }
+    }
+
+    #[test]
+    fn sections_are_kept_whole_when_they_fit() {
+        // Section A (10 + 3×20 = 70) puis section B (10 + 3×20 = 70) sur des pages de 100.
+        let mut blocks = vec![heading(10.0, 2), block(20.0, false), block(20.0, false), block(20.0, false)];
+        blocks.extend([heading(10.0, 2), block(20.0, false), block(20.0, false), block(20.0, false)]);
+        // Sans le réglage : B est coupée (titre + 1 ligne en bas de la page 1).
+        assert_eq!(paginate(&blocks, 100.0, false), vec![vec![0, 1, 2, 3, 4, 5], vec![6, 7]]);
+        // Avec : B commence sur la page 2.
+        assert_eq!(paginate(&blocks, 100.0, true), vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]]);
+        // Section trop haute pour une page : coupée comme d'habitude.
+        let tall = vec![block(50.0, false), heading(10.0, 2), block(40.0, false), block(40.0, false), block(40.0, false)];
+        assert_eq!(paginate(&tall, 100.0, true), paginate(&tall, 100.0, false));
+        // Sous-section : reste entière même si la section entière est trop haute.
+        let nested = vec![heading(10.0, 2), block(40.0, false), block(30.0, false), heading(10.0, 3), block(20.0, false), block(20.0, false)];
+        assert_eq!(paginate(&nested, 100.0, true), vec![vec![0, 1, 2], vec![3, 4, 5]]);
     }
 
     #[test]
@@ -194,21 +234,21 @@ mod tests {
     #[test]
     fn blocks_fill_pages_in_order() {
         let blocks = vec![block(40.0, false); 10];
-        let pages = paginate(&blocks, 100.0);
+        let pages = paginate(&blocks, 100.0, false);
         assert_eq!(pages, vec![vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7], vec![8, 9]]);
-        assert_eq!(paginate(&[], 100.0), vec![Vec::<usize>::new()]);
+        assert_eq!(paginate(&[], 100.0, false), vec![Vec::<usize>::new()]);
     }
 
     #[test]
     fn heading_is_never_left_alone_at_the_bottom() {
         // 80 pt utilisés ; titre (15) + bloc suivant (30) ne tiennent pas : le titre passe.
         let blocks = vec![block(40.0, false), block(40.0, false), block(15.0, true), block(30.0, false)];
-        assert_eq!(paginate(&blocks, 100.0), vec![vec![0, 1], vec![2, 3]]);
+        assert_eq!(paginate(&blocks, 100.0, false), vec![vec![0, 1], vec![2, 3]]);
     }
 
     #[test]
     fn oversized_block_gets_its_own_page() {
         let blocks = vec![block(20.0, false), block(250.0, false), block(20.0, false)];
-        assert_eq!(paginate(&blocks, 100.0), vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(paginate(&blocks, 100.0, false), vec![vec![0], vec![1], vec![2]]);
     }
 }

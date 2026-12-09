@@ -8,12 +8,63 @@
 //! | `- Client {texte}` ou `### Client {texte}` | zone de texte seule |
 //! | `  > Note : …` sous une tâche | ancienne forme de note, reprise puis réécrite en `{ }` |
 //! | `<!-- noprint -->` en fin de ligne | ligne (ou section d'un titre) non imprimée |
+//! | `<!-- date -->` en fin de ligne d'un champ | champ date (calendrier) |
+//! | `<!-- password -->` / `<!-- password locked -->` | champ mot de passe (généré ; verrouillé) |
+//! | `<!-- keep-sections -->` seul sur une ligne, en tête du fichier | ne pas couper une section entre deux pages quand elle tient sur une page |
+//! | autre ligne `<!-- … -->` seule | commentaire : ni affiché ni imprimé (comme en Markdown) |
 //!
 //! Les blocs de code ``` et le code en ligne `…` ne sont jamais interprétés.
 
-use crate::model::{ChoiceStatus, Document, Item, ItemKind, Line, LineKind, TaskStatus};
+use crate::model::{ChoiceStatus, Document, FieldInput, Item, ItemKind, Line, LineKind, TaskStatus};
 
 pub const NOPRINT: &str = "<!-- noprint -->";
+/// Types de champ, en fin de ligne (avant ou après `NOPRINT`, dans n'importe quel ordre).
+pub const DATE: &str = "<!-- date -->";
+pub const PASSWORD: &str = "<!-- password -->";
+pub const PASSWORD_LOCKED: &str = "<!-- password locked -->";
+
+/// Réglage du document, en tête du fichier : garder chaque section sur une seule page
+/// quand c'est possible.
+pub const KEEP_SECTIONS: &str = "<!-- keep-sections -->";
+
+/// Ligne faite seulement d'un commentaire HTML (`<!-- … -->`) : invisible en Markdown,
+/// elle n'est ni affichée sur la feuille ni imprimée.
+pub fn is_comment_line(raw: &str) -> bool {
+    let t = raw.trim();
+    t.starts_with("<!--") && t.ends_with("-->") && t.len() >= 7 && !t[4..t.len() - 3].contains("-->")
+}
+
+/// Marque d'un type de champ (`None` pour un champ texte).
+pub fn input_mark(input: FieldInput) -> Option<&'static str> {
+    match input {
+        FieldInput::Text => None,
+        FieldInput::Date => Some(DATE),
+        FieldInput::Password { locked: false } => Some(PASSWORD),
+        FieldInput::Password { locked: true } => Some(PASSWORD_LOCKED),
+    }
+}
+
+/// Retire les marques de fin de ligne : renvoie la longueur du contenu (sans marques ni
+/// espaces avant elles), `noprint` et le type de champ lu.
+pub fn strip_marks(raw: &str) -> (usize, bool, FieldInput) {
+    let (mut rest, mut noprint, mut input) = (raw.trim_end(), false, FieldInput::Text);
+    loop {
+        let before = rest.len();
+        if let Some(r) = rest.strip_suffix(NOPRINT) {
+            (rest, noprint) = (r.trim_end(), true);
+        }
+        for (mark, value) in [(DATE, FieldInput::Date), (PASSWORD, FieldInput::Password { locked: false }), (PASSWORD_LOCKED, FieldInput::Password { locked: true })] {
+            if let Some(r) = rest.strip_suffix(mark) {
+                (rest, input) = (r.trim_end(), value);
+            }
+        }
+        if rest.len() == before {
+            break;
+        }
+    }
+    let len = if rest.len() == raw.trim_end().len() { raw.len() } else { rest.len() };
+    (len, noprint, input)
+}
 
 /// Marqueurs écrits (format de `checklist.html`).
 pub fn task_mark(s: TaskStatus) -> &'static str {
@@ -155,11 +206,15 @@ pub fn parse(source: &str) -> Document {
 
 /// Sens d'une ligne seule, hors bloc de code (la marque `noprint` finale est lue ici).
 pub fn line_kind(raw: &str) -> LineKind {
-    let (content, noprint) = match raw.trim_end().strip_suffix(NOPRINT) {
-        Some(c) => (c.trim_end(), true),
-        None => (raw, false),
-    };
-    classify(content, noprint)
+    let (len, noprint, input) = strip_marks(raw);
+    let mut kind = classify(&raw[..len], noprint);
+    // Le type de saisie ne vaut que pour un champ (une marque ailleurs est ignorée).
+    if let LineKind::Item(it) = &mut kind {
+        if it.kind == ItemKind::Field {
+            it.input = input;
+        }
+    }
+    kind
 }
 
 fn classify(content: &str, noprint: bool) -> LineKind {
@@ -179,17 +234,17 @@ fn classify(content: &str, noprint: bool) -> LineKind {
         let text = trimmed[hashes..].trim();
         if let Some((label, note)) = split_note(text) {
             let prefix = &content[..content.len() - content.trim_start().len() + hashes + 1];
-            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint });
+            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text });
         }
         return LineKind::Heading { level: hashes as u8, text: text.to_string(), noprint };
     }
     if let Some((prefix, after)) = split_bullet(content) {
         if let Some((kind, rest)) = leading_box(after) {
             let (label, note) = split_note(rest).unwrap_or((rest, ""));
-            return LineKind::Item(Item { prefix: prefix.to_string(), kind, label: label.trim().to_string(), note: note.trim().to_string(), noprint });
+            return LineKind::Item(Item { prefix: prefix.to_string(), kind, label: label.trim().to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text });
         }
         if let Some((label, note)) = split_note(after) {
-            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint });
+            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text });
         }
     }
     LineKind::Text
@@ -213,6 +268,10 @@ pub fn item_line(it: &Item) -> String {
     let note = clean_note(&it.note);
     if matches!(it.kind, ItemKind::Field) || !note.is_empty() {
         s.push_str(&format!(" {{{note}}}"));
+    }
+    if let Some(mark) = input_mark(it.input).filter(|_| it.kind == ItemKind::Field) {
+        s.push(' ');
+        s.push_str(mark);
     }
     if it.noprint {
         s.push(' ');
@@ -307,6 +366,44 @@ mod tests {
         assert_eq!(write(&d), text);
         assert!(d.item_indices().count() > 0);
         eprintln!("{} cases ou champs", d.item_indices().count());
+    }
+
+    #[test]
+    fn reset_clears_unlocked_passwords_only() {
+        let mut doc = parse("- A {x1} <!-- password -->
+- B {y2} <!-- password locked -->
+- C {z} <!-- date -->
+");
+        doc.reset();
+        assert_eq!(write(&doc), "- A {} <!-- password -->
+- B {y2} <!-- password locked -->
+- C {z} <!-- date -->
+");
+    }
+
+    #[test]
+    fn field_types_are_read_and_written() {
+        use crate::model::FieldInput;
+        let text = "- Visite {09.12.2026} <!-- date -->
+- Wi-Fi {Ab3#xY} <!-- password locked --> <!-- noprint -->
+- Code {} <!-- noprint --> <!-- password -->
+- [ ] Pas un champ <!-- date -->
+";
+        let mut doc = parse(text);
+        let inputs: Vec<FieldInput> = doc.lines.iter().filter_map(|l| match &l.kind { LineKind::Item(it) => Some(it.input), _ => None }).collect();
+        assert_eq!(inputs, vec![FieldInput::Date, FieldInput::Password { locked: true }, FieldInput::Password { locked: false }, FieldInput::Text]);
+        // Lignes non modifiées : à l'identique ; modifiées : marques réécrites (type puis noprint).
+        assert_eq!(write(&doc), text);
+        for i in 0..3 {
+            doc.edit_item(i, |it| it.note.push('!'));
+        }
+        let out = write(&doc);
+        assert!(out.contains("- Visite {09.12.2026!} <!-- date -->
+"), "{out}");
+        assert!(out.contains("- Wi-Fi {Ab3#xY!} <!-- password locked --> <!-- noprint -->
+"), "{out}");
+        assert!(out.contains("- Code {!} <!-- password --> <!-- noprint -->
+"), "{out}");
     }
 
     #[test]

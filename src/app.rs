@@ -743,7 +743,7 @@ impl App {
     pub fn insert_line_like(&mut self, after: usize) {
         use crate::editor::LineType;
         let ty = match self.current().and_then(|d| crate::editor::view(&d.doc, after)).map(|v| v.ty) {
-            Some(t @ (LineType::Task | LineType::Choice | LineType::Field)) => t,
+            Some(t) if t.is_field() || matches!(t, LineType::Task | LineType::Choice) => t,
             _ => LineType::Task,
         };
         self.insert_line(ty, Some(after));

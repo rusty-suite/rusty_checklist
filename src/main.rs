@@ -18,6 +18,7 @@ mod history;
 pub use checklist_core::highlight;
 pub use checklist_core::export;
 mod keys;
+mod password;
 mod lang;
 mod nature;
 mod layout;

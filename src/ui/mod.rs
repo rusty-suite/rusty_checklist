@@ -5,6 +5,7 @@ pub mod admin;
 pub mod bell;
 pub mod checklist;
 pub mod duplicate;
+pub mod field_input;
 pub mod files;
 pub mod import;
 pub mod mini_explorer;
