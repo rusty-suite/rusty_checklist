@@ -9,7 +9,7 @@
 
 use crate::layout::{metrics as m, PageSetup};
 use crate::model::{Document, ItemKind, State};
-use crate::ui::page::{lay, measure, Laid, Shape};
+use crate::ui::page::{lay, measure, Laid, Lines, Shape};
 use egui::Color32;
 use std::collections::BTreeMap;
 #[cfg(test)]
@@ -84,7 +84,7 @@ pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &st
     let (pw, ph) = setup.page_pt();
     let margin = setup.margin_pt();
     let (cw, _) = setup.content_pt();
-    let (blocks, pages) = measure(ctx, doc, setup, true, true);
+    let (blocks, pages) = measure(ctx, doc, setup, Lines::Printed, true);
     let mut w = Writer::new();
     let mut outs = Vec::new();
     let total = pages.len();
@@ -297,7 +297,7 @@ mod tests {
         }
         let doc = crate::markdown::parse(&text);
         let setup = PageSetup::default();
-        let (_, pages) = measure(&ctx, &doc, &setup, true, true);
+        let (_, pages) = measure(&ctx, &doc, &setup, Lines::Printed, true);
         let pdf = render(&ctx, &doc, &setup, "Liste de contrôle", &|p, t| format!("Page {p} / {t}"));
         let s = String::from_utf8_lossy(&pdf);
         assert!(s.starts_with("%PDF-1.4") && s.trim_end().ends_with("%%EOF"));
@@ -322,7 +322,7 @@ mod tests {
         let setup = PageSetup::default();
         let mut w = Writer::new();
         let mut ops = String::new();
-        let (blocks, pages) = measure(&ctx, &doc, &setup, true, true);
+        let (blocks, pages) = measure(&ctx, &doc, &setup, Lines::Printed, true);
         for &b in &pages[0] {
             let line = blocks[b].line;
             let laid = lay(&ctx, &doc.lines[line].kind, &doc.lines[line].raw, line, setup.content_pt().0, 1.0).unwrap();

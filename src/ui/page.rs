@@ -108,9 +108,25 @@ pub fn lay(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32,
 
 /// Mesure les lignes en points (échelle 1) et les découpe en pages : (blocs, pages).
 /// `printable` : seulement les lignes imprimées ; `paged` : découpage au format du papier.
-pub fn measure(ctx: &egui::Context, doc: &Document, setup: &layout::PageSetup, printable: bool, paged: bool) -> (Vec<Block>, Vec<Vec<usize>>) {
+/// Lignes montrées sur les feuilles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lines {
+    /// Toutes (Éditer, Remplir sans aperçu d'impression).
+    All,
+    /// Celles qui seront imprimées (PDF, impression, miniatures).
+    Printed,
+    /// Aperçu d'impression en Remplir : les lignes imprimées et les choix pas encore
+    /// répondus (sinon ils disparaissent et ne peuvent plus être remplis).
+    PrintedFillable,
+}
+
+pub fn measure(ctx: &egui::Context, doc: &Document, setup: &layout::PageSetup, lines: Lines, paged: bool) -> (Vec<Block>, Vec<Vec<usize>>) {
     let (cw, ch) = setup.content_pt();
-    let lines: Vec<usize> = if printable { crate::export::printable(doc) } else { (0..doc.lines.len()).collect() };
+    let lines: Vec<usize> = match lines {
+        Lines::All => (0..doc.lines.len()).collect(),
+        Lines::Printed => crate::export::printable(doc),
+        Lines::PrintedFillable => crate::export::printable_lines(doc, true),
+    };
     let blocks: Vec<Block> = lines
         .iter()
         .filter_map(|&i| lay(ctx, &doc.lines[i].kind, &doc.lines[i].raw, i, cw, 1.0))
@@ -211,9 +227,9 @@ pub fn view(ui: &mut egui::Ui, doc: &mut Document, selected: Option<usize>, opts
     let margin = opts.setup.margin_pt();
     let (cw, _) = opts.setup.content_pt();
     let printable = match opts.mode {
-        PageMode::Fill => opts.setup.print_preview,
-        PageMode::Edit => false,
-        PageMode::Preview => true,
+        PageMode::Fill if opts.setup.print_preview => Lines::PrintedFillable,
+        PageMode::Fill | PageMode::Edit => Lines::All,
+        PageMode::Preview => Lines::Printed,
     };
     let paged = opts.view == ViewMode::Paged || opts.mode == PageMode::Preview;
     let (mut blocks, mut pages) = measure(ui.ctx(), doc, &opts.setup, printable, paged);
@@ -585,7 +601,7 @@ pub fn thumbnail(ui: &mut egui::Ui, doc: &Document, setup: &layout::PageSetup, p
     let s = (rect.width() / pw).min(rect.height() / ph);
     let sheet = Rect::from_center_size(rect.center(), Vec2::new(pw, ph) * s);
     pe::paper_sheet(ui.painter(), sheet);
-    let (blocks, pages) = measure(ui.ctx(), doc, setup, true, true);
+    let (blocks, pages) = measure(ui.ctx(), doc, setup, Lines::Printed, true);
     let Some(blocks_of_page) = pages.get(page) else { return pages.len() };
     let (cw, _) = setup.content_pt();
     let margin = setup.margin_pt();
