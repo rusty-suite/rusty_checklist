@@ -309,6 +309,31 @@ impl Connection {
         Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
     }
 
+    /// Nouvelle liste depuis le modèle `path`, **même si** j'en ai déjà (une par client…) ;
+    /// renvoie son chemin. Serveur avant 0.12 : sa liste existante (une seule par modèle).
+    pub fn new_list_from(&self, path: &str) -> Result<String, RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let resp = self
+            .agent
+            .post(&format!("{}/api/use", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&[("path", path), ("new", "1"), ("csrf", &self.csrf)])
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        let location = resp.header("location").unwrap_or_default();
+        let encoded = location.strip_prefix("/l/").ok_or(RemoteError::Forbidden)?;
+        Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
+    }
+
+    /// Mes listes **en cours** créées depuis le modèle `path` (serveur 0.12 ou plus).
+    pub fn lists_of(&self, path: &str) -> Result<Vec<crate::protocol::RemoteEntry>, RemoteError> {
+        self.get(&format!("/api/copies?path={}", enc(path)))
+    }
+
+    /// Marque ma liste `path` (`~/…`) comme terminée, ou la rouvre.
+    pub fn set_finished(&self, path: &str, finished: bool) -> Result<(), RemoteError> {
+        self.post_form("/api/finish", &[("path", path), ("finished", if finished { "1" } else { "0" })])
+    }
+
     /// Enregistre le texte modifié d'un modèle (droit « Modifier les modèles »). `base` : le
     /// texte lu à l'ouverture ; si le modèle a changé depuis sur le serveur, rien n'est écrit
     /// et l'erreur est `RemoteError::Conflict`.
