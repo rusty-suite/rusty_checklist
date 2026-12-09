@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.21.1] - 2026-12-09
+
 ### Ajouté
 - Dupliquer / copier une liste : **« Garder les commentaires »** (notes des cases et valeurs des champs), séparé de « Garder les réponses » (états des cases) ; les deux désactivés : une liste vierge (un mot de passe verrouillé reste).
 - Écran de connexion au serveur : bouton **« Arrêter »** après 3 secondes, pour travailler sur ce poste sans attendre.
