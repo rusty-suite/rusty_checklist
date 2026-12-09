@@ -125,6 +125,12 @@ pub struct RemoteEntry {
     /// Date de modification (secondes depuis 1970) ; absente des serveurs plus anciens.
     #[serde(default)]
     pub modified: Option<u64>,
+    /// Modèle : nombre de mes listes **en cours** créées depuis lui (serveur 0.12 ou plus).
+    #[serde(default)]
+    pub lists: usize,
+    /// Ma liste marquée « terminée » (rangée à part dans « Mes listes »).
+    #[serde(default)]
+    pub finished: bool,
 }
 
 /// Contenu d'un dossier visible par le compte.

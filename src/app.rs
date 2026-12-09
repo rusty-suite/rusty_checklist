@@ -220,6 +220,8 @@ pub struct App {
     pub import: Option<crate::ui::import::ImportWizard>,
     /// Fenêtre « Ouvrir un modèle ».
     pub template_open: Option<crate::ui::template_open::TemplateOpen>,
+    /// Listes d'un modèle du serveur (clic droit) et listes terminées.
+    pub template_lists: crate::ui::template_lists::State,
     /// Fenêtre « Dupliquer la liste » (onglet ou clic droit dans Fichiers).
     pub duplicate: Option<crate::ui::duplicate::Duplicate>,
     /// Section « Fichiers » (explorateur).
@@ -318,6 +320,7 @@ impl App {
             import: None,
             template_open: None,
             duplicate: None,
+            template_lists: Default::default(),
             files: Default::default(),
             servers: Default::default(),
             ctx: cc.egui_ctx.clone(),
@@ -816,6 +819,15 @@ impl App {
         self.template_open = Some(crate::ui::template_open::TemplateOpen::new(src, name, refused, dest, name_only));
     }
 
+    /// Fenêtre « nom de la nouvelle liste » pour le modèle du serveur `path` (fenêtre des
+    /// listes d'un modèle, « Nouvelle liste »).
+    pub fn ask_server_template(&mut self, path: &str, title: &str) {
+        let src = TemplateSource::Server { path: path.to_string() };
+        let dest = Some(crate::ui::save::default_dir(self));
+        let name = self.copy_name(title, &src, None);
+        self.template_open = Some(crate::ui::template_open::TemplateOpen::new(src, name, None, dest, true));
+    }
+
     /// Nom proposé pour une copie de modèle : « Modèle – date », libre (voir `free_name` ;
     /// le dossier compte seulement pour une copie locale).
     fn copy_name(&self, title: &str, src: &TemplateSource, dest: Option<&Path>) -> String {
@@ -856,7 +868,9 @@ impl App {
             let ctx2 = ctx.clone();
             std::thread::spawn(move || {
                 let result = match (&src, example) {
-                    (TemplateSource::Server { path }, _) => conn.use_template(path).and_then(|copy| {
+                    // Une nouvelle liste à chaque fois (une par client…) ; serveur avant 0.12 :
+                    // sa liste existante.
+                    (TemplateSource::Server { path }, _) => conn.new_list_from(path).and_then(|copy| {
                         // Nom choisi : la copie est renommée (le serveur lui donne d'abord un nom daté).
                         if !name.is_empty() {
                             let _ = conn.rename(&copy, &name);
@@ -1574,6 +1588,7 @@ impl eframe::App for App {
         crate::ui::import::show(self, ctx);
         crate::ui::template_open::show(self, ctx);
         crate::ui::duplicate::show(self, ctx);
+        crate::ui::template_lists::show(self, ctx);
         crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);
