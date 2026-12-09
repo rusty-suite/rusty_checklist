@@ -582,6 +582,8 @@ enum MenuAction {
     Open,
     Remote(crate::ui::remote::EntryAction),
     ShowInFolder,
+    /// Nouvelle liste copiée de celle-ci (nom proposé, à changer tout de suite).
+    Copy,
     ForgetRecent,
     AddFavorite,
 }
@@ -597,6 +599,9 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
         }
     };
     item(ui, "web.menu_open", MenuAction::Open);
+    if crate::ui::duplicate::can_copy(e) {
+        item(ui, "dup.menu_copy", MenuAction::Copy);
+    }
     match &e.target {
         Target::Remote(r) => {
             if r.can_rename {
@@ -624,6 +629,7 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
 fn run_menu(app: &mut App, e: &Entry, a: MenuAction) {
     match (a, &e.target) {
         (MenuAction::Open, _) => app.open_entry(e),
+        (MenuAction::Copy, _) => crate::ui::duplicate::start_entry(app, e),
         (MenuAction::Remote(act), Target::Remote(r)) => app.remote_ui.ask(act, r),
         (MenuAction::ShowInFolder, Target::LocalFile(p)) => {
             if let Some(dir) = p.parent() {

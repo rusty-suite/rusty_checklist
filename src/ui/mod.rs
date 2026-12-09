@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod bell;
 pub mod checklist;
+pub mod duplicate;
 pub mod files;
 pub mod import;
 pub mod mini_explorer;
@@ -95,6 +96,13 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui) -> ToolbarAction {
             if ui_kit::shortcut_hint(ui_kit::button_icon(ui, ph::FLOPPY_DISK, &l.t("toolbar.save"), kind), crate::keys::SAVE).clicked() {
                 a = ToolbarAction::Save;
             }
+        }
+        // Dernier onglet fermé : « Fermer » reste à sa place, grisé, pour que rien ne glisse
+        // sous la souris (un second clic ne doit jamais tomber sur autre chose).
+        Section::Checklist => {
+            ui.add_enabled_ui(false, |ui| ui_kit::icon_button(ui, ui_kit::icons::CLOSE, &l.t("toolbar.close")));
+            ui.separator();
+            new_window_and_status(app, ui, &mut a);
         }
         _ => new_window_and_status(app, ui, &mut a),
     }
