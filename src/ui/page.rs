@@ -573,6 +573,20 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
                     r.request_focus();
                     ui.data_mut(|d| d.remove::<egui::Id>(open_key));
                 }
+                // Clavier : Tab ou Entrée → note ou champ suivant ; Maj+Tab → précédent. Les
+                // notes déjà écrites ne sont pas des champs dessinés (texte seul) : le Tab
+                // habituel les sautait ; on ouvre directement celle visée (voir `opening`).
+                if r.has_focus() || r.lost_focus() {
+                    let (tab, back, enter) = ui.input_mut(|i| {
+                        let back = i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
+                        let tab = i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+                        (tab, back, i.key_pressed(egui::Key::Enter))
+                    });
+                    if let Some(target) = neighbour_item(doc, line, !back).filter(|_| tab || back || (enter && r.lost_focus())) {
+                        ui.data_mut(|d| d.insert_temp(open_key, ui.id().with(("page_note", target))));
+                        ui.ctx().request_repaint();
+                    }
+                }
                 if !editing {
                     let y = note_rect.bottom() - 1.0;
                     painter.line_segment([Pos2::new(note_rect.left(), y), Pos2::new(note_rect.right(), y)], Stroke::new(0.8, tk::PAPER_RULE));
@@ -591,6 +605,16 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             }
             changed
         }
+    }
+}
+
+/// Ligne de case ou de champ suivante (`forward`) ou précédente de `line` : cible du Tab.
+fn neighbour_item(doc: &Document, line: usize, forward: bool) -> Option<usize> {
+    let is_item = |i: &usize| matches!(doc.lines[*i].kind, LineKind::Item(_));
+    if forward {
+        (line + 1..doc.lines.len()).find(is_item)
+    } else {
+        (0..line).rev().find(is_item)
     }
 }
 

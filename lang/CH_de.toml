@@ -567,6 +567,8 @@ empty = "Keine Benachrichtigung."
 new = "Neue Benachrichtigung"
 
 [banner]
+structure_cancel = "Abbrechen"
+structure_cancel_help = "Strukturänderungen verwerfen: Die Liste kehrt zur Version des Servers zurück."
 structure_done = "Speichern und beenden"
 structure_text = "Ändern Sie den Typ der Zeilen (Text, Datum, Passwort…), fügen Sie Zeilen hinzu oder entfernen Sie sie: Bereits eingegebene Werte bleiben. \"Speichern\" sendet die neue Struktur an den Server (Version 0.10 oder neuer)."
 edit_structure = "Struktur ändern"
