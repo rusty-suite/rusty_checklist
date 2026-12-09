@@ -99,12 +99,22 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
     let mut detach = None;
     let mut close = None;
     let mut duplicate = None;
+    let mut open_web = None;
     let texts = pe::TabTexts { close: &lang.t("toolbar.close"), add: &lang.t("tabs.add") };
     let ev = pe::doc_tabs(ui, &list, app.active, &texts, |ui, i| {
         // Même liste pour un autre client : nouvelle liste au nom à choisir.
         if ui.button(lang.t("dup.menu_tab")).clicked() {
             duplicate = Some(i);
             ui.close_menu();
+        }
+        // Liste d'un serveur : sa page web, déjà connecté.
+        if let Some(path) = app.docs.get(i).and_then(|d| d.remote.as_ref()).map(|r| r.path.clone()) {
+            if ui.button(lang.t("tabs.open_web")).clicked() {
+                // Même forme d'adresse que le site : chaque segment encodé, « / » et « ~ » gardés.
+                let href = path.split('/').map(|s| if s == "~" { "~".to_string() } else { crate::remote::enc(s) }).collect::<Vec<_>>().join("/");
+                open_web = Some(format!("/l/{href}"));
+                ui.close_menu();
+            }
         }
         if app.docs.get(i).is_some_and(|d| d.remote.is_none() && !d.draft) && ui.button(lang.t("window.detach")).clicked() {
             detach = Some(i);
@@ -126,6 +136,9 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(i) = duplicate {
         super::duplicate::start_tab(app, i);
+    }
+    if let Some(page) = open_web {
+        app.open_web(&page);
     }
     // + : nouvelle liste, ouvrir, ou partir d'un modèle (section Fichiers, modèles d'exemple).
     if let Some(plus) = ev.add {

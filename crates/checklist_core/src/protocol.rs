@@ -9,6 +9,13 @@
 use crate::model::{ChoiceStatus, ItemKind, State, TaskStatus};
 use serde::{Deserialize, Serialize};
 
+/// Ticket d'ouverture de la vue web (`POST /api/web_ticket`) : à usage unique, valable une
+/// minute ; `GET /sso?t=<ticket>&next=<page>` ouvre la session web du même compte.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WebTicket {
+    pub ticket: String,
+}
+
 /// Session ouverte : compte et jeton anti-CSRF à joindre aux modifications (`X-CSRF`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
