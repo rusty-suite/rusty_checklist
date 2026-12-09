@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.25.0] - 2026-12-09
+
 ### Ajouté
 - **Génération des mots de passe réglable par champ** : rouage « Génération du mot de passe » en mode Éditer (modèle, structure). Par défaut, 2 mots inventés prononçables avec un chiffre collé à la fin de chaque mot, séparés par « - » (`tavimo4-rebuko7`) ; au choix : mots ou caractères, nombre / longueur, séparateur (tiret, espace, tiret bas, point, aucun), chiffres, symboles, majuscules ; exemple et solidité affichés. Réglages écrits dans la marque du champ (`<!-- password words=3 sep=space -->`).
 
