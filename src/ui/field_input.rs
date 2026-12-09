@@ -36,7 +36,7 @@ pub fn input_of(it: &Item) -> FieldInput {
 
 /// Valeur verrouillée : ni saisie ni régénération.
 pub fn locked(it: &Item) -> bool {
-    input_of(it) == FieldInput::Password { locked: true }
+    matches!(input_of(it), FieldInput::Password { locked: true, .. })
 }
 
 /// Onglet affiché (identifiant), posé à chaque image par la section Checklist : l'état
@@ -104,7 +104,7 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
                 out.value = Some(value);
             }
         }
-        FieldInput::Password { locked } => {
+        FieldInput::Password { locked, gen } => {
             // Œil : cacher (ou montrer) le mot de passe à l'écran.
             let hidden = is_hidden(ui.ctx(), line);
             let (eye, tip) = if hidden { (ph::EYE, "field.show") } else { (ph::EYE_SLASH, "field.hide") };
@@ -112,7 +112,8 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
                 set_hidden(ui.ctx(), line, !hidden);
             }
             if mini_button(ui, ph::ARROWS_CLOCKWISE, &lang.t("field.generate"), size, !locked, None).clicked() {
-                out.value = crate::password::generate(crate::password::DEFAULT_LEN);
+                // Selon les réglages du champ (rouage du mode Éditer).
+                out.value = crate::password::generate_with(gen);
             }
             if mini_button(ui, ph::COPY, &lang.t("field.copy"), size, !it.note.is_empty(), None).clicked() {
                 ui.ctx().copy_text(it.note.clone());
@@ -151,7 +152,12 @@ pub fn apply(doc: &mut crate::model::Document, line: usize, t: Tools) -> bool {
         changed = true;
     }
     if let Some(l) = t.lock {
-        doc.edit_item(line, |x| x.input = FieldInput::Password { locked: l });
+        // Le verrou change, les réglages de génération restent.
+        doc.edit_item(line, |x| {
+            if let FieldInput::Password { gen, .. } = x.input {
+                x.input = FieldInput::Password { locked: l, gen };
+            }
+        });
         changed = true;
     }
     changed
@@ -175,7 +181,7 @@ mod tests {
         let mut b = a.clone();
         b.edit_item(1, |it| it.kind = crate::model::ItemKind::Task(crate::model::TaskStatus::Done));
         assert!(!crate::remote::inputs_changed(&a, &b), "une case seule : instructions habituelles");
-        b.edit_item(0, |it| it.input = FieldInput::Password { locked: true });
+        b.edit_item(0, |it| it.input = FieldInput::Password { locked: true, gen: crate::model::PwGen::default() });
         assert!(crate::remote::inputs_changed(&a, &b));
     }
 }

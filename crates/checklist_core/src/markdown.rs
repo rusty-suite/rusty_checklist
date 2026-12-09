@@ -15,7 +15,7 @@
 //!
 //! Les blocs de code ``` et le code en ligne `…` ne sont jamais interprétés.
 
-use crate::model::{ChoiceStatus, Document, FieldInput, Item, ItemKind, Line, LineKind, TaskStatus};
+use crate::model::{ChoiceStatus, Document, FieldInput, Item, ItemKind, Line, LineKind, PwGen, PwKind, TaskStatus};
 
 pub const NOPRINT: &str = "<!-- noprint -->";
 /// Types de champ, en fin de ligne (avant ou après `NOPRINT`, dans n'importe quel ordre).
@@ -34,14 +34,98 @@ pub fn is_comment_line(raw: &str) -> bool {
     t.starts_with("<!--") && t.ends_with("-->") && t.len() >= 7 && !t[4..t.len() - 3].contains("-->")
 }
 
-/// Marque d'un type de champ (`None` pour un champ texte).
-pub fn input_mark(input: FieldInput) -> Option<&'static str> {
+/// Marque d'un type de champ (`None` pour un champ texte). Mot de passe : `locked` et les
+/// réglages de génération qui diffèrent du défaut (`words=3`, `chars=20`, `sep=space`,
+/// `nodigits`, `symbols`, `upper`) ; par défaut, la marque reste `<!-- password -->`.
+pub fn input_mark(input: FieldInput) -> Option<String> {
     match input {
         FieldInput::Text => None,
-        FieldInput::Date => Some(DATE),
-        FieldInput::Password { locked: false } => Some(PASSWORD),
-        FieldInput::Password { locked: true } => Some(PASSWORD_LOCKED),
+        FieldInput::Date => Some(DATE.to_string()),
+        FieldInput::Password { locked, gen } => {
+            let mut words = vec!["password".to_string()];
+            if locked {
+                words.push("locked".into());
+            }
+            words.extend(gen_tokens(gen));
+            Some(format!("<!-- {} -->", words.join(" ")))
+        }
     }
+}
+
+/// Réglages de génération en mots de la marque (seulement ce qui diffère du défaut).
+pub fn gen_tokens(gen: PwGen) -> Vec<String> {
+    let def = PwGen::of_kind(gen.kind);
+    let mut t = Vec::new();
+    match gen.kind {
+        PwKind::Words if gen.count != def.count => t.push(format!("words={}", gen.count)),
+        PwKind::Words => {}
+        PwKind::Chars => t.push(format!("chars={}", gen.count)),
+    }
+    if gen.kind == PwKind::Words && gen.sep != def.sep {
+        t.push(format!("sep={}", sep_name(gen.sep)));
+    }
+    if gen.digits != def.digits {
+        t.push(if gen.digits { "digits" } else { "nodigits" }.into());
+    }
+    if gen.symbols != def.symbols {
+        t.push(if gen.symbols { "symbols" } else { "nosymbols" }.into());
+    }
+    if gen.upper != def.upper {
+        t.push(if gen.upper { "upper" } else { "noupper" }.into());
+    }
+    t
+}
+
+fn sep_name(c: char) -> &'static str {
+    match c {
+        ' ' => "space",
+        '_' => "underscore",
+        '.' => "dot",
+        '\0' => "none",
+        _ => "dash",
+    }
+}
+
+/// Lit une marque `<!-- password … -->` (`None` : pas une marque de mot de passe).
+pub fn parse_password_mark(mark: &str) -> Option<FieldInput> {
+    let inner = mark.trim().strip_prefix("<!--")?.strip_suffix("-->")?.trim();
+    let mut words = inner.split_whitespace();
+    if words.next()? != "password" {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    let kind = if rest.iter().any(|w| w.starts_with("chars=")) { PwKind::Chars } else { PwKind::Words };
+    let mut gen = PwGen::of_kind(kind);
+    let mut locked = false;
+    for w in rest {
+        match w.split_once('=') {
+            Some(("words", n)) | Some(("chars", n)) => {
+                if let Ok(n) = n.parse::<u8>() {
+                    gen.count = n.clamp(*gen.count_range().start(), *gen.count_range().end());
+                }
+            }
+            Some(("sep", s)) => {
+                gen.sep = match s {
+                    "space" => ' ',
+                    "underscore" => '_',
+                    "dot" => '.',
+                    "none" => '\0',
+                    _ => '-',
+                }
+            }
+            _ => match w {
+                "locked" => locked = true,
+                "digits" => gen.digits = true,
+                "nodigits" => gen.digits = false,
+                "symbols" => gen.symbols = true,
+                "nosymbols" => gen.symbols = false,
+                "upper" => gen.upper = true,
+                "noupper" => gen.upper = false,
+                _ => {}
+            },
+        }
+    }
+    Some(FieldInput::Password { locked, gen })
 }
 
 /// Retire les marques de fin de ligne : renvoie la longueur du contenu (sans marques ni
@@ -53,9 +137,15 @@ pub fn strip_marks(raw: &str) -> (usize, bool, FieldInput) {
         if let Some(r) = rest.strip_suffix(NOPRINT) {
             (rest, noprint) = (r.trim_end(), true);
         }
-        for (mark, value) in [(DATE, FieldInput::Date), (PASSWORD, FieldInput::Password { locked: false }), (PASSWORD_LOCKED, FieldInput::Password { locked: true })] {
-            if let Some(r) = rest.strip_suffix(mark) {
-                (rest, input) = (r.trim_end(), value);
+        if let Some(r) = rest.strip_suffix(DATE) {
+            (rest, input) = (r.trim_end(), FieldInput::Date);
+        }
+        // Mot de passe : `<!-- password … -->` avec ses réglages (verrou, génération).
+        if rest.ends_with("-->") {
+            if let Some(start) = rest.rfind("<!--") {
+                if let Some(v) = parse_password_mark(&rest[start..]) {
+                    (rest, input) = (rest[..start].trim_end(), v);
+                }
             }
         }
         if rest.len() == before {
@@ -271,7 +361,7 @@ pub fn item_line(it: &Item) -> String {
     }
     if let Some(mark) = input_mark(it.input).filter(|_| it.kind == ItemKind::Field) {
         s.push(' ');
-        s.push_str(mark);
+        s.push_str(&mark);
     }
     if it.noprint {
         s.push(' ');
@@ -369,6 +459,22 @@ mod tests {
     }
 
     #[test]
+    fn password_generation_settings_are_read_and_written() {
+        let d = parse("- A {} <!-- password words=3 sep=space upper -->\n- B {} <!-- password locked chars=20 nosymbols -->\n- C {} <!-- password -->\n");
+        let gens: Vec<FieldInput> = d.lines.iter().filter_map(|l| match &l.kind { LineKind::Item(it) => Some(it.input), _ => None }).collect();
+        assert_eq!(gens[0], FieldInput::Password { locked: false, gen: PwGen { kind: PwKind::Words, count: 3, sep: ' ', digits: true, symbols: false, upper: true } });
+        assert_eq!(gens[1], FieldInput::Password { locked: true, gen: PwGen { kind: PwKind::Chars, count: 20, sep: '\0', digits: true, symbols: false, upper: true } });
+        assert_eq!(gens[2], FieldInput::password());
+        // Réécriture : seulement ce qui diffère du défaut ; défaut = marque simple.
+        assert_eq!(input_mark(gens[0]).unwrap(), "<!-- password words=3 sep=space upper -->");
+        assert_eq!(input_mark(gens[1]).unwrap(), "<!-- password locked chars=20 nosymbols -->");
+        assert_eq!(input_mark(gens[2]).unwrap(), "<!-- password -->");
+        // Valeurs hors bornes ramenées dans les bornes.
+        let x = parse_password_mark("<!-- password words=99 -->").unwrap();
+        assert!(matches!(x, FieldInput::Password { gen: PwGen { count: 8, .. }, .. }));
+    }
+
+    #[test]
     fn reset_clears_unlocked_passwords_only() {
         let mut doc = parse("- A {x1} <!-- password -->
 - B {y2} <!-- password locked -->
@@ -391,7 +497,7 @@ mod tests {
 ";
         let mut doc = parse(text);
         let inputs: Vec<FieldInput> = doc.lines.iter().filter_map(|l| match &l.kind { LineKind::Item(it) => Some(it.input), _ => None }).collect();
-        assert_eq!(inputs, vec![FieldInput::Date, FieldInput::Password { locked: true }, FieldInput::Password { locked: false }, FieldInput::Text]);
+        assert_eq!(inputs, vec![FieldInput::Date, FieldInput::Password { locked: true, gen: PwGen::default() }, FieldInput::password(), FieldInput::Text]);
         // Lignes non modifiées : à l'identique ; modifiées : marques réécrites (type puis noprint).
         assert_eq!(write(&doc), text);
         for i in 0..3 {
