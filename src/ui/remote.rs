@@ -73,6 +73,8 @@ pub struct RemoteUi {
     auto_running: bool,
     /// Animation d'ouverture : logo et serveur, de la connexion jusqu'au résultat affiché.
     splash: Option<(rusty_ui::rusty_logo::Logo, String)>,
+    /// Début de l'animation (horloge de l'interface) : « Arrêter » après `STOP_AFTER`.
+    splash_at: f64,
     /// Serveur et empreinte de la connexion en cours (pour le second pas).
     connecting: Option<(String, String)>,
     /// Double authentification : (serveur, empreinte, jeton) en attente du code saisi.
@@ -88,8 +90,10 @@ impl RemoteUi {
     /// Lance l'animation d'ouverture (logo en chargement) pour `server`.
     fn start_splash(&mut self, ctx: &egui::Context, server: &str) {
         let mut logo = rusty_ui::rusty_logo::Logo::new(rusty_ui::rusty_logo::LogoAnim::Launch);
-        logo.start(ctx.input(|i| i.time));
+        let now = ctx.input(|i| i.time);
+        logo.start(now);
         self.splash = Some((logo, server.to_string()));
+        self.splash_at = now;
     }
 
     /// Fin de la connexion : le logo montre la réussite ou l'échec, puis disparaît.
@@ -436,7 +440,17 @@ fn auto_connect(app: &mut App, ctx: &egui::Context) {
     if app.remote_ui.auto_tried || app.remote_ui.conn.is_some() || app.remote_ui.busy() {
         return;
     }
+    // La mise à jour du programme d'abord, la connexion ensuite.
+    if !app.ready_to_connect(ctx.input(|i| i.time)) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        return;
+    }
     app.remote_ui.auto_tried = true;
+    // Pas de réseau : rien à chercher, on le dit tout de suite.
+    if !crate::ui::servers::profiles(app).is_empty() && !crate::discovery::has_network() {
+        app.toasts.push(Tone::Warning, app.lang.t("remote.no_network"), app.lang.t("remote.no_network_text"));
+        return;
+    }
     let keys: Vec<String> = crate::ui::servers::profiles(app).into_iter().map(|p| p.key).collect();
     connect_saved(app, ctx, &keys);
 }
@@ -498,6 +512,8 @@ pub fn splash(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let text = app.lang.tf("remote.connecting", &[("server", server)]);
+    let (busy, started, stop) = (app.remote_ui.task.is_some(), app.remote_ui.splash_at, app.lang.t("remote.stop"));
+    let mut cancel = false;
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("remote_splash")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         // Voile sur toute la fenêtre : rien n'est cliquable pendant l'ouverture.
@@ -507,9 +523,27 @@ pub fn splash(app: &mut App, ctx: &egui::Context) {
         rusty_ui::rusty_logo::ui::logo(&mut child, logo, 96.0);
         child.add_space(tk::SPACE_3);
         child.label(Text::Body.rich(text).color(tk::TEXT_SECONDARY));
+        // Rien après quelques secondes : on peut arrêter la recherche et travailler en local.
+        if busy && now - started > STOP_AFTER {
+            child.add_space(tk::SPACE_3);
+            if ui_kit::button(&mut child, &stop, ButtonKind::Secondary).clicked() {
+                cancel = true;
+            }
+        }
     });
+    if cancel {
+        // Le fil en cours se termine seul ; son résultat n'est plus attendu.
+        app.remote_ui.task = None;
+        app.remote_ui.auto_running = false;
+        app.remote_ui.connecting = None;
+        app.remote_ui.splash = None;
+        app.toasts.push(Tone::Info, app.lang.t("remote.stopped"), String::new());
+    }
     ctx.request_repaint();
 }
+
+/// Délai avant de proposer « Arrêter » pendant une connexion (secondes).
+const STOP_AFTER: f64 = 3.0;
 
 /// Déconnexion demandée (voyant de la barre d'outils, changement de profil) : l'explorateur
 /// repasse sur ce poste.
@@ -644,6 +678,10 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
             if app.remote_ui.busy() {
                 ui.spinner();
             } else if ui_kit::button(ui, &lang.t("remote.connect"), ButtonKind::Primary).clicked() && !app.remote_ui.address.trim().is_empty() {
+                if !crate::discovery::has_network() {
+                    app.remote_ui.error = Some(lang.t("remote.no_network_text"));
+                    return;
+                }
                 let base = remote::normalize(&app.remote_ui.address);
                 app.remote_ui.address = base.clone();
                 app.remote_ui.run(ui.ctx(), move || {

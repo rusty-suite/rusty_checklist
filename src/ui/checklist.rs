@@ -29,6 +29,15 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
     enforce_mode(app);
     panes::workspace(ctx, |ui| {
         panes::top_strip(ui, "rcl_tabs", tk::TABS_ROW, tk::BG_PANEL, |ui| tabs(app, ui));
+        // Un onglet vient d'être fermé dans la bande des onglets (le dernier, ou celui de
+        // droite) : la suite de l'image ne doit jamais viser un onglet qui n'existe plus
+        // (plantage « index out of bounds » des versions 0.19 à 0.21). Sans onglet, la page
+        // « Aucune checklist ouverte » s'affiche à l'image suivante.
+        if app.docs.is_empty() {
+            ui.ctx().request_repaint();
+            return;
+        }
+        app.active = app.active.min(app.docs.len() - 1);
         doc_banner(app, ui);
         panes::top_strip(ui, "rcl_tools", tk::TOOLS_ROW, tk::BG_WINDOW, |ui| tools(app, ui));
         if app.mode == DocMode::Text {
