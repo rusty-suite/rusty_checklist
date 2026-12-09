@@ -84,12 +84,16 @@ pub fn lay(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32,
             let color = if matches!(state, State::Done | State::Cancel) && it.kind != ItemKind::Field { tk::INK_MUTED } else { tk::INK };
             let style = if it.kind == ItemKind::Field { Text::BodyStrong } else { Text::Body };
             let label = galley(&it.label, style, m::BODY, color, label_w);
-            let note = (!it.note.is_empty()).then(|| galley(&it.note, Text::Body, m::SMALL, tk::INK_MUTED, note_w));
+            let note = (!it.note.is_empty()).then(|| galley(&super::field_input::shown(it), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
             let h = px_to_pt(label.size().y).max(note.as_ref().map_or(0.0, |n| px_to_pt(n.size().y))).max(m::BOX + 2.0);
             Laid { line, height: h + m::SPACE_AFTER, keep_with_next: false, kind: Shape::Item { item: it.clone(), label, note, indent } }
         }
         LineKind::Text | LineKind::TableRow | LineKind::Code => {
             if matches!(kind, LineKind::TableRow) && raw.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+                return None;
+            }
+            // Commentaire seul (réglage du document…) : invisible, comme en Markdown.
+            if matches!(kind, LineKind::Text) && crate::markdown::is_comment_line(raw) {
                 return None;
             }
             let (style, size) = if matches!(kind, LineKind::Text) { (Text::Body, m::BODY) } else { (Text::MonoSmall, m::SMALL) };
@@ -110,9 +114,15 @@ pub fn measure(ctx: &egui::Context, doc: &Document, setup: &layout::PageSetup, p
     let blocks: Vec<Block> = lines
         .iter()
         .filter_map(|&i| lay(ctx, &doc.lines[i].kind, &doc.lines[i].raw, i, cw, 1.0))
-        .map(|l| Block { line: l.line, height: l.height, keep_with_next: l.keep_with_next })
+        .map(|l| {
+            let level = match &doc.lines[l.line].kind {
+                LineKind::Heading { level, .. } => Some(*level),
+                _ => None,
+            };
+            Block { line: l.line, height: l.height, keep_with_next: l.keep_with_next, level }
+        })
         .collect();
-    let pages = if paged { layout::paginate(&blocks, ch) } else { vec![(0..blocks.len()).collect()] };
+    let pages = if paged { layout::paginate(&blocks, ch, doc.keeps_sections()) } else { vec![(0..blocks.len()).collect()] };
     (blocks, pages)
 }
 
@@ -145,6 +155,15 @@ pub struct PageOpts<'a> {
     pub scroll_to_page: Option<usize>,
     /// Identifiant de la vue (un défilement par document et par usage).
     pub id: egui::Id,
+    /// Le verrou d'un mot de passe peut être écrit (liste de ce poste, pas d'un serveur).
+    pub can_lock: bool,
+}
+
+/// Interaction permise en dessinant une ligne : aucune (aperçu, miniature) ou remplir.
+#[derive(Clone, Copy, PartialEq)]
+enum Interact {
+    No,
+    Fill { can_lock: bool },
 }
 
 /// Ce qui s'est passé dans la vue.
@@ -203,7 +222,7 @@ pub fn view(ui: &mut egui::Ui, doc: &mut Document, selected: Option<usize>, opts
         if let Some(b) = blocks.iter_mut().find(|b| Some(b.line) == selected) {
             b.height += INSERT_ROOM;
             if paged {
-                pages = layout::paginate(&blocks, opts.setup.content_pt().1);
+                pages = layout::paginate(&blocks, opts.setup.content_pt().1, doc.keeps_sections());
             }
         }
     }
@@ -339,7 +358,8 @@ fn block(ui: &mut egui::Ui, doc: &mut Document, laid: &Laid, rect: Rect, selecte
     }
     let editing_here = opts.mode == PageMode::Edit && is_selected && editor::view(doc, line).is_some_and(|v| v.ty.has_text() && v.ty != LineType::Raw);
     if !editing_here {
-        if draw(ui, &p, rect.min, s, rect.width() / s, laid, lang, doc, opts.mode == PageMode::Fill) {
+        let interact = if opts.mode == PageMode::Fill { Interact::Fill { can_lock: opts.can_lock } } else { Interact::No };
+        if draw(ui, &p, rect.min, s, rect.width() / s, laid, lang, doc, interact) {
             out.edited = true;
         }
     } else if inline_edit(ui, doc, line, rect, s, lang, edit) {
@@ -381,7 +401,7 @@ fn inline_edit(ui: &mut egui::Ui, doc: &mut Document, line: usize, rect: Rect, s
         LineType::Subsection => m::HEADING_3,
         _ => m::BODY,
     };
-    let style = if matches!(v.ty, LineType::Title | LineType::Section | LineType::Subsection | LineType::Field) { Text::BodyStrong } else { Text::Body };
+    let style = if matches!(v.ty, LineType::Title | LineType::Section | LineType::Subsection) || v.ty.is_field() { Text::BodyStrong } else { Text::Body };
     let x = if matches!(v.ty, LineType::Task | LineType::Choice) { (m::BOX + m::BOX_GAP) * s } else { 0.0 };
     let mut text = match &edit.buffer {
         Some((l, b)) if *l == line => b.clone(),
@@ -419,7 +439,8 @@ fn inline_edit(ui: &mut egui::Ui, doc: &mut Document, line: usize, rect: Rect, s
 /// Dessine un bloc ; renvoie `true` si la checklist a été modifiée (case, note).
 /// `interactive` faux : miniature ou aperçu, rien n'est cliquable.
 #[allow(clippy::too_many_arguments)]
-fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, laid: &Laid, lang: &crate::lang::Lang, doc: &mut Document, interactive: bool) -> bool {
+fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, laid: &Laid, lang: &crate::lang::Lang, doc: &mut Document, interact: Interact) -> bool {
+    let interactive = interact != Interact::No;
     match &laid.kind {
         Shape::Heading { galley, space_before } => {
             painter.galley(top + Vec2::new(0.0, space_before * s), galley.clone(), tk::INK);
@@ -480,7 +501,24 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             let note_w = if item.kind == ItemKind::Field { after_box * 0.6 - m::BOX_GAP } else { after_box * m::NOTE_SHARE };
             let note_x = top.x + (w - note_w) * s;
             let note_h = note.as_ref().map_or(m::BODY * 1.3, |n| n.size().y / s).max(m::BODY * 1.3);
-            let note_rect = Rect::from_min_size(Pos2::new(note_x, top.y), Vec2::new(note_w * s, note_h * s));
+            let mut note_rect = Rect::from_min_size(Pos2::new(note_x, top.y), Vec2::new(note_w * s, note_h * s));
+            // Date, mot de passe : boutons au bout de la colonne de la valeur.
+            let input = super::field_input::input_of(item);
+            if let Interact::Fill { can_lock } = interact {
+                if input != crate::model::FieldInput::Text {
+                    // Boutons à la hauteur d'une ligne de la feuille.
+                    let size = (m::BODY * 1.15 * s).max(12.0);
+                    let tools_w = super::field_input::width(input, size, can_lock);
+                    note_rect.max.x -= tools_w;
+                    let tools_rect = Rect::from_min_size(Pos2::new(note_rect.right() + 2.0, top.y), Vec2::new(tools_w, size));
+                    let t = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tools_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        super::field_input::tools(ui, lang, ("page_tools", line), item, size, can_lock)
+                    }).inner;
+                    if super::field_input::apply(doc, line, t) {
+                        changed = true;
+                    }
+                }
+            }
             if !interactive {
                 match note {
                     Some(g) => painter.galley(note_rect.min, g.clone(), tk::ACCENT_TEAL.gamma_multiply(0.9)),
@@ -495,7 +533,9 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             let mut text = item.note.clone();
             let id = ui.id().with(("page_note", line));
             let editing = ui.memory(|mem| mem.has_focus(id));
-            if editing || item.note.is_empty() {
+            // Mot de passe verrouillé : affiché masqué, jamais en saisie.
+            let locked = super::field_input::locked(item);
+            if (editing || item.note.is_empty()) && !locked {
                 // Champ discret sur la page (pointillé quand il est vide, comme à remplir à la main).
                 let hint = if item.kind == ItemKind::Field { lang.t("list.field_hint") } else { lang.t("list.note_hint") };
                 let edit = egui::TextEdit::singleline(&mut text)
@@ -514,11 +554,11 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             } else if let Some(g) = note {
                 painter.galley(note_rect.min, g.clone(), tk::INK_MUTED);
                 // Clic sur une note écrite : elle passe en modification.
-                if ui.interact(note_rect, id.with("click"), egui::Sense::click()).clicked() {
+                if !locked && ui.interact(note_rect, id.with("click"), egui::Sense::click()).clicked() {
                     ui.memory_mut(|mem| mem.request_focus(id));
                 }
             }
-            if text != item.note {
+            if text != item.note && !changed {
                 doc.edit_item(line, |x| x.note = text);
                 changed = true;
             }
@@ -545,7 +585,7 @@ pub fn thumbnail(ui: &mut egui::Ui, doc: &Document, setup: &layout::PageSetup, p
     for &b in blocks_of_page {
         let line = blocks[b].line;
         if let Some(laid) = lay(ui.ctx(), &doc.lines[line].kind, &doc.lines[line].raw, line, cw, s) {
-            draw(ui, &painter, origin + Vec2::new(0.0, y * s), s, cw, &laid, lang, &mut copy, false);
+            draw(ui, &painter, origin + Vec2::new(0.0, y * s), s, cw, &laid, lang, &mut copy, Interact::No);
         }
         y += blocks[b].height;
     }

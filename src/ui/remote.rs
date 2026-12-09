@@ -659,6 +659,7 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
     let lang = app.lang.clone();
     let Some(conn) = app.remote_ui.conn.clone() else { return };
     keep_fresh(app, ui.ctx());
+    let mut open_web = false;
     ui_kit::card(ui, |ui| {
         // Texte sur sa propre ligne (qui passe à la ligne), boutons sur la suivante : le nom du
         // serveur, le compte et les textes plus longs de certaines langues (allemand…) ne
@@ -677,8 +678,9 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
                 app.remote_ui.reload(ui.ctx());
             }
             // Le même serveur dans le navigateur (gestion des partages, modèles…).
+            // Déjà connecté dans le navigateur (ticket à usage unique).
             if ui_kit::button(ui, &lang.t("remote.open_site"), ButtonKind::Secondary).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(&conn.base));
+                open_web = true;
             }
             if app.settings.saved_logins.contains_key(&remote::host_key(&conn.base)) && ui_kit::button(ui, &lang.t("remote.forget"), ButtonKind::Quiet).clicked() {
                 forget(app, &conn.base);
@@ -689,6 +691,9 @@ fn connected(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
+    if open_web {
+        app.open_web("/");
+    }
     if app.remote_ui.conn.is_none() {
         return;
     }

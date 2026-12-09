@@ -68,6 +68,8 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
         return;
     };
     let mut changed = false;
+    // Verrou d'un mot de passe : écrit dans le fichier, donc seulement pour une liste de ce poste.
+    let remote_free = app.docs[i].remote.is_none();
     inset(ui, |ui| {
         ui.add(egui::Label::new(super::inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY)).wrap());
         let doc = &mut app.docs[i].doc;
@@ -88,7 +90,25 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
         }
         ui.label(Text::Label.rich(lang.t(if it.kind == ItemKind::Field { "panel.value" } else { "panel.note" })).color(tk::TEXT_SECONDARY));
         let mut note = it.note.clone();
-        let r = ui.add(egui::TextEdit::multiline(&mut note).id(egui::Id::new("rcl_panel_note")).desired_rows(3).desired_width(f32::INFINITY).char_limit(2000).hint_text(lang.t("list.note_hint")));
+        let input = super::field_input::input_of(&it);
+        let r = if input == crate::model::FieldInput::Text {
+            ui.add(egui::TextEdit::multiline(&mut note).id(egui::Id::new("rcl_panel_note")).desired_rows(3).desired_width(f32::INFINITY).char_limit(2000).hint_text(lang.t("list.note_hint")))
+        } else {
+            // Date ou mot de passe : une ligne, boutons à droite (mot de passe masqué hors saisie).
+            let can_lock = remote_free;
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - super::field_input::width(input, tk::ICON_BUTTON, can_lock) - tk::SPACE_2;
+                let id = egui::Id::new("rcl_panel_note");
+                let masked = matches!(input, crate::model::FieldInput::Password { .. }) && !ui.memory(|m| m.has_focus(id));
+                let r = ui.add_enabled(!super::field_input::locked(&it), egui::TextEdit::singleline(&mut note).id(id).password(masked).desired_width(w).char_limit(200));
+                let t = super::field_input::tools(ui, &lang, ("rcl_panel_tools", line), &it, tk::ICON_BUTTON, can_lock);
+                if super::field_input::apply(doc, line, t) {
+                    changed = true;
+                }
+                r
+            })
+            .inner
+        };
         if r.changed() {
             // Une note reste sur une ligne (le format la garde en fin de ligne).
             let clean = note.replace(['\r', '\n'], " ");
@@ -110,11 +130,13 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
 // ── Éditer ──────────────────────────────────────────────────────────────────
 
 /// Types proposés dans la palette d'insertion : (type, icône, clé du libellé).
-const INSERT: [(LineType, &str, &str); 6] = [
+const INSERT: [(LineType, &str, &str); 8] = [
     (LineType::Section, ph::LIST, "insert.section"),
     (LineType::Task, ph::CHECK_SQUARE, "insert.task"),
     (LineType::Choice, ph::RADIO_BUTTON, "insert.choice"),
     (LineType::Field, ph::TEXTBOX, "insert.field"),
+    (LineType::Date, ph::CALENDAR_BLANK, "insert.date"),
+    (LineType::Password, ph::PASSWORD, "insert.password"),
     (LineType::Text, ph::PARAGRAPH, "insert.text"),
     (LineType::Rule, ph::MINUS, "insert.rule"),
 ];

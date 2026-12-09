@@ -48,11 +48,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                     match it.kind {
                         ItemKind::Field => {
                             ui.label(inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY));
+                            // Date, mot de passe : boutons à droite ; mot de passe masqué hors saisie.
+                            let can_lock = open.remote.is_none();
+                            let tools_w = super::field_input::width(it.input, tk::ICON_BUTTON, can_lock);
                             let mut note = it.note.clone();
-                            if note_field(ui, &mut note, ui.available_width().max(160.0), &lang.t("list.field_hint")) {
+                            let width = (ui.available_width() - tools_w).max(160.0);
+                            let id = ui.id().with(("screen_note", i));
+                            let masked = matches!(it.input, crate::model::FieldInput::Password { .. }) && !ui.memory(|m| m.has_focus(id));
+                            let edit = egui::TextEdit::singleline(&mut note).id(id).password(masked).desired_width(width).hint_text(Text::Caption.rich(lang.t("list.field_hint")).color(tk::TEXT_MUTED)).char_limit(2000);
+                            if ui.add_enabled(!super::field_input::locked(it), edit).changed() {
                                 open.doc.edit_item(i, |x| x.note = note);
                                 edited = true;
                             }
+                            let t = super::field_input::tools(ui, &lang, ("screen_tools", i), it, tk::ICON_BUTTON, can_lock);
+                            edited |= super::field_input::apply(&mut open.doc, i, t);
                         }
                         kind => {
                             let round = matches!(kind, ItemKind::Choice(_));
@@ -86,7 +95,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                     }
                 });
             }
-            LineKind::Text if filter.is_none() => {
+            LineKind::Text if filter.is_none() && !crate::markdown::is_comment_line(&line.raw) => {
                 ui.add(egui::Label::new(inline(line.raw.trim(), Text::Body, tk::TEXT_SECONDARY)).wrap());
             }
             LineKind::TableRow if filter.is_none() => {

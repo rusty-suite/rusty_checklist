@@ -166,6 +166,8 @@ pub enum Job {
     OpenRemote(Result<crate::protocol::ListData, crate::remote::RemoteError>, bool),
     /// Modèle du serveur enregistré (onglet, texte envoyé).
     TemplateSaved(u64, Result<String, crate::remote::RemoteError>),
+    /// Adresse de la vue web, déjà connectée (ticket), à ouvrir dans le navigateur.
+    OpenWeb(String),
 }
 
 /// Question en attente.
@@ -215,6 +217,8 @@ pub struct App {
     pub import: Option<crate::ui::import::ImportWizard>,
     /// Fenêtre « Ouvrir un modèle ».
     pub template_open: Option<crate::ui::template_open::TemplateOpen>,
+    /// Fenêtre « Dupliquer la liste » (onglet ou clic droit dans Fichiers).
+    pub duplicate: Option<crate::ui::duplicate::Duplicate>,
     /// Section « Fichiers » (explorateur).
     pub files: crate::ui::files::FilesUi,
     /// Disponibilité des serveurs mémorisés (voyant de connexion, changement de profil).
@@ -309,6 +313,7 @@ impl App {
             save: Default::default(),
             import: None,
             template_open: None,
+            duplicate: None,
             files: Default::default(),
             servers: Default::default(),
             ctx: cc.egui_ctx.clone(),
@@ -632,7 +637,8 @@ impl App {
         }
     }
 
-    /// Ferme l'onglet `i` (enregistré d'abord s'il a des modifications).
+    /// Ferme l'onglet `i` (enregistré d'abord s'il a des modifications). Ne ferme jamais la
+    /// fenêtre : sans onglet, la section affiche « Aucune checklist ouverte ».
     pub fn close(&mut self, i: usize) {
         if self.docs.get(i).is_some_and(|d| d.is_dirty()) {
             self.save(i, false);
@@ -739,7 +745,7 @@ impl App {
     pub fn insert_line_like(&mut self, after: usize) {
         use crate::editor::LineType;
         let ty = match self.current().and_then(|d| crate::editor::view(&d.doc, after)).map(|v| v.ty) {
-            Some(t @ (LineType::Task | LineType::Choice | LineType::Field)) => t,
+            Some(t) if t.is_field() || matches!(t, LineType::Task | LineType::Choice) => t,
             _ => LineType::Task,
         };
         self.insert_line(ty, Some(after));
@@ -775,16 +781,11 @@ impl App {
                 self.remote_ui.results = None;
                 self.remote_ui.navigate(&ctx, r.path.clone());
             }
-            _ if e.nature.is_template() => {
-                if self.settings.use_on_double_click {
-                    self.use_entry(e);
-                } else {
-                    self.ask_template(e);
-                }
-            }
+            // « Ne plus demander » : seulement le nom de la copie.
+            _ if e.nature.is_template() => self.ask_template(e, self.settings.use_on_double_click),
             Target::LocalFile(p) => self.open(p),
             Target::Remote(r) => self.remote_ui.open(&ctx, r.path.clone()),
-            Target::Example(_) => self.ask_template(e),
+            Target::Example(_) => self.ask_template(e, false),
         }
     }
 
@@ -798,27 +799,29 @@ impl App {
         })
     }
 
-    /// Fenêtre « Ouvrir un modèle ».
-    fn ask_template(&mut self, e: &crate::explorer::Entry) {
+    /// Fenêtre « Ouvrir un modèle » (`name_only` : seulement le nom de la copie).
+    fn ask_template(&mut self, e: &crate::explorer::Entry, name_only: bool) {
         let Some(src) = Self::template_source(e) else { return };
         let refused = crate::ui::files::edit_refusal(self, e);
         let dest = match &src {
             TemplateSource::Local(p) => p.parent().map(Path::to_path_buf),
             _ => Some(crate::ui::save::default_dir(self)),
         };
-        self.template_open = Some(crate::ui::template_open::TemplateOpen::new(src, &e.name, refused, dest));
+        let name = self.copy_name(&e.name, &src, dest.as_deref());
+        self.template_open = Some(crate::ui::template_open::TemplateOpen::new(src, name, refused, dest, name_only));
     }
 
-    /// « Utiliser ce modèle » (aperçu) : copie au nom proposé, sans question.
-    pub fn use_entry(&mut self, e: &crate::explorer::Entry) {
-        let Some(src) = Self::template_source(e) else { return };
+    /// Nom proposé pour une copie de modèle : « Modèle – date », libre (voir `free_name` ;
+    /// le dossier compte seulement pour une copie locale).
+    fn copy_name(&self, title: &str, src: &TemplateSource, dest: Option<&Path>) -> String {
         let date = chrono::Local::now().format("%d.%m.%Y").to_string();
-        let dest = match &src {
-            TemplateSource::Local(p) => p.parent().map(Path::to_path_buf),
-            _ => Some(crate::ui::save::default_dir(self)),
-        };
-        let ctx = self.ctx.clone();
-        self.use_template(&ctx, src, format!("{} – {date}", e.name), dest);
+        let local = matches!(src, TemplateSource::Local(_)) || (matches!(src, TemplateSource::Example(_)) && !self.files.server);
+        self.free_name(&format!("{title} – {date}"), dest.filter(|_| local))
+    }
+
+    /// « Utiliser ce modèle » (aperçu) : demande seulement le nom de la copie.
+    pub fn use_entry(&mut self, e: &crate::explorer::Entry) {
+        self.ask_template(e, true);
     }
 
     /// « Éditer le modèle » (aperçu).
@@ -855,7 +858,7 @@ impl App {
                         }
                         conn.list(&copy)
                     }),
-                    (_, Some(text)) => conn.create_list("~", &name, &text).and_then(|p| conn.list(&p)),
+                    (_, Some(text)) => conn.create_list("~", &name, &crate::editor::copy_of(&text, &name, false)).and_then(|p| conn.list(&p)),
                     _ => Err(crate::remote::RemoteError::NotFound),
                 };
                 let _ = tx.send(Job::OpenRemote(result, false));
@@ -874,11 +877,11 @@ impl App {
             self.toasts.push(Tone::Error, lang.t("templates.failed"), String::new());
             return;
         };
-        let mut doc = crate::markdown::parse(&text);
-        doc.reset();
+        // Cases à vide, titre = nom choisi (deux copies du même modèle ont chacune leur nom).
+        let text = crate::editor::copy_of(&text, &name, false);
         let dir = dest.unwrap_or_else(|| crate::ui::save::default_dir(self));
         let file = crate::explorer::free_path(&dir, &name);
-        match crate::document::write_atomic(&file, &crate::markdown::write(&doc)) {
+        match crate::document::write_atomic(&file, &text) {
             Ok(()) => {
                 self.settings.last_local_dir = Some(dir);
                 self.open(&file);
@@ -913,16 +916,114 @@ impl App {
         }
     }
 
-    /// « Utiliser plutôt » (bandeau du modèle en édition) : copie du modèle ouvert.
-    pub fn use_open_template(&mut self, ctx: &egui::Context) {
+    /// « Utiliser plutôt » (bandeau du modèle en édition) : copie du modèle ouvert, au nom
+    /// demandé.
+    pub fn use_open_template(&mut self) {
         let Some(d) = self.current() else { return };
-        let name = format!("{} – {}", d.name(), chrono::Local::now().format("%d.%m.%Y"));
         let src = match &d.remote {
             Some(r) => TemplateSource::Server { path: r.path.clone() },
             None => TemplateSource::Local(d.path.clone()),
         };
         let dest = d.path.parent().map(Path::to_path_buf);
-        self.use_template(ctx, src, name, dest);
+        let name = self.copy_name(&d.name(), &src, dest.as_deref());
+        self.template_open = Some(crate::ui::template_open::TemplateOpen::new(src, name, None, dest, true));
+    }
+
+    // ── Dupliquer une liste ────────────────────────────────────────────────────
+
+    /// Nom libre pour une nouvelle liste : `base` s'il est libre, sinon « base (2) »,
+    /// « base (3) »… Libre : aucun onglet ouvert de ce nom et, en local (`dir`), aucun
+    /// fichier de ce nom dans le dossier.
+    pub fn free_name(&self, base: &str, dir: Option<&Path>) -> String {
+        let taken = |name: &str| {
+            self.docs.iter().any(|d| d.name() == name) || dir.is_some_and(|d| d.join(crate::explorer::safe_file_name(name)).exists())
+        };
+        let mut name = base.to_string();
+        let mut n = 2;
+        while taken(&name) && n < 1000 {
+            name = format!("{base} ({n})");
+            n += 1;
+        }
+        name
+    }
+
+    /// Crée une nouvelle liste copiée de `src`, nommée `name`, et l'ouvre dans un onglet.
+    /// Local : à côté de l'original ; brouillon : nouveau brouillon ; serveur : « Mes listes ».
+    pub fn duplicate(&mut self, ctx: &egui::Context, src: crate::ui::duplicate::DupSource, name: String, keep_answers: bool) {
+        use crate::ui::duplicate::DupSource;
+        let lang = self.lang.clone();
+        // Liste du serveur pas encore lue : lecture, copie et création en arrière-plan.
+        if let DupSource::Remote(path) = &src {
+            let Some(conn) = self.remote_ui.conn.clone() else { return };
+            let (tx, rx) = mpsc::channel();
+            let (path, ctx2) = (path.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let result = conn.list(&path).and_then(|data| {
+                    let text = crate::editor::copy_of(&data.text, &name, keep_answers);
+                    conn.create_list("~", &name, &text)
+                }).and_then(|p| conn.list(&p));
+                let _ = tx.send(Job::OpenRemote(result, false));
+                ctx2.request_repaint();
+            });
+            self.jobs.push(rx);
+            return;
+        }
+        // Onglet : son contenu actuel ; fichier local : relu sur le disque.
+        let (text, dir, conn, draft) = match &src {
+            DupSource::Tab(id) => {
+                let Some(d) = self.docs.iter().find(|d| d.id == *id) else { return };
+                (Some(crate::markdown::write(&d.doc)), d.path.parent().map(Path::to_path_buf), d.remote.as_ref().map(|r| r.conn.clone()), d.draft)
+            }
+            DupSource::Local(p) => (std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned()), p.parent().map(Path::to_path_buf), None, false),
+            DupSource::Remote(_) => unreachable!("traité plus haut"),
+        };
+        let Some(text) = text else {
+            self.toasts.push(Tone::Error, lang.t("dup.failed"), String::new());
+            return;
+        };
+        let text = crate::editor::copy_of(&text, &name, keep_answers);
+        if let Some(conn) = conn {
+            let (tx, rx) = mpsc::channel();
+            let ctx2 = ctx.clone();
+            std::thread::spawn(move || {
+                let result = conn.create_list("~", &name, &text).and_then(|p| conn.list(&p));
+                let _ = tx.send(Job::OpenRemote(result, false));
+                ctx2.request_repaint();
+            });
+            self.jobs.push(rx);
+            return;
+        }
+        if draft {
+            if self.create_draft(&name, &text) {
+                self.set_mode(DocMode::Fill);
+            }
+            return;
+        }
+        let dir = dir.unwrap_or_else(|| crate::ui::save::default_dir(self));
+        let file = crate::explorer::free_path(&dir, &name);
+        match crate::document::write_atomic(&file, &text) {
+            Ok(()) => {
+                self.open(&file);
+                self.files.refresh_local();
+                self.toasts.push(Tone::Success, lang.t("dup.created"), file.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, lang.t("dup.failed"), e.to_string());
+            }
+        }
+    }
+
+    /// Ouvre la page `next` du serveur connecté dans le navigateur, sans redemander le mot
+    /// de passe (ticket demandé en arrière-plan).
+    pub fn open_web(&mut self, next: &str) {
+        let Some(conn) = self.remote_ui.conn.clone() else { return };
+        let (tx, rx) = mpsc::channel();
+        let (next, ctx) = (next.to_string(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Job::OpenWeb(conn.web_url(&next)));
+            ctx.request_repaint();
+        });
+        self.jobs.push(rx);
     }
 
     /// « Envoyer au serveur… » : fenêtre Enregistrer côté serveur pour un fichier local.
@@ -955,6 +1056,7 @@ impl App {
                         self.remote_ui.reload(ctx);
                     }
                 }
+                Job::OpenWeb(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Job::OpenRemote(Err(e), _) => {
                     self.toasts.push(Tone::Error, lang.t("open.failed"), crate::ui::remote::error_text(&lang, &e));
                 }
@@ -1409,6 +1511,7 @@ impl eframe::App for App {
         crate::ui::save::show(self, ctx);
         crate::ui::import::show(self, ctx);
         crate::ui::template_open::show(self, ctx);
+        crate::ui::duplicate::show(self, ctx);
         crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);

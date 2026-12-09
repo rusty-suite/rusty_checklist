@@ -98,8 +98,24 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
         .collect();
     let mut detach = None;
     let mut close = None;
+    let mut duplicate = None;
+    let mut open_web = None;
     let texts = pe::TabTexts { close: &lang.t("toolbar.close"), add: &lang.t("tabs.add") };
     let ev = pe::doc_tabs(ui, &list, app.active, &texts, |ui, i| {
+        // Même liste pour un autre client : nouvelle liste au nom à choisir.
+        if ui.button(lang.t("dup.menu_tab")).clicked() {
+            duplicate = Some(i);
+            ui.close_menu();
+        }
+        // Liste d'un serveur : sa page web, déjà connecté.
+        if let Some(path) = app.docs.get(i).and_then(|d| d.remote.as_ref()).map(|r| r.path.clone()) {
+            if ui.button(lang.t("tabs.open_web")).clicked() {
+                // Même forme d'adresse que le site : chaque segment encodé, « / » et « ~ » gardés.
+                let href = path.split('/').map(|s| if s == "~" { "~".to_string() } else { crate::remote::enc(s) }).collect::<Vec<_>>().join("/");
+                open_web = Some(format!("/l/{href}"));
+                ui.close_menu();
+            }
+        }
         if app.docs.get(i).is_some_and(|d| d.remote.is_none() && !d.draft) && ui.button(lang.t("window.detach")).clicked() {
             detach = Some(i);
             ui.close_menu();
@@ -117,6 +133,12 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(i) = detach {
         app.detach(i);
+    }
+    if let Some(i) = duplicate {
+        super::duplicate::start_tab(app, i);
+    }
+    if let Some(page) = open_web {
+        app.open_web(&page);
     }
     // + : nouvelle liste, ouvrir, ou partir d'un modèle (section Fichiers, modèles d'exemple).
     if let Some(plus) = ev.add {
@@ -177,7 +199,7 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
     });
     match clicked {
         Some(0) => app.user_save(ui.ctx(), app.active),
-        Some(1) => app.use_open_template(ui.ctx()),
+        Some(1) => app.use_open_template(),
         _ => {}
     }
 }
@@ -241,6 +263,18 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
         app.settings.page.paper = choices[pi].0;
         app.settings.page.landscape = choices[pi].1;
         app.save_settings();
+    }
+    // Réglage du document (écrit en tête du fichier) : sections entières sur une page.
+    // Changer le fichier : seulement pour une liste de ce poste (une liste d'un serveur ne
+    // reçoit que des cases et des valeurs).
+    if app.current().is_some_and(|d| d.remote.is_none()) {
+        let i = app.active;
+        let on = app.docs[i].doc.keeps_sections();
+        if pe::toggle_icon(ui, on, ph::ROWS, &lang.t("tools.keep_sections")).clicked() {
+            crate::editor::set_keep_sections(&mut app.docs[i].doc, !on);
+            let now = ui.input(|inp| inp.time);
+            app.docs[i].touch(now);
+        }
     }
     // Recherche à droite : surligne les lignes trouvées, Entrée va à la suivante.
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -370,6 +404,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, now: f64) {
         scroll_to_line: app.scroll_to_line.take(),
         scroll_to_page: app.scroll_to_page.take(),
         id: egui::Id::new(("rcl_pages", app.docs[app.active].id)),
+        can_lock: app.docs[app.active].remote.is_none(),
     };
     let i = app.active;
     let selected = app.docs[i].selected;

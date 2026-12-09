@@ -2,6 +2,10 @@
 //! ce qu'on veut en faire. **Utiliser** (choisi par défaut) crée une copie, l'original ne
 //! change pas ; **Éditer le modèle** modifie l'original, seulement avec le droit, et
 //! jamais par défaut.
+//!
+//! Le nom de la copie est toujours proposé (modèle + date, libre : « (2) » si une liste de ce
+//! nom existe ou est ouverte) et sélectionné : on peut utiliser plusieurs fois le même modèle,
+//! une liste par client. Avec « Ne plus demander », seule la question du nom reste.
 
 use crate::app::{App, TemplateSource};
 use rusty_ui::icons::phosphor as ph;
@@ -17,12 +21,16 @@ pub struct TemplateOpen {
     dest: Option<PathBuf>,
     /// Pourquoi « Éditer » n'est pas possible.
     edit_refused: Option<String>,
+    /// Seulement le nom de la copie (« Ne plus demander », bouton « Utiliser ce modèle »).
+    name_only: bool,
+    /// Première image : le nom reçoit le focus, entièrement sélectionné.
+    focus: bool,
 }
 
 impl TemplateOpen {
-    pub fn new(source: TemplateSource, title: &str, edit_refused: Option<String>, dest: Option<PathBuf>) -> Self {
-        let date = chrono::Local::now().format("%d.%m.%Y").to_string();
-        Self { source, choice: 0, name: format!("{title} – {date}"), dest, edit_refused }
+    /// `name` : nom proposé pour la copie (voir `App::copy_name`).
+    pub fn new(source: TemplateSource, name: String, edit_refused: Option<String>, dest: Option<PathBuf>, name_only: bool) -> Self {
+        Self { source, choice: 0, name, dest, edit_refused, name_only, focus: true }
     }
 }
 
@@ -30,6 +38,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut t) = app.template_open.take() else { return };
     let lang = app.lang.clone();
     let mut open = true;
+    let mut enter = false;
     let mut go = false;
     let mut cancel = false;
     // Pied de la fenêtre : valeurs de l'image en cours (le corps modifie la vignette et le nom).
@@ -43,15 +52,27 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         &mut open,
         |ui| {
             ui.set_width(520.0);
-            ui.label(Text::Body.rich(lang.t("tpl_open.question")).color(tk::TEXT_SECONDARY));
-            ui.add_space(tk::SPACE_2);
-            let (use_l, edit_l, use_c, edit_c) = (lang.t("tpl_open.use"), lang.t("tpl_open.edit"), lang.t("tpl_open.use_help"), lang.t("tpl_open.edit_help"));
-            let tiles = [ui_kit::Tile { icon: ph::COPY, label: &use_l, caption: Some(&use_c) }, ui_kit::Tile { icon: ph::PENCIL_SIMPLE, label: &edit_l, caption: Some(&edit_c) }];
-            ui_kit::choice_tiles_with(ui, &mut t.choice, &tiles, &[None, t.edit_refused.as_deref()]);
+            if t.name_only {
+                ui.add(egui::Label::new(Text::Body.rich(lang.t("tpl_open.name_question")).color(tk::TEXT_SECONDARY)).wrap());
+            } else {
+                ui.label(Text::Body.rich(lang.t("tpl_open.question")).color(tk::TEXT_SECONDARY));
+                ui.add_space(tk::SPACE_2);
+                let (use_l, edit_l, use_c, edit_c) = (lang.t("tpl_open.use"), lang.t("tpl_open.edit"), lang.t("tpl_open.use_help"), lang.t("tpl_open.edit_help"));
+                let tiles = [ui_kit::Tile { icon: ph::COPY, label: &use_l, caption: Some(&use_c) }, ui_kit::Tile { icon: ph::PENCIL_SIMPLE, label: &edit_l, caption: Some(&edit_c) }];
+                ui_kit::choice_tiles_with(ui, &mut t.choice, &tiles, &[None, t.edit_refused.as_deref()]);
+            }
             ui.add_space(tk::SPACE_2);
             if t.choice == 0 {
                 ui_kit::setting_row(ui, &lang.t("tpl_open.copy_name"), None, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut t.name).desired_width(290.0).char_limit(120));
+                    let out = egui::TextEdit::singleline(&mut t.name).desired_width(290.0).char_limit(120).show(ui);
+                    if out.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !t.name.trim().is_empty() {
+                        enter = true;
+                    }
+                    if t.focus {
+                        t.focus = false;
+                        let name = t.name.clone();
+                        super::duplicate::focus_all(ui, out, &name);
+                    }
                 });
                 ui_kit::row_separator(ui);
                 let place = if server { lang.t("web.my_lists") } else { t.dest.as_ref().map(|d| d.display().to_string()).unwrap_or_default() };
@@ -92,6 +113,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
         },
     );
+    // Entrée dans le champ du nom vaut le bouton principal.
+    go |= enter;
     if cancel {
         return;
     }
