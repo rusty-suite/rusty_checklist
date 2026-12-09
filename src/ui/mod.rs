@@ -141,6 +141,7 @@ pub fn confirm(app: &mut App, ctx: &egui::Context) {
     let (title, text, primary, secondary) = match &c {
         Confirm::Conflict(_) => ("confirm.conflict_title", "confirm.conflict_text", "confirm.overwrite", Some("confirm.reload")),
         Confirm::Reset(_) => ("confirm.reset_title", "confirm.reset_text", "confirm.reset", None),
+        Confirm::LeaveStructure(_) => ("confirm.structure_title", "confirm.structure_text", "confirm.structure_save", Some("confirm.structure_discard")),
     };
     ui_kit::dialog(
         ctx,
@@ -152,7 +153,9 @@ pub fn confirm(app: &mut App, ctx: &egui::Context) {
             ui.label(Text::Body.rich(lang.t(text)).color(tk::TEXT_SECONDARY));
         },
         |ui| {
-            if ui_kit::button(ui, &lang.t(primary), ButtonKind::Destructive).clicked() {
+            // Enregistrer n'efface rien : bouton principal ; écraser ou remettre à vide : destructif.
+            let kind = if matches!(c, Confirm::LeaveStructure(_)) { ButtonKind::Primary } else { ButtonKind::Destructive };
+            if ui_kit::button(ui, &lang.t(primary), kind).clicked() {
                 choice = Some(0);
             }
             if let Some(s) = secondary {
@@ -179,6 +182,8 @@ pub fn confirm(app: &mut App, ctx: &egui::Context) {
                 d.dirty_since = Some(f64::MAX / 2.0);
             }
         }
+        (Confirm::LeaveStructure(i), 0) => app.leave_structure(i, true),
+        (Confirm::LeaveStructure(i), 1) => app.leave_structure(i, false),
         (Confirm::Reset(i), 0) => {
             let now = ctx.input(|inp| inp.time);
             if let Some(d) = app.docs.get_mut(i) {

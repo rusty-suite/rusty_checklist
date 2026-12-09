@@ -177,6 +177,9 @@ pub enum Confirm {
     Conflict(usize),
     /// Remettre toutes les cases à vide.
     Reset(usize),
+    /// Retour à « Remplir » sur sa liste du serveur avec des changements de structure pas
+    /// encore enregistrés : enregistrer ou abandonner.
+    LeaveStructure(usize),
 }
 
 pub struct App {
@@ -402,11 +405,15 @@ impl App {
         // liste : le texte entier part au serveur, qui refuse s'il a changé depuis.
         if link.editing_text() || (link.can_edit_structure && crate::remote::inputs_changed(&link.synced, &doc.doc)) {
             let (conn, path, base, text) = (link.conn.clone(), link.path.clone(), link.base.clone(), crate::markdown::write(&doc.doc));
+            // Sa propre liste (structure, verrou) : base relue au moment d'enregistrer (voir
+            // `Connection::save_own_structure`) ; un modèle garde la base lue à l'ouverture
+            // (d'autres peuvent le modifier en même temps : refus plutôt qu'écrasement).
+            let own = !link.editing_template && link.can_edit_structure;
             doc.dirty_since = None;
             let (tx, rx) = mpsc::channel();
             let ctx = self.ctx.clone();
             std::thread::spawn(move || {
-                let r = conn.save_template(&path, &base, &text).map(|_| text);
+                let r = if own { conn.save_own_structure(&path, &text) } else { conn.save_template(&path, &base, &text) }.map(|_| text);
                 let _ = tx.send(Job::TemplateSaved(id, r));
                 ctx.request_repaint();
             });
@@ -613,7 +620,7 @@ impl App {
         for i in 0..self.docs.len() {
             // Un modèle du serveur en édition s'enregistre seulement sur demande (Ctrl+S) :
             // chaque enregistrement le remplace pour toutes les futures copies.
-            let template = self.docs[i].remote.as_ref().is_some_and(|r| r.editing_text());
+            let template = self.docs[i].remote.as_ref().is_some_and(|r| r.editing_template);
             if self.docs[i].autosave_due(now) && !template {
                 self.save(i, false);
             }
@@ -721,6 +728,57 @@ impl App {
     }
 
     /// Change le mode de l'éditeur (la saisie en cours sur la feuille est abandonnée).
+    /// Curseur « Mode » : sur sa propre liste du serveur, Éditer / Texte ouvrent la
+    /// modification de la structure (enregistrée comme le reste : bouton, Ctrl+S,
+    /// automatiquement) ; revenir à Remplir avec des changements pas encore partis demande
+    /// d'enregistrer ou d'abandonner.
+    pub fn request_mode(&mut self, mode: DocMode) {
+        let i = self.active;
+        let structure = self.docs.get(i).and_then(|d| d.remote.as_ref()).is_some_and(|r| r.can_edit_structure);
+        if structure {
+            let dirty = self.docs.get(i).is_some_and(|d| d.is_dirty());
+            let editing = self.docs.get(i).and_then(|d| d.remote.as_ref()).is_some_and(|r| r.editing_structure);
+            if mode == DocMode::Fill && editing {
+                if dirty {
+                    self.confirm = Some(Confirm::LeaveStructure(i));
+                    return;
+                }
+                if let Some(link) = self.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+                    link.editing_structure = false;
+                }
+            } else if mode != DocMode::Fill && !editing {
+                // Changements de cases encore en route : ils partent d'abord, case par case.
+                if dirty {
+                    self.save(i, false);
+                }
+                if let Some(link) = self.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+                    link.editing_structure = true;
+                }
+            }
+        }
+        self.set_mode(mode);
+    }
+
+    /// Réponse à « Enregistrer ou abandonner » en quittant la structure (`save` : enregistrer).
+    pub fn leave_structure(&mut self, i: usize, save: bool) {
+        if save {
+            if let Some(link) = self.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+                link.finish_after_save = true;
+            }
+            self.save(i, false);
+            return;
+        }
+        if let Some(d) = self.docs.get_mut(i) {
+            if let Some(link) = d.remote.as_mut() {
+                link.editing_structure = false;
+                link.finish_after_save = false;
+                d.doc = link.synced.clone();
+            }
+            d.dirty_since = None;
+        }
+        self.set_mode(DocMode::Fill);
+    }
+
     pub fn set_mode(&mut self, mode: DocMode) {
         self.mode = mode;
         self.edit_state.clear();
@@ -1097,7 +1155,11 @@ impl App {
                             }
                             d.dirty_since = None;
                             self.last_saved = Some(chrono::Local::now().format("%H:%M").to_string());
-                            self.toasts.push(Tone::Success, lang.t(if structure { "save.structure_saved" } else { "save.template_saved" }), d.name());
+                            // Modèle : enregistré sur demande, on le confirme. Sa liste : enregistrée
+                            // seule au fil de la saisie ; l'heure dans la barre d'état suffit.
+                            if !structure {
+                                self.toasts.push(Tone::Success, lang.t("save.template_saved"), d.name());
+                            }
                             if finish && self.docs.get(self.active).is_some_and(|a| a.id == id) {
                                 self.set_mode(DocMode::Fill);
                             }

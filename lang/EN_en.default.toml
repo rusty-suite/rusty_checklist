@@ -126,7 +126,6 @@ filter = "Checklists (Markdown)"
 
 [save]
 structure_refused = "The server refuses this structure change. It needs Rusty Checklist Server 0.10.0 or newer (update the server), and a list from \"My lists\" that is not shared with anyone."
-structure_saved = "Structure saved"
 title = "Save"
 title_server = "Save on the server"
 name = "Name"
@@ -153,6 +152,10 @@ done = "Report exported"
 failed = "Export failed"
 
 [confirm]
+structure_title = "Structure changes"
+structure_text = "The structure changes to this list are not saved yet."
+structure_save = "Save"
+structure_discard = "Discard"
 conflict_title = "File changed elsewhere"
 conflict_text = "This checklist was changed by another program since it was opened. Overwrite it with your changes, or reload it and lose them?"
 overwrite = "Overwrite"
@@ -567,11 +570,7 @@ empty = "No notification."
 new = "New notification"
 
 [banner]
-structure_cancel = "Cancel"
-structure_cancel_help = "Cancel the structure changes: the list goes back to the server's version."
-structure_done = "Save and finish"
 structure_text = "Change the type of lines (text, date, password…), add or remove lines: values already entered stay. \"Save\" sends the new structure to the server (version 0.10 or newer)."
-edit_structure = "Change the structure"
 draft_title = "Draft."
 draft_text = "This list is not saved in its place yet: choose where to keep it."
 save_now = "Save…"
