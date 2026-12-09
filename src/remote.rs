@@ -32,6 +32,12 @@ pub struct RemoteLink {
     pub editing_template: bool,
     /// Texte du serveur à la lecture (base de l'enregistrement d'un modèle édité).
     pub base: String,
+    /// Sa propre liste, non partagée : sa structure peut changer (serveur 0.10 ou plus).
+    pub can_edit_structure: bool,
+    /// Structure de sa liste en modification : comme un modèle édité, le texte entier part
+    /// au serveur sur « Enregistrer » ; `finish_after_save` : revenir à « Remplir » ensuite.
+    pub editing_structure: bool,
+    pub finish_after_save: bool,
 }
 
 impl RemoteLink {
@@ -48,7 +54,16 @@ impl RemoteLink {
             can_edit_template: data.edit_template,
             editing_template: false,
             base: data.text.clone(),
+            can_edit_structure: data.mine && !data.shared && data.fill,
+            editing_structure: false,
+            finish_after_save: false,
         }
+    }
+
+    /// Le texte entier est en modification (modèle édité, ou structure de sa liste) : il part
+    /// en une fois sur « Enregistrer », jamais case par case.
+    pub fn editing_text(&self) -> bool {
+        self.editing_template || self.editing_structure
     }
 }
 

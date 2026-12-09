@@ -79,7 +79,7 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
 /// du serveur ouvert pour être édité s'édite seulement.
 pub fn allowed_modes(app: &App) -> [bool; 3] {
     match app.current().and_then(|d| d.remote.as_ref()) {
-        Some(r) if r.editing_template => [false, true, true],
+        Some(r) if r.editing_text() => [false, true, true],
         Some(_) => [true, false, false],
         None => [true, true, true],
     }
@@ -184,6 +184,10 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
         (Tone::Warning, lang.t("banner.draft_title"), lang.t("banner.draft_text"), Some(("banner.save_now", 0)))
     } else if remote.is_some_and(|r| r.editing_template) || (remote.is_none() && editing && d.nature() == Nature::Template) {
         (Tone::Warning, lang.t("banner.template_title"), lang.t("banner.template_text"), Some(("banner.use_instead", 1)))
+    } else if remote.is_some_and(|r| r.editing_structure) {
+        (Tone::Warning, lang.t("banner.structure_title"), lang.t("banner.structure_text"), Some(("banner.structure_done", 3)))
+    } else if remote.is_some_and(|r| r.can_edit_structure) {
+        (Tone::Info, lang.t("banner.remote_title"), lang.t("remote.tab_note"), Some(("banner.edit_structure", 2)))
     } else if remote.is_some_and(|r| r.is_template) {
         (Tone::Info, lang.t("banner.remote_template_title"), lang.t("remote.is_template"), None)
     } else if remote.is_some() {
@@ -209,6 +213,31 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
     match clicked {
         Some(0) => app.user_save(ui.ctx(), app.active),
         Some(1) => app.use_open_template(),
+        // Sa propre liste du serveur : modifier la structure (type des lignes, textes).
+        Some(2) => {
+            let i = app.active;
+            if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+                link.editing_structure = true;
+            }
+            app.set_mode(DocMode::Edit);
+        }
+        // Terminer : enregistrer d'abord s'il y a des changements, puis revenir à « Remplir ».
+        Some(3) => {
+            let i = app.active;
+            let dirty = app.docs.get(i).is_some_and(|d| d.is_dirty());
+            if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+                if dirty {
+                    link.finish_after_save = true;
+                } else {
+                    link.editing_structure = false;
+                }
+            }
+            if dirty {
+                app.user_save(ui.ctx(), i);
+            } else {
+                app.set_mode(DocMode::Fill);
+            }
+        }
         _ => {}
     }
 }

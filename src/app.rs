@@ -395,8 +395,9 @@ impl App {
             return;
         }
         let Some(link) = &doc.remote else { return };
-        // Modèle en édition : le texte entier part au serveur, qui refuse s'il a changé depuis.
-        if link.editing_template {
+        // Modèle ou structure en édition : le texte entier part au serveur, qui refuse s'il a
+        // changé depuis.
+        if link.editing_text() {
             let (conn, path, base, text) = (link.conn.clone(), link.path.clone(), link.base.clone(), crate::markdown::write(&doc.doc));
             doc.dirty_since = None;
             let (tx, rx) = mpsc::channel();
@@ -609,7 +610,7 @@ impl App {
         for i in 0..self.docs.len() {
             // Un modèle du serveur en édition s'enregistre seulement sur demande (Ctrl+S) :
             // chaque enregistrement le remplace pour toutes les futures copies.
-            let template = self.docs[i].remote.as_ref().is_some_and(|r| r.editing_template);
+            let template = self.docs[i].remote.as_ref().is_some_and(|r| r.editing_text());
             if self.docs[i].autosave_due(now) && !template {
                 self.save(i, false);
             }
@@ -1068,13 +1069,24 @@ impl App {
                     let Some(d) = self.docs.iter_mut().find(|d| d.id == id) else { continue };
                     match result {
                         Ok(text) => {
+                            let mut structure = false;
+                            let mut finish = false;
                             if let Some(link) = d.remote.as_mut() {
                                 link.synced = crate::markdown::parse(&text);
                                 link.base = text;
+                                structure = link.editing_structure;
+                                // « Enregistrer et terminer » : retour au remplissage, case par case.
+                                if std::mem::take(&mut link.finish_after_save) {
+                                    link.editing_structure = false;
+                                    finish = true;
+                                }
                             }
                             d.dirty_since = None;
                             self.last_saved = Some(chrono::Local::now().format("%H:%M").to_string());
-                            self.toasts.push(Tone::Success, lang.t("save.template_saved"), d.name());
+                            self.toasts.push(Tone::Success, lang.t(if structure { "save.structure_saved" } else { "save.template_saved" }), d.name());
+                            if finish && self.docs.get(self.active).is_some_and(|a| a.id == id) {
+                                self.set_mode(DocMode::Fill);
+                            }
                         }
                         Err(e) => {
                             // Gardé ici : rien n'est perdu ; l'utilisateur peut réessayer.
@@ -1112,6 +1124,31 @@ impl App {
         match std::fs::write(&dest, bytes) {
             Ok(()) => {
                 self.toasts.push(Tone::Success, self.lang.t("export.done"), dest.display().to_string());
+            }
+            Err(e) => {
+                self.toasts.push(Tone::Error, self.lang.t("export.failed"), e.to_string());
+            }
+        }
+    }
+
+    /// « Modèle vide » : la liste active enregistrée comme modèle, cases, notes et valeurs
+    /// effacées (un mot de passe verrouillé reste), même titre.
+    pub fn export_template(&mut self) {
+        let Some(doc) = self.current() else { return };
+        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
+        let name = format!("{stem} - {}.md", self.lang.t("export.template_suffix"));
+        let dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(self.lang.t("export.markdown"), &["md"]);
+        let dialog = match doc.path.parent().filter(|p| doc.remote.is_none() && p.is_dir()) {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        };
+        let Some(dest) = dialog.save_file() else { return };
+        let dest = crate::document::with_extension(dest, "md");
+        let text = crate::editor::copy_of(&crate::markdown::write(&doc.doc), &doc.name(), crate::editor::Keep::default());
+        match crate::document::write_atomic(&dest, &text) {
+            Ok(()) => {
+                self.files.refresh_local();
+                self.toasts.push(Tone::Success, self.lang.t("export.template_done"), dest.display().to_string());
             }
             Err(e) => {
                 self.toasts.push(Tone::Error, self.lang.t("export.failed"), e.to_string());
