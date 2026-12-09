@@ -2,7 +2,7 @@
 //! morceaux typés. Les couleurs sont choisies par l'interface ; ce module ne connaît que
 //! les rôles, et il lit les lignes avec les mêmes règles que le format (`markdown`).
 
-use crate::markdown::{line_kind, NOPRINT};
+use crate::markdown::{line_kind, strip_marks};
 use crate::model::{ItemKind, LineKind, State};
 use std::ops::Range;
 
@@ -74,10 +74,13 @@ fn line_spans(raw: &str, at: usize, out: &mut Vec<(Range<usize>, Role)>) {
     let end = at + raw.len();
     // Marque « ne pas imprimer » en fin de ligne.
     let trimmed_end = raw.trim_end();
-    let (body_len, noprint) = match trimmed_end.strip_suffix(NOPRINT) {
-        Some(rest) => (rest.trim_end().len(), Some(at + rest.len()..at + trimmed_end.len())),
-        None => (raw.len(), None),
-    };
+    // Marques de fin de ligne (ne pas imprimer, type de champ) : même rôle, discret.
+    let (body_len, _, _) = strip_marks(raw);
+    // Les espaces avant la première marque restent du texte ordinaire.
+    let noprint = (body_len < trimmed_end.len()).then(|| {
+        let first = trimmed_end[body_len..].find('<').map_or(body_len, |i| body_len + i);
+        at + first..at + trimmed_end.len()
+    });
     let body = &raw[..body_len];
     // Ancienne note « > … » sous une tâche.
     if raw.starts_with(char::is_whitespace) && raw.trim_start().starts_with('>') {

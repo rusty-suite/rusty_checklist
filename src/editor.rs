@@ -6,7 +6,7 @@
 //! relecture garantit que ce qui est affiché est exactement ce qui sera écrit.
 
 use crate::markdown::{self, NOPRINT};
-use crate::model::{ChoiceStatus, Document, Item, ItemKind, LineKind, TaskStatus};
+use crate::model::{ChoiceStatus, Document, FieldInput, Item, ItemKind, LineKind, TaskStatus};
 
 /// Type d'une ligne, tel que proposé dans l'éditeur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +17,9 @@ pub enum LineType {
     Task,
     Choice,
     Field,
+    /// Champ date (calendrier) et champ mot de passe (généré, verrouillable).
+    Date,
+    Password,
     Text,
     Rule,
     Blank,
@@ -26,13 +29,15 @@ pub enum LineType {
 
 impl LineType {
     /// Types proposés dans la liste de choix (`Raw` n'est jamais proposé : il se constate).
-    pub const CHOICES: [LineType; 9] = [
+    pub const CHOICES: [LineType; 11] = [
         LineType::Title,
         LineType::Section,
         LineType::Subsection,
         LineType::Task,
         LineType::Choice,
         LineType::Field,
+        LineType::Date,
+        LineType::Password,
         LineType::Text,
         LineType::Rule,
         LineType::Blank,
@@ -46,6 +51,8 @@ impl LineType {
             LineType::Task => "editor.type_task",
             LineType::Choice => "editor.type_choice",
             LineType::Field => "editor.type_field",
+            LineType::Date => "editor.type_date",
+            LineType::Password => "editor.type_password",
             LineType::Text => "editor.type_text",
             LineType::Rule => "editor.type_rule",
             LineType::Blank => "editor.type_blank",
@@ -56,6 +63,11 @@ impl LineType {
     /// Le type a-t-il un texte à saisir ?
     pub fn has_text(self) -> bool {
         !matches!(self, LineType::Rule | LineType::Blank)
+    }
+
+    /// Un des types de champ (texte, date, mot de passe) : pas de case, une valeur.
+    pub fn is_field(self) -> bool {
+        matches!(self, LineType::Field | LineType::Date | LineType::Password)
     }
 }
 
@@ -83,7 +95,11 @@ pub fn view(doc: &Document, i: usize) -> Option<LineView> {
             let ty = match it.kind {
                 ItemKind::Task(_) => LineType::Task,
                 ItemKind::Choice(_) => LineType::Choice,
-                ItemKind::Field => LineType::Field,
+                ItemKind::Field => match it.input {
+                    FieldInput::Text => LineType::Field,
+                    FieldInput::Date => LineType::Date,
+                    FieldInput::Password { .. } => LineType::Password,
+                },
             };
             LineView { ty, text: it.label.clone(), noprint: it.noprint }
         }
@@ -141,7 +157,14 @@ pub fn build(ty: LineType, text: &str, noprint: bool, old: Option<&LineKind>) ->
             mark(&mut s);
             s
         }
-        LineType::Task | LineType::Choice | LineType::Field => {
+        LineType::Task | LineType::Choice | LineType::Field | LineType::Date | LineType::Password => {
+            // Un mot de passe garde son verrou quand seul son libellé change.
+            let input = match (ty, old_item.map(|it| it.input)) {
+                (LineType::Date, _) => FieldInput::Date,
+                (LineType::Password, Some(p @ FieldInput::Password { .. })) => p,
+                (LineType::Password, _) => FieldInput::Password { locked: false },
+                _ => FieldInput::Text,
+            };
             let kind = match (ty, old_item.map(|it| it.kind)) {
                 (LineType::Task, Some(k @ ItemKind::Task(_))) => k,
                 (LineType::Task, _) => ItemKind::Task(TaskStatus::Todo),
@@ -150,7 +173,7 @@ pub fn build(ty: LineType, text: &str, noprint: bool, old: Option<&LineKind>) ->
                 _ => ItemKind::Field,
             };
             // La note d'une case devient le contenu du champ, et inversement.
-            markdown::item_line(&Item { prefix: bullet, kind, label: text, note, noprint })
+            markdown::item_line(&Item { prefix: bullet, kind, label: text, note, noprint, input })
         }
         LineType::Text => {
             let mut s = text;
@@ -197,8 +220,8 @@ pub fn insert(doc: &mut Document, after: Option<usize>, ty: LineType, text: &str
     // Une nouvelle case reprend l'indentation de la case au-dessus.
     let above = after.and_then(|i| doc.lines.get(i)).map(|l| l.kind.clone());
     let template = match (&above, ty) {
-        (Some(LineKind::Item(it)), LineType::Task | LineType::Choice | LineType::Field) => {
-            Some(LineKind::Item(Item { prefix: it.prefix.clone(), kind: ItemKind::Field, label: String::new(), note: String::new(), noprint: false }))
+        (Some(LineKind::Item(it)), t) if t.is_field() || matches!(t, LineType::Task | LineType::Choice) => {
+            Some(LineKind::Item(Item { prefix: it.prefix.clone(), kind: ItemKind::Field, label: String::new(), note: String::new(), noprint: false, input: FieldInput::Text }))
         }
         _ => None,
     };
@@ -358,6 +381,28 @@ pub fn set_title(doc: &mut Document, name: &str) {
     }
 }
 
+/// Active ou retire le réglage « ne pas couper les sections entre les pages » : la ligne
+/// `<!-- keep-sections -->` en tête du fichier.
+pub fn set_keep_sections(doc: &mut Document, on: bool) {
+    if doc.keeps_sections() == on {
+        return;
+    }
+    let mut all = raws(doc);
+    if on {
+        all.insert(0, markdown::KEEP_SECTIONS.to_string());
+    } else {
+        // Seulement dans l'en-tête (lignes vides ou commentaires du début).
+        let head = doc.lines.iter().take_while(|l| matches!(l.kind, LineKind::Blank) || markdown::is_comment_line(&l.raw)).count();
+        let mut i = 0;
+        all.retain(|r| {
+            let keep = i >= head || r.trim() != markdown::KEEP_SECTIONS;
+            i += 1;
+            keep
+        });
+    }
+    rebuild(doc, all);
+}
+
 /// Texte d'une copie de liste (« Dupliquer », « Copier ») : titre = `name` ; cases et notes
 /// remises à vide sauf si `keep_answers` (les champs restent, comme « Tout remettre à vide »).
 pub fn copy_of(text: &str, name: &str, keep_answers: bool) -> String {
@@ -396,6 +441,32 @@ mod tests {
         let mut d = doc("# T\n");
         set_title(&mut d, "  ");
         assert_eq!(d.title(), Some("T"));
+    }
+
+    #[test]
+    fn keep_sections_tag_is_added_and_removed_at_the_top() {
+        let mut d = doc("# T
+## S
+- [ ] a
+");
+        assert!(!d.keeps_sections());
+        set_keep_sections(&mut d, true);
+        assert!(d.keeps_sections());
+        assert_eq!(markdown::write(&d), "<!-- keep-sections -->
+# T
+## S
+- [ ] a
+");
+        assert_eq!(d.title(), Some("T"));
+        set_keep_sections(&mut d, false);
+        assert_eq!(markdown::write(&d), "# T
+## S
+- [ ] a
+");
+        // Plus bas dans le fichier, la balise ne compte pas (pas « au début »).
+        assert!(!doc("# T
+<!-- keep-sections -->
+").keeps_sections());
     }
 
     #[test]

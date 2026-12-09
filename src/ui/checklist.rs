@@ -251,6 +251,18 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
         app.settings.page.landscape = choices[pi].1;
         app.save_settings();
     }
+    // Réglage du document (écrit en tête du fichier) : sections entières sur une page.
+    // Changer le fichier : seulement pour une liste de ce poste (une liste d'un serveur ne
+    // reçoit que des cases et des valeurs).
+    if app.current().is_some_and(|d| d.remote.is_none()) {
+        let i = app.active;
+        let on = app.docs[i].doc.keeps_sections();
+        if pe::toggle_icon(ui, on, ph::ROWS, &lang.t("tools.keep_sections")).clicked() {
+            crate::editor::set_keep_sections(&mut app.docs[i].doc, !on);
+            let now = ui.input(|inp| inp.time);
+            app.docs[i].touch(now);
+        }
+    }
     // Recherche à droite : surligne les lignes trouvées, Entrée va à la suivante.
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let id = egui::Id::new("rcl_search");
@@ -379,6 +391,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, now: f64) {
         scroll_to_line: app.scroll_to_line.take(),
         scroll_to_page: app.scroll_to_page.take(),
         id: egui::Id::new(("rcl_pages", app.docs[app.active].id)),
+        can_lock: app.docs[app.active].remote.is_none(),
     };
     let i = app.active;
     let selected = app.docs[i].selected;

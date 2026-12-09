@@ -63,6 +63,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                 scroll_to_line: app.preview_follow.take(),
                 scroll_to_page: None,
                 id: egui::Id::new(("rcl_preview", app.docs[i].id)),
+                can_lock: false,
             };
             let mut copy = app.docs[i].doc.clone();
             let out = page::view(ui, &mut copy, None, &opts, &lang, &mut app.edit_state);
