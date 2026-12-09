@@ -198,6 +198,9 @@ pub struct App {
     pub update: Option<Release>,
     update_rx: Option<Receiver<UpdateStatus>>,
     update_manual: bool,
+    /// Vérification des mises à jour du démarrage pas encore terminée : la connexion
+    /// automatique au serveur attend (la mise à jour d'abord, voir `ready_to_connect`).
+    startup_update: bool,
     pub install_rx: Option<Receiver<Result<(), String>>>,
     args_rx: Receiver<Vec<String>>,
 
@@ -300,6 +303,7 @@ impl App {
             update: None,
             update_rx: None,
             update_manual: false,
+            startup_update: true,
             install_rx: None,
             args_rx,
             section: Section::Files,
@@ -858,7 +862,7 @@ impl App {
                         }
                         conn.list(&copy)
                     }),
-                    (_, Some(text)) => conn.create_list("~", &name, &crate::editor::copy_of(&text, &name, false)).and_then(|p| conn.list(&p)),
+                    (_, Some(text)) => conn.create_list("~", &name, &crate::editor::copy_of_template(&text, &name)).and_then(|p| conn.list(&p)),
                     _ => Err(crate::remote::RemoteError::NotFound),
                 };
                 let _ = tx.send(Job::OpenRemote(result, false));
@@ -878,7 +882,7 @@ impl App {
             return;
         };
         // Cases à vide, titre = nom choisi (deux copies du même modèle ont chacune leur nom).
-        let text = crate::editor::copy_of(&text, &name, false);
+        let text = crate::editor::copy_of_template(&text, &name);
         let dir = dest.unwrap_or_else(|| crate::ui::save::default_dir(self));
         let file = crate::explorer::free_path(&dir, &name);
         match crate::document::write_atomic(&file, &text) {
@@ -949,7 +953,7 @@ impl App {
 
     /// Crée une nouvelle liste copiée de `src`, nommée `name`, et l'ouvre dans un onglet.
     /// Local : à côté de l'original ; brouillon : nouveau brouillon ; serveur : « Mes listes ».
-    pub fn duplicate(&mut self, ctx: &egui::Context, src: crate::ui::duplicate::DupSource, name: String, keep_answers: bool) {
+    pub fn duplicate(&mut self, ctx: &egui::Context, src: crate::ui::duplicate::DupSource, name: String, keep: crate::editor::Keep) {
         use crate::ui::duplicate::DupSource;
         let lang = self.lang.clone();
         // Liste du serveur pas encore lue : lecture, copie et création en arrière-plan.
@@ -959,7 +963,7 @@ impl App {
             let (path, ctx2) = (path.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let result = conn.list(&path).and_then(|data| {
-                    let text = crate::editor::copy_of(&data.text, &name, keep_answers);
+                    let text = crate::editor::copy_of(&data.text, &name, keep);
                     conn.create_list("~", &name, &text)
                 }).and_then(|p| conn.list(&p));
                 let _ = tx.send(Job::OpenRemote(result, false));
@@ -981,7 +985,7 @@ impl App {
             self.toasts.push(Tone::Error, lang.t("dup.failed"), String::new());
             return;
         };
-        let text = crate::editor::copy_of(&text, &name, keep_answers);
+        let text = crate::editor::copy_of(&text, &name, keep);
         if let Some(conn) = conn {
             let (tx, rx) = mpsc::channel();
             let ctx2 = ctx.clone();
@@ -1150,6 +1154,9 @@ impl App {
         if let Some(online) = self.net_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.net_rx = None;
             self.online = Some(online);
+            if !online || !self.settings.common.check_updates {
+                self.startup_update = false;
+            }
             if online {
                 let (dir, ua) = (self.work_dir.clone(), user_agent());
                 let (tx, rx) = mpsc::channel();
@@ -1189,10 +1196,12 @@ impl App {
         if let Some(status) = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.update_rx = None;
             let manual = std::mem::take(&mut self.update_manual);
+            // Mise à jour trouvée au démarrage : proposée avant la connexion au serveur.
+            let startup = std::mem::take(&mut self.startup_update);
             match status {
                 UpdateStatus::Available(release) => {
                     self.update = Some(release);
-                    if manual {
+                    if manual || startup {
                         self.show_update = true;
                     }
                 }
@@ -1254,6 +1263,12 @@ impl App {
         });
         self.update_rx = Some(rx);
         self.update_manual = manual;
+    }
+
+    /// Démarrage : la connexion automatique au serveur attend la vérification des mises à
+    /// jour (au plus 6 s, puis elle part quand même).
+    pub fn ready_to_connect(&self, now: f64) -> bool {
+        !self.startup_update || now > 6.0
     }
 
     pub fn checking_update(&self) -> bool {

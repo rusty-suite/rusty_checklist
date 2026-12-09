@@ -403,12 +403,42 @@ pub fn set_keep_sections(doc: &mut Document, on: bool) {
     rebuild(doc, all);
 }
 
-/// Texte d'une copie de liste (« Dupliquer », « Copier ») : titre = `name` ; cases et notes
-/// remises à vide sauf si `keep_answers` (les champs restent, comme « Tout remettre à vide »).
-pub fn copy_of(text: &str, name: &str, keep_answers: bool) -> String {
+/// Ce qu'une copie de liste garde (« Dupliquer », « Copier »).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keep {
+    /// État des cases (tâches et choix).
+    pub answers: bool,
+    /// Commentaires : notes des cases et valeurs des champs (un mot de passe verrouillé
+    /// est toujours gardé : il est fait pour être conservé).
+    pub comments: bool,
+}
+
+/// Texte d'une copie de modèle : cases et notes à vide, champs gardés (valeurs prévues par
+/// le modèle), titre = `name` (voir `Document::reset`).
+pub fn copy_of_template(text: &str, name: &str) -> String {
     let mut doc = markdown::parse(text);
-    if !keep_answers {
-        doc.reset();
+    doc.reset();
+    set_title(&mut doc, name);
+    markdown::write(&doc)
+}
+
+/// Texte d'une copie de liste : titre = `name`, réponses et commentaires gardés ou remis à
+/// vide selon `keep`.
+pub fn copy_of(text: &str, name: &str, keep: Keep) -> String {
+    let mut doc = markdown::parse(text);
+    for i in doc.item_indices().collect::<Vec<_>>() {
+        doc.edit_item(i, |it| {
+            if !keep.answers {
+                match &mut it.kind {
+                    ItemKind::Task(s) => *s = TaskStatus::Todo,
+                    ItemKind::Choice(s) => *s = ChoiceStatus::Todo,
+                    ItemKind::Field => {}
+                }
+            }
+            if !keep.comments && it.input != (FieldInput::Password { locked: true }) {
+                it.note.clear();
+            }
+        });
     }
     set_title(&mut doc, name);
     markdown::write(&doc)
@@ -470,13 +500,18 @@ mod tests {
     }
 
     #[test]
-    fn copy_of_resets_answers_unless_kept() {
-        let text = "# Audit\n- [x] a {vu}\n- Client {Dupont}\n";
-        let fresh = copy_of(text, "Audit – B", false);
+    fn copy_of_keeps_answers_and_comments_separately() {
+        let text = "# Audit\n- [x] a {vu}\n- Client {Dupont}\n- Wi-Fi {Ab3#} <!-- password locked -->\n";
+        let fresh = copy_of(text, "Audit – B", Keep::default());
         assert!(fresh.starts_with("# Audit – B\n"), "{fresh}");
-        assert!(fresh.contains("- [ ] a") && !fresh.contains("vu"), "{fresh}");
-        let kept = copy_of(text, "Audit – B", true);
-        assert!(kept.contains("- [x] a {vu}"), "{kept}");
+        assert!(fresh.contains("- [ ] a\n") && fresh.contains("- Client {}") && fresh.contains("{Ab3#}"), "{fresh}");
+        let answers = copy_of(text, "B", Keep { answers: true, comments: false });
+        assert!(answers.contains("- [Validé] a\n") && answers.contains("- Client {}"), "{answers}");
+        let comments = copy_of(text, "B", Keep { answers: false, comments: true });
+        assert!(comments.contains("- [ ] a {vu}") && comments.contains("- Client {Dupont}"), "{comments}");
+        // Copie de modèle : champs gardés (valeurs prévues par le modèle).
+        let tpl = copy_of_template(text, "B");
+        assert!(tpl.contains("- [ ] a\n") && tpl.contains("- Client {Dupont}"), "{tpl}");
     }
 
     #[test]

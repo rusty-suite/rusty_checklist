@@ -532,7 +532,13 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             }
             let mut text = item.note.clone();
             let id = ui.id().with(("page_note", line));
-            let editing = ui.memory(|mem| mem.has_focus(id));
+            // Note écrite cliquée à l'image précédente : son champ est dessiné maintenant, et
+            // ne reçoit le focus qu'une fois dessiné (voir plus bas). Donner le focus à un champ
+            // pas encore dessiné fait planter l'accessibilité (AccessKit : « Focused id … is
+            // not in the node list »), le programme se fermait.
+            let open_key = egui::Id::new("rcl_page_note_open");
+            let opening = ui.data(|d| d.get_temp::<egui::Id>(open_key)) == Some(id);
+            let editing = ui.memory(|mem| mem.has_focus(id)) || opening;
             // Mot de passe verrouillé : affiché masqué, jamais en saisie.
             let locked = super::field_input::locked(item);
             if (editing || item.note.is_empty()) && !locked {
@@ -546,7 +552,11 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
                     .hint_text(egui::RichText::new(hint).color(tk::PAPER_HANDLE).size(m::SMALL * s))
                     .desired_width(note_w * s)
                     .char_limit(2000);
-                ui.put(note_rect, edit);
+                let r = ui.put(note_rect, edit);
+                if opening {
+                    r.request_focus();
+                    ui.data_mut(|d| d.remove::<egui::Id>(open_key));
+                }
                 if !editing {
                     let y = note_rect.bottom() - 1.0;
                     painter.line_segment([Pos2::new(note_rect.left(), y), Pos2::new(note_rect.right(), y)], Stroke::new(0.8, tk::PAPER_RULE));
@@ -555,7 +565,8 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
                 painter.galley(note_rect.min, g.clone(), tk::INK_MUTED);
                 // Clic sur une note écrite : elle passe en modification.
                 if !locked && ui.interact(note_rect, id.with("click"), egui::Sense::click()).clicked() {
-                    ui.memory_mut(|mem| mem.request_focus(id));
+                    ui.data_mut(|d| d.insert_temp(open_key, id));
+                    ui.ctx().request_repaint();
                 }
             }
             if text != item.note && !changed {

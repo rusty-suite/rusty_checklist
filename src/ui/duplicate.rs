@@ -25,7 +25,7 @@ pub enum DupSource {
 pub struct Duplicate {
     pub source: DupSource,
     name: String,
-    keep_answers: bool,
+    keep: crate::editor::Keep,
     /// Où la copie sera rangée (affiché).
     place: String,
     /// Première image : le nom reçoit le focus, entièrement sélectionné.
@@ -68,7 +68,7 @@ fn open(app: &mut App, source: DupSource, base: &str, dir: Option<PathBuf>) {
         (DupSource::Tab(id), None) if app.docs.iter().any(|d| d.id == *id && d.draft) => app.lang.t("dup.drafts"),
         _ => app.lang.t("web.my_lists"),
     };
-    app.duplicate = Some(Duplicate { source, name, keep_answers: false, place, focus: true });
+    app.duplicate = Some(Duplicate { source, name, keep: crate::editor::Keep::default(), place, focus: true });
 }
 
 /// Donne le focus à un champ d'une ligne et sélectionne tout son texte (nom proposé prêt à
@@ -110,9 +110,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
             });
             ui_kit::row_separator(ui);
+            // Deux réglages séparés : on peut garder les cases cochées sans les commentaires.
             ui_kit::setting_row(ui, &lang.t("dup.keep_answers"), Some(&lang.t("dup.keep_answers_help")), |ui| {
-                let label = lang.t(if t.keep_answers { "panel.yes" } else { "panel.no" });
-                ui_kit::slider2(ui, &mut t.keep_answers, &label);
+                let label = lang.t(if t.keep.answers { "panel.yes" } else { "panel.no" });
+                ui_kit::slider2(ui, &mut t.keep.answers, &label);
+            });
+            ui_kit::row_separator(ui);
+            ui_kit::setting_row(ui, &lang.t("dup.keep_comments"), Some(&lang.t("dup.keep_comments_help")), |ui| {
+                let label = lang.t(if t.keep.comments { "panel.yes" } else { "panel.no" });
+                ui_kit::slider2(ui, &mut t.keep.comments, &label);
             });
             ui_kit::row_separator(ui);
             ui_kit::setting_row(ui, &lang.t("tpl_open.stored_in"), None, |ui| {
@@ -142,7 +148,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     if go {
         let ctx = ctx.clone();
-        app.duplicate(&ctx, t.source.clone(), t.name.trim().to_string(), t.keep_answers);
+        app.duplicate(&ctx, t.source.clone(), t.name.trim().to_string(), t.keep);
         return;
     }
     if open {

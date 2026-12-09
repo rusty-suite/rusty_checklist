@@ -8,6 +8,20 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.21.1] - 2026-12-09
+
+### Ajouté
+- Dupliquer / copier une liste : **« Garder les commentaires »** (notes des cases et valeurs des champs), séparé de « Garder les réponses » (états des cases) ; les deux désactivés : une liste vierge (un mot de passe verrouillé reste).
+- Écran de connexion au serveur : bouton **« Arrêter »** après 3 secondes, pour travailler sur ce poste sans attendre.
+
+### Modifié
+- Démarrage : **vérification des mises à jour d'abord** (fenêtre proposée si une version existe), connexion automatique au serveur ensuite.
+- **Sans réseau** (câble débranché, Wi-Fi coupé) : « Pas de réseau » tout de suite, aucune recherche de serveur ; même message pour « Se connecter ».
+
+### Corrigé
+- **Plantage en cliquant dans une note déjà écrite** (souvent sur une liste copiée, dont les notes sont remplies) : avec l'accessibilité de Windows active, le programme se fermait (« Focused id … is not in the node list »).
+- **Plantage en fermant un onglet** (le dernier, ou un onglet à droite de l'onglet actif) : le programme se fermait (« index out of bounds »).
+
 ## [0.21.0] - 2026-12-09
 
 ### Ajouté
