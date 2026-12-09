@@ -567,6 +567,8 @@ empty = "No notification."
 new = "New notification"
 
 [banner]
+structure_cancel = "Cancel"
+structure_cancel_help = "Cancel the structure changes: the list goes back to the server's version."
 structure_done = "Save and finish"
 structure_text = "Change the type of lines (text, date, password…), add or remove lines: values already entered stay. \"Save\" sends the new structure to the server (version 0.10 or newer)."
 edit_structure = "Change the structure"

@@ -191,6 +191,19 @@ fn structure_button(app: &mut App, ui: &mut egui::Ui) {
         }
         return;
     }
+    // Annuler : la liste revient au texte du serveur, rien n'est envoyé.
+    if ui_kit::button_icon(ui, ph::X, &lang.t("banner.structure_cancel"), ButtonKind::Secondary).on_hover_text(lang.t("banner.structure_cancel_help")).clicked() {
+        if let Some(d) = app.docs.get_mut(i) {
+            if let Some(link) = d.remote.as_mut() {
+                link.editing_structure = false;
+                link.finish_after_save = false;
+                d.doc = link.synced.clone();
+            }
+            d.dirty_since = None;
+        }
+        app.set_mode(DocMode::Fill);
+        return;
+    }
     if ui_kit::button_icon(ui, ph::CHECK, &lang.t("banner.structure_done"), ButtonKind::Primary).on_hover_text(lang.t("banner.structure_text")).clicked() {
         // Enregistrer d'abord s'il y a des changements, puis revenir à « Remplir ».
         let dirty = app.docs.get(i).is_some_and(|d| d.is_dirty());
