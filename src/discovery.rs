@@ -12,6 +12,19 @@ pub const SERVICE_TYPE: &str = "_rusty-checklist._tcp.local.";
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
+/// Le poste a-t-il un réseau actif (une route vers une adresse hors de la machine) ?
+/// Vérification locale et immédiate : « connecter » un socket UDP n'envoie aucun paquet,
+/// le système cherche seulement une route (adresse de documentation 192.0.2.1, jamais
+/// jointe). Sans réseau (câble débranché, Wi-Fi coupé, mode avion) : `false` tout de suite,
+/// au lieu d'attendre l'échec de chaque tentative de connexion.
+pub fn has_network() -> bool {
+    let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") else { return false };
+    if sock.connect("192.0.2.1:9").is_err() {
+        return false;
+    }
+    sock.local_addr().is_ok_and(|a| !a.ip().is_loopback() && !a.ip().is_unspecified())
+}
+
 /// Durée d'écoute d'une recherche.
 const BROWSE_TIME: Duration = Duration::from_secs(3);
 
