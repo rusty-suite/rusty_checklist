@@ -334,6 +334,41 @@ pub fn outline(doc: &Document) -> Vec<OutlineItem> {
     out
 }
 
+/// Donne `name` comme titre (premier titre de niveau 1, ajouté en tête s'il manque) : une
+/// copie d'un modèle ou d'une liste porte ainsi son propre nom dans l'onglet, pas celui de
+/// l'original (deux copies du même modèle ouvertes côte à côte restent reconnaissables).
+pub fn set_title(doc: &mut Document, name: &str) {
+    let name = clean_text(name);
+    if name.is_empty() {
+        return;
+    }
+    let first = doc.lines.iter().position(|l| matches!(l.kind, LineKind::Heading { level: 1, .. }));
+    match first {
+        Some(i) => {
+            let noprint = view(doc, i).is_some_and(|v| v.noprint);
+            set(doc, i, LineType::Title, &name, noprint);
+        }
+        None => {
+            let at = insert(doc, None, LineType::Title, &name);
+            // Ligne vide entre le titre et le contenu, comme une liste vierge.
+            if doc.lines.len() > at + 1 {
+                insert(doc, Some(at), LineType::Blank, "");
+            }
+        }
+    }
+}
+
+/// Texte d'une copie de liste (« Dupliquer », « Copier ») : titre = `name` ; cases et notes
+/// remises à vide sauf si `keep_answers` (les champs restent, comme « Tout remettre à vide »).
+pub fn copy_of(text: &str, name: &str, keep_answers: bool) -> String {
+    let mut doc = markdown::parse(text);
+    if !keep_answers {
+        doc.reset();
+    }
+    set_title(&mut doc, name);
+    markdown::write(&doc)
+}
+
 /// Contenu d'une nouvelle checklist vierge.
 pub fn blank(title: &str) -> String {
     let title = clean_text(title);
@@ -346,6 +381,31 @@ mod tests {
 
     fn doc(text: &str) -> Document {
         markdown::parse(text)
+    }
+
+    #[test]
+    fn set_title_renames_or_adds_the_title() {
+        let mut d = doc("# Audit\n\n## S\n- [x] a\n");
+        set_title(&mut d, "Audit – Client A");
+        assert_eq!(d.title(), Some("Audit – Client A"));
+        assert_eq!(markdown::write(&d), "# Audit – Client A\n\n## S\n- [x] a\n");
+        let mut d = doc("## S\n- [ ] a\n");
+        set_title(&mut d, "Nouvelle");
+        assert_eq!(markdown::write(&d), "# Nouvelle\n\n## S\n- [ ] a\n");
+        // Nom vide : rien ne change.
+        let mut d = doc("# T\n");
+        set_title(&mut d, "  ");
+        assert_eq!(d.title(), Some("T"));
+    }
+
+    #[test]
+    fn copy_of_resets_answers_unless_kept() {
+        let text = "# Audit\n- [x] a {vu}\n- Client {Dupont}\n";
+        let fresh = copy_of(text, "Audit – B", false);
+        assert!(fresh.starts_with("# Audit – B\n"), "{fresh}");
+        assert!(fresh.contains("- [ ] a") && !fresh.contains("vu"), "{fresh}");
+        let kept = copy_of(text, "Audit – B", true);
+        assert!(kept.contains("- [x] a {vu}"), "{kept}");
     }
 
     #[test]

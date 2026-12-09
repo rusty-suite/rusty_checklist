@@ -98,8 +98,14 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
         .collect();
     let mut detach = None;
     let mut close = None;
+    let mut duplicate = None;
     let texts = pe::TabTexts { close: &lang.t("toolbar.close"), add: &lang.t("tabs.add") };
     let ev = pe::doc_tabs(ui, &list, app.active, &texts, |ui, i| {
+        // Même liste pour un autre client : nouvelle liste au nom à choisir.
+        if ui.button(lang.t("dup.menu_tab")).clicked() {
+            duplicate = Some(i);
+            ui.close_menu();
+        }
         if app.docs.get(i).is_some_and(|d| d.remote.is_none() && !d.draft) && ui.button(lang.t("window.detach")).clicked() {
             detach = Some(i);
             ui.close_menu();
@@ -117,6 +123,9 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(i) = detach {
         app.detach(i);
+    }
+    if let Some(i) = duplicate {
+        super::duplicate::start_tab(app, i);
     }
     // + : nouvelle liste, ouvrir, ou partir d'un modèle (section Fichiers, modèles d'exemple).
     if let Some(plus) = ev.add {
@@ -177,7 +186,7 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
     });
     match clicked {
         Some(0) => app.user_save(ui.ctx(), app.active),
-        Some(1) => app.use_open_template(ui.ctx()),
+        Some(1) => app.use_open_template(),
         _ => {}
     }
 }
