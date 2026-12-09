@@ -309,6 +309,15 @@ impl Connection {
         Ok(percent_encoding::percent_decode_str(encoded).decode_utf8_lossy().into_owned())
     }
 
+    /// Enregistre la nouvelle structure de **sa propre liste** (non partagée) : la base est
+    /// relue juste avant, car le fichier change à chaque case remplie (seule la personne
+    /// elle-même la remplit, son texte contient déjà toutes ses valeurs). Sans cette relecture,
+    /// le serveur refusait l'enregistrement comme un conflit et le changement se perdait.
+    pub fn save_own_structure(&self, path: &str, text: &str) -> Result<(), RemoteError> {
+        let current = self.list(path)?.text;
+        self.save_template(path, &current, text)
+    }
+
     /// Nouvelle liste depuis le modèle `path`, **même si** j'en ai déjà (une par client…) ;
     /// renvoie son chemin. Serveur avant 0.12 : sa liste existante (une seule par modèle).
     pub fn new_list_from(&self, path: &str) -> Result<String, RemoteError> {

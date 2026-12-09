@@ -80,7 +80,9 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
 /// du serveur ouvert pour être édité s'édite seulement.
 pub fn allowed_modes(app: &App) -> [bool; 3] {
     match app.current().and_then(|d| d.remote.as_ref()) {
-        Some(r) if r.editing_text() => [false, true, true],
+        Some(r) if r.editing_template => [false, true, true],
+        // Sa propre liste : Remplir, Éditer (structure) et Texte, comme une liste de ce poste.
+        Some(r) if r.can_edit_structure => [true, true, true],
         Some(_) => [true, false, false],
         None => [true, true, true],
     }
@@ -172,56 +174,6 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Sa propre liste du serveur : un bouton « Modifier la structure » (type des lignes,
-/// textes) ; pendant la modification, « Enregistrer et terminer ».
-fn structure_button(app: &mut App, ui: &mut egui::Ui) {
-    let i = app.active;
-    let Some(link) = app.docs.get(i).and_then(|d| d.remote.as_ref()) else { return };
-    if !link.can_edit_structure {
-        return;
-    }
-    let lang = app.lang.clone();
-    if !link.editing_structure {
-        let r = ui_kit::button_icon(ui, ph::PENCIL_SIMPLE, &lang.t("banner.edit_structure"), ButtonKind::Secondary).on_hover_text(lang.t("banner.structure_text"));
-        if r.clicked() {
-            if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
-                link.editing_structure = true;
-            }
-            app.set_mode(DocMode::Edit);
-        }
-        return;
-    }
-    // Annuler : la liste revient au texte du serveur, rien n'est envoyé.
-    if ui_kit::button_icon(ui, ph::X, &lang.t("banner.structure_cancel"), ButtonKind::Secondary).on_hover_text(lang.t("banner.structure_cancel_help")).clicked() {
-        if let Some(d) = app.docs.get_mut(i) {
-            if let Some(link) = d.remote.as_mut() {
-                link.editing_structure = false;
-                link.finish_after_save = false;
-                d.doc = link.synced.clone();
-            }
-            d.dirty_since = None;
-        }
-        app.set_mode(DocMode::Fill);
-        return;
-    }
-    if ui_kit::button_icon(ui, ph::CHECK, &lang.t("banner.structure_done"), ButtonKind::Primary).on_hover_text(lang.t("banner.structure_text")).clicked() {
-        // Enregistrer d'abord s'il y a des changements, puis revenir à « Remplir ».
-        let dirty = app.docs.get(i).is_some_and(|d| d.is_dirty());
-        if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
-            if dirty {
-                link.finish_after_save = true;
-            } else {
-                link.editing_structure = false;
-            }
-        }
-        if dirty {
-            app.user_save(ui.ctx(), i);
-        } else {
-            app.set_mode(DocMode::Fill);
-        }
-    }
-}
-
 // ── Bandeau du document ─────────────────────────────────────────────────────
 
 /// Bandeau sous les onglets : modèle d'origine en édition (avec « Utiliser plutôt »), liste
@@ -293,10 +245,9 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
     ui.add_enabled_ui(several, |ui| {
         let label = lang.t(DocMode::ALL[mi as usize].key());
         if pe::labeled_slider3(ui, &lang.t("tools.mode"), &mut mi, &label, 64.0) && allowed[mi as usize] {
-            app.set_mode(DocMode::ALL[mi as usize]);
+            app.request_mode(DocMode::ALL[mi as usize]);
         }
     });
-    structure_button(app, ui);
     panes::group_separator(ui);
     if app.mode == DocMode::Text {
         let mut on = !app.settings.hide_text_preview;

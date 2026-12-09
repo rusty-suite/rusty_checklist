@@ -126,7 +126,6 @@ filter = "Checklist (Markdown)"
 
 [save]
 structure_refused = "Il server rifiuta questa modifica della struttura. Servono Rusty Checklist Server 0.10.0 o più recente (aggiornate il server) e una lista di \"Le mie liste\" non condivisa con nessuno."
-structure_saved = "Struttura salvata"
 title = "Salva"
 title_server = "Salva sul server"
 name = "Nome"
@@ -153,6 +152,10 @@ done = "Rapporto esportato"
 failed = "Esportazione non riuscita"
 
 [confirm]
+structure_title = "Modifiche della struttura"
+structure_text = "Le modifiche della struttura di questa lista non sono ancora salvate."
+structure_save = "Salva"
+structure_discard = "Scarta"
 conflict_title = "File modificato altrove"
 conflict_text = "Questa checklist è stata modificata da un altro programma dopo l'apertura. Sovrascriverla con le tue modifiche, o ricaricarla e perderle?"
 overwrite = "Sovrascrivi"
@@ -567,11 +570,7 @@ empty = "Nessuna notifica."
 new = "Nuova notifica"
 
 [banner]
-structure_cancel = "Annulla"
-structure_cancel_help = "Annulla le modifiche della struttura: la lista torna alla versione del server."
-structure_done = "Salva e termina"
 structure_text = "Cambiate il tipo delle righe (testo, data, password…), aggiungete o togliete righe: i valori già inseriti restano. \"Salva\" invia la nuova struttura al server (versione 0.10 o più recente)."
-edit_structure = "Modifica la struttura"
 draft_title = "Bozza."
 draft_text = "Questa lista non è ancora salvata al suo posto: scegliete dove riporla."
 save_now = "Salva…"
