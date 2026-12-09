@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.22.1] - 2026-12-09
+
 ### Ajouté
 - Champ Mot de passe : **œil** pour cacher le mot de passe à l'écran (lisible par défaut) ; réglage **« Masquer les mots de passe à l'impression »** (Paramètres) pour l'impression, le PDF et les exports.
 
