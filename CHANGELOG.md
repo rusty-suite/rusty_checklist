@@ -8,6 +8,10 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- **Modifier la structure d'une liste déjà remplie** sur le serveur (sa propre liste, non partagée) : bandeau « Modifier la structure », puis le mode Éditer (par exemple un champ texte qui devient un champ Date) ; les valeurs saisies restent ; « Enregistrer et terminer » envoie la nouvelle structure (serveur v0.10.0 ou plus récent). Une liste de ce poste se modifie déjà avec le mode Éditer.
+- **Exporter ▾ « Modèle vide (.md) »** : la liste enregistrée comme modèle, cases, notes et valeurs effacées (un mot de passe verrouillé reste).
+
 ## [0.21.1] - 2026-12-09
 
 ### Ajouté
