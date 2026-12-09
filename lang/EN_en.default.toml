@@ -125,6 +125,7 @@ failed = "Could not open the checklist"
 filter = "Checklists (Markdown)"
 
 [save]
+structure_saved = "Structure saved"
 title = "Save"
 title_server = "Save on the server"
 name = "Name"
@@ -139,6 +140,10 @@ template_saved = "Template saved"
 failed = "Could not save"
 
 [export]
+template_done = "Template saved"
+template_suffix = "template"
+template_help = "Saves this list as a template: boxes, notes and values cleared (a locked password stays)."
+template = "Empty template (.md)"
 markdown = "Markdown"
 pdf = "PDF"
 html = "HTML report"
@@ -559,6 +564,10 @@ empty = "No notification."
 new = "New notification"
 
 [banner]
+structure_done = "Save and finish"
+structure_text = "Change the type of lines (text, date, password…), add or remove lines: values already entered stay. \"Save\" sends the new structure to the server (version 0.10 or newer)."
+structure_title = "Your list's structure is being changed"
+edit_structure = "Change the structure"
 draft_title = "Draft."
 draft_text = "This list is not saved in its place yet: choose where to keep it."
 save_now = "Save…"

@@ -32,6 +32,8 @@ pub enum ToolbarAction {
     NewList,
     Save,
     Export(Format),
+    /// Modèle vide : la liste enregistrée comme modèle, données effacées.
+    ExportTemplate,
     Print,
     Close,
     NewWindow,
@@ -90,6 +92,10 @@ pub fn toolbar(app: &mut App, ui: &mut egui::Ui) -> ToolbarAction {
                         a = ToolbarAction::Export(f);
                     }
                 }
+                ui.separator();
+                if ui.button(l.t("export.template")).on_hover_text(l.t("export.template_help")).clicked() {
+                    a = ToolbarAction::ExportTemplate;
+                }
             });
             let d = app.current();
             let dirty = d.is_some_and(|d| d.is_dirty() || d.draft);
@@ -118,6 +124,7 @@ pub fn run_toolbar(app: &mut App, ctx: &egui::Context, a: ToolbarAction) {
         ToolbarAction::NewList => app.new_blank(),
         ToolbarAction::Save => app.user_save(ctx, app.active),
         ToolbarAction::Export(f) => app.export(ctx, f),
+        ToolbarAction::ExportTemplate => app.export_template(),
         ToolbarAction::Print => app.print(ctx),
         ToolbarAction::Close => app.close(app.active),
         ToolbarAction::NewWindow => app.new_window(None),

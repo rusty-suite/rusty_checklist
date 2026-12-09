@@ -125,6 +125,7 @@ failed = "Checkliste kann nicht geöffnet werden"
 filter = "Checklisten (Markdown)"
 
 [save]
+structure_saved = "Struktur gespeichert"
 title = "Speichern"
 title_server = "Auf dem Server speichern"
 name = "Name"
@@ -139,6 +140,10 @@ template_saved = "Vorlage gespeichert"
 failed = "Speichern nicht möglich"
 
 [export]
+template_done = "Vorlage gespeichert"
+template_suffix = "Vorlage"
+template_help = "Speichert diese Liste als Vorlage: Kästchen, Notizen und Werte gelöscht (ein gesperrtes Passwort bleibt)."
+template = "Leere Vorlage (.md)"
 markdown = "Markdown"
 pdf = "PDF"
 html = "HTML-Bericht"
@@ -559,6 +564,10 @@ empty = "Keine Benachrichtigung."
 new = "Neue Benachrichtigung"
 
 [banner]
+structure_done = "Speichern und beenden"
+structure_text = "Ändern Sie den Typ der Zeilen (Text, Datum, Passwort…), fügen Sie Zeilen hinzu oder entfernen Sie sie: Bereits eingegebene Werte bleiben. \"Speichern\" sendet die neue Struktur an den Server (Version 0.10 oder neuer)."
+structure_title = "Die Struktur Ihrer Liste wird geändert"
+edit_structure = "Struktur ändern"
 draft_title = "Entwurf."
 draft_text = "Diese Liste ist noch nicht an ihrem Ort gespeichert: Wählen Sie, wo sie abgelegt wird."
 save_now = "Speichern…"
