@@ -9,6 +9,7 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 ## [Non publié]
 
 ### Ajouté
+- **Vue web déjà connectée** : « Ouvrir le site » et, sur l'onglet d'une liste du serveur, « Ouvrir dans le navigateur » ouvrent la page connectée au même compte, sans redemander le mot de passe (ticket à usage unique ; serveur v0.9.0 ou plus récent).
 - **Dupliquer une liste** : clic droit sur un onglet « Dupliquer… », clic droit sur une liste dans Fichiers « Copier vers une nouvelle liste… » : nouvelle liste au nom proposé « Nom (copie) », sélectionné pour être changé tout de suite (par exemple le nom d'un autre client) ; réponses remises à vide sauf « Garder les réponses ». Locale à côté de l'original, brouillon, ou dans « Mes listes » sur le serveur.
 - **Champ Date** : bouton calendrier (kit v0.20.0) sur la feuille, dans le panneau et dans la vue écran ; date `jj.mm.aaaa`.
 - **Champ Mot de passe** : « Générer » (aléatoire du système, 16 caractères, sans caractères ambigus), « Copier », masqué hors saisie ; **verrou** pour conserver le mot de passe créé (plus modifiable ni régénéré). Une nouvelle liste (modèle utilisé, liste dupliquée, « Tout remettre à vide ») efface un mot de passe non verrouillé et garde un mot de passe verrouillé.
