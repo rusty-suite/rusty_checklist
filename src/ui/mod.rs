@@ -16,6 +16,7 @@ pub mod save;
 pub mod screen;
 pub mod servers;
 pub mod settings;
+pub mod template_lists;
 pub mod template_open;
 pub mod text_editor;
 

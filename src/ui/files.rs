@@ -146,7 +146,10 @@ fn entries(app: &mut App, ctx: &egui::Context) -> Vec<Entry> {
             ServerPlace::Mine => browse_entries(app, "~"),
             ServerPlace::Folder(p) => browse_entries(app, &p.clone()),
         };
-        return explorer::arrange(v, sort, "");
+        let mut v = explorer::arrange(v, sort, "");
+        // Listes terminées rangées après les listes en cours (ordre gardé dans chaque groupe).
+        v.sort_by_key(|e| matches!(&e.target, Target::Remote(r) if r.finished));
+        return v;
     }
     let place = app.files.local_place.clone();
     let stale = app.files.listing.as_ref().is_none_or(|(p, t, _, _)| *p != place || now - t > 3.0);
@@ -566,13 +569,23 @@ fn row(e: &Entry, lang: &crate::lang::Lang) -> TableRow {
         _ if e.is_dir() => Cell::Empty,
         _ => Cell::Text("—".into()),
     };
+    let (mut sub, mut dimmed) = (e.sub.clone(), false);
+    if let Target::Remote(r) = &e.target {
+        if r.lists > 0 {
+            sub = Some(lang.tf("lists.count", &[("n", &r.lists.to_string())]));
+        }
+        if r.finished {
+            sub = Some(lang.t("lists.finished_badge"));
+            dimmed = true;
+        }
+    }
     TableRow {
         icon: e.nature.icon(),
         icon_color: e.nature.color(),
         name: e.name.clone(),
-        sub: e.sub.clone(),
+        sub,
         cells: vec![nature, progress, Cell::Mono(explorer::date_label(e.modified))],
-        dimmed: false,
+        dimmed,
         hover: None,
     }
 }
@@ -582,6 +595,10 @@ enum MenuAction {
     Open,
     Remote(crate::ui::remote::EntryAction),
     ShowInFolder,
+    /// Modèle du serveur : mes listes en cours créées depuis lui.
+    TemplateLists,
+    /// Ma liste du serveur : terminée (vrai) ou rouverte.
+    Finish(bool),
     /// Nouvelle liste copiée de celle-ci (nom proposé, à changer tout de suite).
     Copy,
     ForgetRecent,
@@ -604,6 +621,17 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
     }
     match &e.target {
         Target::Remote(r) => {
+            // Modèle : ses listes en cours ; ma liste : terminée / rouverte.
+            if !r.is_dir && r.state == "start" {
+                item(ui, "lists.menu", MenuAction::TemplateLists);
+            }
+            if !r.is_dir && r.mine {
+                if r.finished {
+                    item(ui, "lists.reopen", MenuAction::Finish(false));
+                } else {
+                    item(ui, "lists.finish", MenuAction::Finish(true));
+                }
+            }
             if r.can_rename {
                 item(ui, "web.rename", MenuAction::Remote(A::Rename));
             }
@@ -629,6 +657,8 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
 fn run_menu(app: &mut App, e: &Entry, a: MenuAction) {
     match (a, &e.target) {
         (MenuAction::Open, _) => app.open_entry(e),
+        (MenuAction::TemplateLists, Target::Remote(r)) => crate::ui::template_lists::open(app, r),
+        (MenuAction::Finish(on), Target::Remote(r)) => crate::ui::template_lists::set_finished(app, &r.path, on),
         (MenuAction::Copy, _) => crate::ui::duplicate::start_entry(app, e),
         (MenuAction::Remote(act), Target::Remote(r)) => app.remote_ui.ask(act, r),
         (MenuAction::ShowInFolder, Target::LocalFile(p)) => {
