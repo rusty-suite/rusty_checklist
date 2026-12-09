@@ -428,6 +428,7 @@ import_done = "{n} Datei(en) importiert."
 import_failed = "{n} abgelehnt (Name schon vergeben, Datei leer oder zu gross, oder kein Recht, hier zu erstellen)."
 
 [tabs]
+open_web = "Im Browser öffnen"
 add = "Neuer Tab"
 new_blank = "Neue leere Checkliste"
 

@@ -166,6 +166,8 @@ pub enum Job {
     OpenRemote(Result<crate::protocol::ListData, crate::remote::RemoteError>, bool),
     /// Modèle du serveur enregistré (onglet, texte envoyé).
     TemplateSaved(u64, Result<String, crate::remote::RemoteError>),
+    /// Adresse de la vue web, déjà connectée (ticket), à ouvrir dans le navigateur.
+    OpenWeb(String),
 }
 
 /// Question en attente.
@@ -1011,6 +1013,19 @@ impl App {
         }
     }
 
+    /// Ouvre la page `next` du serveur connecté dans le navigateur, sans redemander le mot
+    /// de passe (ticket demandé en arrière-plan).
+    pub fn open_web(&mut self, next: &str) {
+        let Some(conn) = self.remote_ui.conn.clone() else { return };
+        let (tx, rx) = mpsc::channel();
+        let (next, ctx) = (next.to_string(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Job::OpenWeb(conn.web_url(&next)));
+            ctx.request_repaint();
+        });
+        self.jobs.push(rx);
+    }
+
     /// « Envoyer au serveur… » : fenêtre Enregistrer côté serveur pour un fichier local.
     pub fn send_to_server(&mut self, path: PathBuf) {
         let ctx = self.ctx.clone();
@@ -1041,6 +1056,7 @@ impl App {
                         self.remote_ui.reload(ctx);
                     }
                 }
+                Job::OpenWeb(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
                 Job::OpenRemote(Err(e), _) => {
                     self.toasts.push(Tone::Error, lang.t("open.failed"), crate::ui::remote::error_text(&lang, &e));
                 }

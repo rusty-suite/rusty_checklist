@@ -8,7 +8,7 @@
 //!
 //! Appels bloquants : à lancer hors du fil de l'interface (voir `ui::remote`).
 
-use crate::protocol::{Browse, EditRefusal, EditReply, Home, ListData, SessionInfo};
+use crate::protocol::{Browse, EditRefusal, EditReply, Home, ListData, SessionInfo, WebTicket};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -382,6 +382,24 @@ impl Connection {
     }
 
     /// Formulaire envoyé comme par la page web (jeton anti-CSRF joint).
+    /// Adresse pour ouvrir la page `next` (chemin du site, `/` pour l'accueil) dans le
+    /// navigateur **déjà connecté** au même compte : ticket à usage unique (une minute).
+    /// Serveur plus ancien sans tickets : l'adresse simple (la page de connexion y ramènera).
+    pub fn web_url(&self, next: &str) -> String {
+        let seen = Arc::new(Mutex::new(None));
+        let ticket = self
+            .agent
+            .post(&format!("{}/api/web_ticket", self.base))
+            .set("Cookie", &self.cookie)
+            .send_form(&[("csrf", &self.csrf)])
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))
+            .and_then(|r| r.into_json::<WebTicket>().map_err(|e| RemoteError::Network(e.to_string())));
+        match ticket {
+            Ok(t) => format!("{}/sso?t={}&next={}", self.base, enc(&t.ticket), enc(next)),
+            Err(_) => format!("{}{next}", self.base),
+        }
+    }
+
     fn post_form(&self, route: &str, fields: &[(&str, &str)]) -> Result<(), RemoteError> {
         let seen = Arc::new(Mutex::new(None));
         let mut all: Vec<(&str, &str)> = fields.to_vec();
