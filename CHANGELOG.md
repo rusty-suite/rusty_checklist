@@ -8,6 +8,12 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Modifié
+- « Modifier la structure » et « Enregistrer et terminer » : simple **bouton dans la barre d'outils**, plus de bandeau.
+
+### Corrigé
+- Changement de structure refusé par le serveur : le message explique la cause (serveur Rusty Checklist Server antérieur à 0.10.0 à mettre à jour, ou liste partagée) au lieu de « ce changement n'est pas permis pour votre compte ».
+
 ## [0.22.2] - 2026-12-09
 
 ### Corrigé
