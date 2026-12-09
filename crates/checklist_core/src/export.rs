@@ -53,6 +53,12 @@ pub fn render(doc: &Document, format: Format, labels: &Labels) -> String {
 
 /// Lignes du rapport : index des lignes à garder.
 pub fn printable(doc: &Document) -> Vec<usize> {
+    printable_lines(doc, false)
+}
+
+/// Lignes imprimées ; `keep_unanswered` : garder aussi les choix pas encore répondus
+/// (aperçu d'impression en mode Remplir : on doit encore pouvoir les remplir).
+pub fn printable_lines(doc: &Document, keep_unanswered: bool) -> Vec<usize> {
     let mut keep = Vec::new();
     // Niveau du titre retiré en cours : ses sous-titres et lignes sont retirés aussi.
     let mut hidden_level: Option<u8> = None;
@@ -69,7 +75,7 @@ pub fn printable(doc: &Document) -> Vec<usize> {
             continue;
         }
         let drop = match &line.kind {
-            LineKind::Item(it) => it.noprint || it.kind == ItemKind::Choice(ChoiceStatus::Todo),
+            LineKind::Item(it) => it.noprint || (!keep_unanswered && it.kind == ItemKind::Choice(ChoiceStatus::Todo)),
             _ => false,
         };
         if !drop {
@@ -157,6 +163,18 @@ fn html(doc: &Document, labels: &Labels) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn unanswered_choices_stay_while_filling_but_not_in_print() {
+        let d = crate::markdown::parse("# T
+- ( ) Choix {commentaire}
+- (OK) Fait
+- [ ] Cachee <!-- noprint -->
+");
+        assert_eq!(printable(&d), vec![0, 2]);
+        assert_eq!(printable_lines(&d, true), vec![0, 1, 2]);
+    }
+
     use super::*;
     use crate::markdown::parse;
 
