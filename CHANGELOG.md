@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.24.0] - 2026-12-09
+
 ### Ajouté
 - Serveur : clic droit sur un modèle **« Mes listes de ce modèle… »** (listes en cours seulement, ouvrir ou « Nouvelle liste ») ; le modèle montre « N en cours ».
 - Clic droit sur une de mes listes du serveur : **« Marquer comme terminée » / « Rouvrir »** ; dans « Mes listes », les terminées sont atténuées et rangées à la fin.
