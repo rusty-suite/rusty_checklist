@@ -32,13 +32,69 @@ pub enum ItemKind {
 }
 
 /// Ce qu'on saisit dans un champ (`ItemKind::Field`) : texte libre, date (calendrier) ou
-/// mot de passe (généré, masqué ; `locked` : verrouillé, on ne le régénère plus).
+/// mot de passe (généré selon `gen`, masquable ; `locked` : verrouillé, on ne le régénère
+/// plus).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FieldInput {
     #[default]
     Text,
     Date,
-    Password { locked: bool },
+    Password { locked: bool, gen: PwGen },
+}
+
+impl FieldInput {
+    /// Mot de passe vide, non verrouillé, génération par défaut.
+    pub fn password() -> Self {
+        FieldInput::Password { locked: false, gen: PwGen::default() }
+    }
+}
+
+/// Forme des mots de passe générés pour un champ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PwKind {
+    /// Mots inventés prononçables (« tavimo4-rebuko7 »).
+    Words,
+    /// Caractères au hasard (« Kp7#mWq2!xRt9Hz4 »).
+    Chars,
+}
+
+/// Réglages de génération d'un champ mot de passe, écrits dans sa marque
+/// (`<!-- password words=3 sep=space upper -->`) ; par défaut : 2 mots, un chiffre collé à la
+/// fin de chaque mot, séparés par « - ».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PwGen {
+    pub kind: PwKind,
+    /// Nombre de mots (1 à 8) ou de caractères (8 à 64).
+    pub count: u8,
+    /// Séparateur des mots : `-`, ` `, `_`, `.` ou `\0` (aucun).
+    pub sep: char,
+    pub digits: bool,
+    pub symbols: bool,
+    pub upper: bool,
+}
+
+impl Default for PwGen {
+    fn default() -> Self {
+        Self { kind: PwKind::Words, count: 2, sep: '-', digits: true, symbols: false, upper: false }
+    }
+}
+
+impl PwGen {
+    /// Réglages par défaut d'un mode (nombre adapté : 2 mots, 16 caractères).
+    pub fn of_kind(kind: PwKind) -> Self {
+        match kind {
+            PwKind::Words => Self::default(),
+            PwKind::Chars => Self { kind, count: 16, sep: '\0', digits: true, symbols: true, upper: true },
+        }
+    }
+
+    /// Bornes du nombre selon le mode.
+    pub fn count_range(self) -> std::ops::RangeInclusive<u8> {
+        match self.kind {
+            PwKind::Words => 1..=8,
+            PwKind::Chars => 8..=64,
+        }
+    }
 }
 
 /// Ligne avec une case ou un champ.
@@ -150,7 +206,7 @@ impl Document {
                     *s = ChoiceStatus::Todo;
                     it.note.clear();
                 }
-                ItemKind::Field if it.input == FieldInput::Password { locked: false } => it.note.clear(),
+                ItemKind::Field if matches!(it.input, FieldInput::Password { locked: false, .. }) => it.note.clear(),
                 ItemKind::Field => {}
             });
         }
