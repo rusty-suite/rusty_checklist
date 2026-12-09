@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.21.0] - 2026-12-09
+
 ### Ajouté
 - **Vue web déjà connectée** : « Ouvrir le site » et, sur l'onglet d'une liste du serveur, « Ouvrir dans le navigateur » ouvrent la page connectée au même compte, sans redemander le mot de passe (ticket à usage unique ; serveur v0.9.0 ou plus récent).
 - **Dupliquer une liste** : clic droit sur un onglet « Dupliquer… », clic droit sur une liste dans Fichiers « Copier vers une nouvelle liste… » : nouvelle liste au nom proposé « Nom (copie) », sélectionné pour être changé tout de suite (par exemple le nom d'un autre client) ; réponses remises à vide sauf « Garder les réponses ». Locale à côté de l'original, brouillon, ou dans « Mes listes » sur le serveur.
