@@ -84,7 +84,7 @@ pub fn lay(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32,
             let color = if matches!(state, State::Done | State::Cancel) && it.kind != ItemKind::Field { tk::INK_MUTED } else { tk::INK };
             let style = if it.kind == ItemKind::Field { Text::BodyStrong } else { Text::Body };
             let label = galley(&it.label, style, m::BODY, color, label_w);
-            let note = (!it.note.is_empty()).then(|| galley(&super::field_input::shown(it), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
+            let note = (!it.note.is_empty()).then(|| galley(&super::field_input::shown(ctx, it, line), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
             let h = px_to_pt(label.size().y).max(note.as_ref().map_or(0.0, |n| px_to_pt(n.size().y))).max(m::BOX + 2.0);
             Laid { line, height: h + m::SPACE_AFTER, keep_with_next: false, kind: Shape::Item { item: it.clone(), label, note, indent } }
         }
@@ -512,7 +512,7 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
                     note_rect.max.x -= tools_w;
                     let tools_rect = Rect::from_min_size(Pos2::new(note_rect.right() + 2.0, top.y), Vec2::new(tools_w, size));
                     let t = ui.allocate_new_ui(egui::UiBuilder::new().max_rect(tools_rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                        super::field_input::tools(ui, lang, ("page_tools", line), item, size, can_lock)
+                        super::field_input::tools(ui, lang, ("page_tools", line), item, line, size, can_lock)
                     }).inner;
                     if super::field_input::apply(doc, line, t) {
                         changed = true;

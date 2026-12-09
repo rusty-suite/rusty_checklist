@@ -49,18 +49,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                         ItemKind::Field => {
                             ui.label(inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY));
                             // Date, mot de passe : boutons à droite ; mot de passe masqué hors saisie.
-                            let can_lock = open.remote.is_none();
+                            let can_lock = open.remote.as_ref().is_none_or(|r| r.can_edit_structure);
                             let tools_w = super::field_input::width(it.input, tk::ICON_BUTTON, can_lock);
                             let mut note = it.note.clone();
                             let width = (ui.available_width() - tools_w).max(160.0);
                             let id = ui.id().with(("screen_note", i));
-                            let masked = matches!(it.input, crate::model::FieldInput::Password { .. }) && !ui.memory(|m| m.has_focus(id));
+                            let masked = matches!(it.input, crate::model::FieldInput::Password { .. }) && super::field_input::is_hidden(ui.ctx(), i) && !ui.memory(|m| m.has_focus(id));
                             let edit = egui::TextEdit::singleline(&mut note).id(id).password(masked).desired_width(width).hint_text(Text::Caption.rich(lang.t("list.field_hint")).color(tk::TEXT_MUTED)).char_limit(2000);
                             if ui.add_enabled(!super::field_input::locked(it), edit).changed() {
                                 open.doc.edit_item(i, |x| x.note = note);
                                 edited = true;
                             }
-                            let t = super::field_input::tools(ui, &lang, ("screen_tools", i), it, tk::ICON_BUTTON, can_lock);
+                            let t = super::field_input::tools(ui, &lang, ("screen_tools", i), it, i, tk::ICON_BUTTON, can_lock);
                             edited |= super::field_input::apply(&mut open.doc, i, t);
                         }
                         kind => {

@@ -69,7 +69,7 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
     };
     let mut changed = false;
     // Verrou d'un mot de passe : écrit dans le fichier, donc seulement pour une liste de ce poste.
-    let remote_free = app.docs[i].remote.is_none();
+    let remote_free = app.docs[i].remote.as_ref().is_none_or(|r| r.can_edit_structure);
     inset(ui, |ui| {
         ui.add(egui::Label::new(super::inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY)).wrap());
         let doc = &mut app.docs[i].doc;
@@ -99,9 +99,10 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
             ui.horizontal(|ui| {
                 let w = ui.available_width() - super::field_input::width(input, tk::ICON_BUTTON, can_lock) - tk::SPACE_2;
                 let id = egui::Id::new("rcl_panel_note");
-                let masked = matches!(input, crate::model::FieldInput::Password { .. }) && !ui.memory(|m| m.has_focus(id));
+                // Mot de passe : lisible, sauf caché avec l'œil (et pas en saisie).
+                let masked = matches!(input, crate::model::FieldInput::Password { .. }) && super::field_input::is_hidden(ui.ctx(), line) && !ui.memory(|m| m.has_focus(id));
                 let r = ui.add_enabled(!super::field_input::locked(&it), egui::TextEdit::singleline(&mut note).id(id).password(masked).desired_width(w).char_limit(200));
-                let t = super::field_input::tools(ui, &lang, ("rcl_panel_tools", line), &it, tk::ICON_BUTTON, can_lock);
+                let t = super::field_input::tools(ui, &lang, ("rcl_panel_tools", line), &it, line, tk::ICON_BUTTON, can_lock);
                 if super::field_input::apply(doc, line, t) {
                     changed = true;
                 }

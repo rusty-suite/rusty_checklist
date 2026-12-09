@@ -26,6 +26,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     app.active = app.active.min(app.docs.len() - 1);
+    super::field_input::set_current_doc(ctx, app.docs[app.active].id);
     enforce_mode(app);
     panes::workspace(ctx, |ui| {
         panes::top_strip(ui, "rcl_tabs", tk::TABS_ROW, tk::BG_PANEL, |ui| tabs(app, ui));
@@ -442,7 +443,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, now: f64) {
         scroll_to_line: app.scroll_to_line.take(),
         scroll_to_page: app.scroll_to_page.take(),
         id: egui::Id::new(("rcl_pages", app.docs[app.active].id)),
-        can_lock: app.docs[app.active].remote.is_none(),
+        can_lock: app.docs[app.active].remote.as_ref().is_none_or(|r| r.can_edit_structure),
     };
     let i = app.active;
     let selected = app.docs[i].selected;

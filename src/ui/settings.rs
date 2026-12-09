@@ -58,6 +58,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let text = lang.t(if page.print_preview { "settings.on" } else { "settings.off" });
                 ui_kit::slider2(ui, &mut page.print_preview, &text);
             });
+            ui_kit::setting_row(ui, &lang.t("view.hide_passwords"), Some(&lang.t("view.hide_passwords_help")), |ui| {
+                let text = lang.t(if page.hide_passwords { "settings.on" } else { "settings.off" });
+                ui_kit::slider2(ui, &mut page.hide_passwords, &text);
+            });
             ui.separator();
             ui.add_enabled_ui(!checking, |ui| {
                 if ui_kit::button_icon(ui, ui_kit::icons::UPDATE, &lang.t("kit.update_check_now"), ui_kit::ButtonKind::Secondary).clicked() {

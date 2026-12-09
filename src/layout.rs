@@ -85,6 +85,9 @@ pub struct PageSetup {
     /// Aperçu d'impression : seulement les lignes imprimées (sans `noprint` ni choix vides).
     #[serde(default)]
     pub print_preview: bool,
+    /// Impression, PDF et exports : valeurs des mots de passe remplacées par des points.
+    #[serde(default)]
+    pub hide_passwords: bool,
 }
 
 fn default_margin() -> f32 {
@@ -93,7 +96,7 @@ fn default_margin() -> f32 {
 
 impl Default for PageSetup {
     fn default() -> Self {
-        Self { paper: Paper::A4, landscape: false, margin_mm: default_margin(), print_preview: false }
+        Self { paper: Paper::A4, landscape: false, margin_mm: default_margin(), print_preview: false, hide_passwords: false }
     }
 }
 

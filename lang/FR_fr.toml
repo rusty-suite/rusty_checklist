@@ -193,6 +193,8 @@ forget = "Retirer de la liste"
 new_blank = "Nouvelle checklist"
 
 [view]
+hide_passwords_help = "Impression, PDF et exports : les mots de passe sont remplacés par des points."
+hide_passwords = "Masquer les mots de passe à l'impression"
 title = "Affichage et papier"
 mode = "Affichage"
 screen = "Écran"
@@ -789,6 +791,8 @@ menu_tab = "Dupliquer…"
 menu_copy = "Copier vers une nouvelle liste…"
 
 [field]
+hide = "Cacher le mot de passe"
+show = "Afficher le mot de passe"
 generate = "Générer un mot de passe"
 copy = "Copier le mot de passe"
 lock = "Verrouiller : garder ce mot de passe (il ne sera plus modifié ni effacé pour une nouvelle liste)"

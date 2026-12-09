@@ -193,6 +193,8 @@ forget = "Remove from the list"
 new_blank = "New checklist"
 
 [view]
+hide_passwords_help = "Printing, PDF and exports: passwords are replaced with dots."
+hide_passwords = "Hide passwords when printing"
 title = "Display and paper"
 mode = "Display"
 screen = "Screen"
@@ -789,6 +791,8 @@ menu_tab = "Duplicate…"
 menu_copy = "Copy to a new list…"
 
 [field]
+hide = "Hide the password"
+show = "Show the password"
 generate = "Generate a password"
 copy = "Copy the password"
 lock = "Lock: keep this password (it will no longer be changed or cleared for a new list)"
