@@ -172,6 +172,43 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Sa propre liste du serveur : un bouton « Modifier la structure » (type des lignes,
+/// textes) ; pendant la modification, « Enregistrer et terminer ».
+fn structure_button(app: &mut App, ui: &mut egui::Ui) {
+    let i = app.active;
+    let Some(link) = app.docs.get(i).and_then(|d| d.remote.as_ref()) else { return };
+    if !link.can_edit_structure {
+        return;
+    }
+    let lang = app.lang.clone();
+    if !link.editing_structure {
+        let r = ui_kit::button_icon(ui, ph::PENCIL_SIMPLE, &lang.t("banner.edit_structure"), ButtonKind::Secondary).on_hover_text(lang.t("banner.structure_text"));
+        if r.clicked() {
+            if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+                link.editing_structure = true;
+            }
+            app.set_mode(DocMode::Edit);
+        }
+        return;
+    }
+    if ui_kit::button_icon(ui, ph::CHECK, &lang.t("banner.structure_done"), ButtonKind::Primary).on_hover_text(lang.t("banner.structure_text")).clicked() {
+        // Enregistrer d'abord s'il y a des changements, puis revenir à « Remplir ».
+        let dirty = app.docs.get(i).is_some_and(|d| d.is_dirty());
+        if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
+            if dirty {
+                link.finish_after_save = true;
+            } else {
+                link.editing_structure = false;
+            }
+        }
+        if dirty {
+            app.user_save(ui.ctx(), i);
+        } else {
+            app.set_mode(DocMode::Fill);
+        }
+    }
+}
+
 // ── Bandeau du document ─────────────────────────────────────────────────────
 
 /// Bandeau sous les onglets : modèle d'origine en édition (avec « Utiliser plutôt »), liste
@@ -185,10 +222,6 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
         (Tone::Warning, lang.t("banner.draft_title"), lang.t("banner.draft_text"), Some(("banner.save_now", 0)))
     } else if remote.is_some_and(|r| r.editing_template) || (remote.is_none() && editing && d.nature() == Nature::Template) {
         (Tone::Warning, lang.t("banner.template_title"), lang.t("banner.template_text"), Some(("banner.use_instead", 1)))
-    } else if remote.is_some_and(|r| r.editing_structure) {
-        (Tone::Warning, lang.t("banner.structure_title"), lang.t("banner.structure_text"), Some(("banner.structure_done", 3)))
-    } else if remote.is_some_and(|r| r.can_edit_structure) {
-        (Tone::Info, lang.t("banner.remote_title"), lang.t("remote.tab_note"), Some(("banner.edit_structure", 2)))
     } else if remote.is_some_and(|r| r.is_template) {
         (Tone::Info, lang.t("banner.remote_template_title"), lang.t("remote.is_template"), None)
     } else if remote.is_some() {
@@ -214,31 +247,6 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
     match clicked {
         Some(0) => app.user_save(ui.ctx(), app.active),
         Some(1) => app.use_open_template(),
-        // Sa propre liste du serveur : modifier la structure (type des lignes, textes).
-        Some(2) => {
-            let i = app.active;
-            if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
-                link.editing_structure = true;
-            }
-            app.set_mode(DocMode::Edit);
-        }
-        // Terminer : enregistrer d'abord s'il y a des changements, puis revenir à « Remplir ».
-        Some(3) => {
-            let i = app.active;
-            let dirty = app.docs.get(i).is_some_and(|d| d.is_dirty());
-            if let Some(link) = app.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
-                if dirty {
-                    link.finish_after_save = true;
-                } else {
-                    link.editing_structure = false;
-                }
-            }
-            if dirty {
-                app.user_save(ui.ctx(), i);
-            } else {
-                app.set_mode(DocMode::Fill);
-            }
-        }
         _ => {}
     }
 }
@@ -275,6 +283,7 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
             app.set_mode(DocMode::ALL[mi as usize]);
         }
     });
+    structure_button(app, ui);
     panes::group_separator(ui);
     if app.mode == DocMode::Text {
         let mut on = !app.settings.hide_text_preview;
