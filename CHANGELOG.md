@@ -8,6 +8,10 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Modification de la structure : bouton **« Annuler »** à côté de « Enregistrer et terminer » (la liste revient à la version du serveur).
+- Feuille : **Tab ou Entrée** passe à la note ou au champ suivant, **Maj+Tab** au précédent (les notes déjà écrites comprises).
+
 ## [0.22.3] - 2026-12-09
 
 ### Modifié
