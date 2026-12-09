@@ -8,6 +8,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Serveur : clic droit sur un modèle **« Mes listes de ce modèle… »** (listes en cours seulement, ouvrir ou « Nouvelle liste ») ; le modèle montre « N en cours ».
+- Clic droit sur une de mes listes du serveur : **« Marquer comme terminée » / « Rouvrir »** ; dans « Mes listes », les terminées sont atténuées et rangées à la fin.
+
+### Modifié
+- Ouvrir un modèle dans un dossier du serveur ouvre le modèle (Utiliser / Éditer), plus sa liste ; **« Utiliser » crée une nouvelle liste à chaque fois** (serveur v0.12.0 ou plus récent).
+
 ## [0.23.0] - 2026-12-09
 
 ### Ajouté
