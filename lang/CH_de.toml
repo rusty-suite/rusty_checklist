@@ -193,6 +193,8 @@ forget = "Aus der Liste entfernen"
 new_blank = "Neue Checkliste"
 
 [view]
+hide_passwords_help = "Drucken, PDF und Exporte: Passwörter werden durch Punkte ersetzt."
+hide_passwords = "Passwörter beim Drucken verbergen"
 title = "Anzeige und Papier"
 mode = "Anzeige"
 screen = "Bildschirm"
@@ -789,6 +791,8 @@ menu_tab = "Duplizieren…"
 menu_copy = "In eine neue Liste kopieren…"
 
 [field]
+hide = "Passwort verbergen"
+show = "Passwort anzeigen"
 generate = "Passwort generieren"
 copy = "Passwort kopieren"
 lock = "Sperren: dieses Passwort behalten (es wird nicht mehr geändert oder für eine neue Liste gelöscht)"
