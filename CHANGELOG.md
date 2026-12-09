@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.22.3] - 2026-12-09
+
 ### Modifié
 - « Modifier la structure » et « Enregistrer et terminer » : simple **bouton dans la barre d'outils**, plus de bandeau.
 
