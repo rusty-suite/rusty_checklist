@@ -395,9 +395,9 @@ impl App {
             return;
         }
         let Some(link) = &doc.remote else { return };
-        // Modèle ou structure en édition : le texte entier part au serveur, qui refuse s'il a
-        // changé depuis.
-        if link.editing_text() {
+        // Modèle ou structure en édition, ou verrou d'un mot de passe changé sur sa propre
+        // liste : le texte entier part au serveur, qui refuse s'il a changé depuis.
+        if link.editing_text() || (link.can_edit_structure && crate::remote::inputs_changed(&link.synced, &doc.doc)) {
             let (conn, path, base, text) = (link.conn.clone(), link.path.clone(), link.base.clone(), crate::markdown::write(&doc.doc));
             doc.dirty_since = None;
             let (tx, rx) = mpsc::channel();
@@ -1114,12 +1114,14 @@ impl App {
         let lang = self.lang.clone();
         let state = |s: State| lang.t(s.key());
         let generated = lang.tf("export.generated", &[("app", APP_NAME), ("date", &chrono::Local::now().format("%d.%m.%Y %H:%M").to_string())]);
+        // Mots de passe masqués si le réglage d'impression le demande (PDF, HTML, Markdown).
+        let exported = if self.settings.page.hide_passwords { crate::ui::field_input::mask_passwords(&doc.doc) } else { doc.doc.clone() };
         let bytes = match format {
             Format::Pdf => {
                 let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
-                crate::pdf::render(ctx, &doc.doc, &self.settings.page, &doc.name(), &footer)
+                crate::pdf::render(ctx, &exported, &self.settings.page, &doc.name(), &footer)
             }
-            _ => export::render(&doc.doc, format, &export::Labels { state: &state, generated }).into_bytes(),
+            _ => export::render(&exported, format, &export::Labels { state: &state, generated }).into_bytes(),
         };
         match std::fs::write(&dest, bytes) {
             Ok(()) => {
@@ -1483,7 +1485,8 @@ impl App {
         let Some(doc) = self.current() else { return };
         let lang = self.lang.clone();
         let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
-        let bytes = crate::pdf::render(ctx, &doc.doc, &self.settings.page, &doc.name(), &footer);
+        let printed = if self.settings.page.hide_passwords { crate::ui::field_input::mask_passwords(&doc.doc) } else { doc.doc.clone() };
+        let bytes = crate::pdf::render(ctx, &printed, &self.settings.page, &doc.name(), &footer);
         let dir = std::env::temp_dir().join("rusty_checklist_print");
         let file = dir.join(crate::explorer::safe_file_name(&doc.name()).replace(".md", ".pdf"));
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, bytes)) {

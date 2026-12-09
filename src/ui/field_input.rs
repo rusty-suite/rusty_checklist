@@ -2,11 +2,13 @@
 //! et à la vue écran : boutons à droite de la valeur.
 //!
 //! - Date : bouton calendrier du kit (`rusty_ui::calendar_button`), date `jj.mm.aaaa`.
-//! - Mot de passe : « Générer » (aléatoire du système, voir `crate::password`), « Copier »,
-//!   et le verrou : verrouillé, la valeur ne se modifie plus et ne se régénère plus, pour
-//!   conserver celui qui a été créé. Le verrou est écrit dans le fichier
-//!   (`<!-- password locked -->`) : seulement pour une liste de ce poste (une liste d'un
-//!   serveur ne reçoit que des cases et des valeurs).
+//! - Mot de passe : lisible par défaut ; l'œil le cache à l'écran (pour cette séance, par
+//!   ligne) ; « Générer » (aléatoire du système, voir `crate::password`), « Copier », et le
+//!   verrou : verrouillé, la valeur ne se modifie plus et ne se régénère plus, pour conserver
+//!   celui qui a été créé. Le verrou est écrit dans le fichier (`<!-- password locked -->`) :
+//!   liste de ce poste, ou sa propre liste du serveur (le texte entier y est envoyé).
+//! - Impression, PDF, exports : mots de passe masqués si le réglage le demande
+//!   (`mask_passwords`).
 
 use crate::lang::Lang;
 use crate::model::{FieldInput, Item, ItemKind};
@@ -37,12 +39,46 @@ pub fn locked(it: &Item) -> bool {
     input_of(it) == FieldInput::Password { locked: true }
 }
 
-/// Valeur à afficher hors saisie : masquée pour un mot de passe.
-pub fn shown(it: &Item) -> String {
+/// Onglet affiché (identifiant), posé à chaque image par la section Checklist : l'état
+/// « caché » d'un mot de passe est propre à un onglet et à une ligne.
+pub fn set_current_doc(ctx: &egui::Context, doc: u64) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("rcl_pw_doc"), doc));
+}
+
+fn hidden_key(ctx: &egui::Context, line: usize) -> egui::Id {
+    let doc: u64 = ctx.data(|d| d.get_temp(egui::Id::new("rcl_pw_doc"))).unwrap_or(0);
+    egui::Id::new(("rcl_pw_hidden", doc, line))
+}
+
+/// Le mot de passe de la ligne `line` est-il caché à l'écran (œil) ? Lisible par défaut.
+pub fn is_hidden(ctx: &egui::Context, line: usize) -> bool {
+    ctx.data(|d| d.get_temp(hidden_key(ctx, line))).unwrap_or(false)
+}
+
+fn set_hidden(ctx: &egui::Context, line: usize, hidden: bool) {
+    let key = hidden_key(ctx, line);
+    ctx.data_mut(|d| d.insert_temp(key, hidden));
+}
+
+/// Valeur à afficher hors saisie : un mot de passe caché (œil) est masqué.
+pub fn shown(ctx: &egui::Context, it: &Item, line: usize) -> String {
     match input_of(it) {
-        FieldInput::Password { .. } => crate::password::masked(&it.note),
+        FieldInput::Password { .. } if is_hidden(ctx, line) => crate::password::masked(&it.note),
         _ => it.note.clone(),
     }
+}
+
+/// Copie du document pour l'impression et les exports : valeurs des mots de passe remplacées
+/// par des points (réglage « Masquer les mots de passe à l'impression »).
+pub fn mask_passwords(doc: &crate::model::Document) -> crate::model::Document {
+    let mut out = doc.clone();
+    for i in out.item_indices().collect::<Vec<_>>() {
+        let masked = out.item(i).is_some_and(|it| matches!(input_of(it), FieldInput::Password { .. }) && !it.note.is_empty());
+        if masked {
+            out.edit_item(i, |x| x.note = crate::password::masked(&x.note));
+        }
+    }
+    out
 }
 
 /// Largeur des boutons de `input` pour des boutons de côté `size`.
@@ -51,13 +87,13 @@ pub fn width(input: FieldInput, size: f32, can_lock: bool) -> f32 {
     match input {
         FieldInput::Text => 0.0,
         FieldInput::Date => size + gap,
-        FieldInput::Password { .. } => (size + gap) * if can_lock { 3.0 } else { 2.0 },
+        FieldInput::Password { .. } => (size + gap) * if can_lock { 4.0 } else { 3.0 },
     }
 }
 
 /// Boutons du champ `it` (rangée horizontale, de côté `size`). `can_lock` : le verrou peut
 /// être écrit (liste de ce poste).
-pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: &Item, size: f32, can_lock: bool) -> Tools {
+pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: &Item, line: usize, size: f32, can_lock: bool) -> Tools {
     let mut out = Tools::default();
     ui.spacing_mut().item_spacing.x = 2.0;
     match input_of(it) {
@@ -69,6 +105,12 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
             }
         }
         FieldInput::Password { locked } => {
+            // Œil : cacher (ou montrer) le mot de passe à l'écran.
+            let hidden = is_hidden(ui.ctx(), line);
+            let (eye, tip) = if hidden { (ph::EYE, "field.show") } else { (ph::EYE_SLASH, "field.hide") };
+            if mini_button(ui, eye, &lang.t(tip), size, !it.note.is_empty(), None).clicked() {
+                set_hidden(ui.ctx(), line, !hidden);
+            }
             if mini_button(ui, ph::ARROWS_CLOCKWISE, &lang.t("field.generate"), size, !locked, None).clicked() {
                 out.value = crate::password::generate(crate::password::DEFAULT_LEN);
             }
@@ -113,4 +155,27 @@ pub fn apply(doc: &mut crate::model::Document, line: usize, t: Tools) -> bool {
         changed = true;
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printing_masks_password_values_only() {
+        let doc = crate::markdown::parse("- Wi-Fi {Kp7#mWq2} <!-- password locked -->\n- Client {Exemple SA}\n- Vide {} <!-- password -->\n");
+        let out = crate::markdown::write(&mask_passwords(&doc));
+        assert!(!out.contains("Kp7#mWq2") && out.contains("<!-- password locked -->"), "{out}");
+        assert!(out.contains("- Client {Exemple SA}") && out.contains("- Vide {} <!-- password -->"), "{out}");
+    }
+
+    #[test]
+    fn a_lock_change_needs_the_whole_text() {
+        let a = crate::markdown::parse("- Wi-Fi {x} <!-- password -->\n- [ ] t\n");
+        let mut b = a.clone();
+        b.edit_item(1, |it| it.kind = crate::model::ItemKind::Task(crate::model::TaskStatus::Done));
+        assert!(!crate::remote::inputs_changed(&a, &b), "une case seule : instructions habituelles");
+        b.edit_item(0, |it| it.input = FieldInput::Password { locked: true });
+        assert!(crate::remote::inputs_changed(&a, &b));
+    }
 }

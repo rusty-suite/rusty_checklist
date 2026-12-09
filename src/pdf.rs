@@ -77,6 +77,10 @@ impl Writer {
 
 /// Construit le PDF de la checklist (lignes imprimées, au format choisi).
 pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &str, footer: &dyn Fn(usize, usize) -> String) -> Vec<u8> {
+    // L'œil des mots de passe ne vaut que pour l'écran : le PDF suit seulement le réglage
+    // « Masquer les mots de passe à l'impression » (appliqué par l'appelant). Onglet fictif :
+    // aucun mot de passe caché ici ; la section Checklist remet le vrai à l'image suivante.
+    crate::ui::field_input::set_current_doc(ctx, u64::MAX);
     let (pw, ph) = setup.page_pt();
     let margin = setup.margin_pt();
     let (cw, _) = setup.content_pt();

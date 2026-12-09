@@ -67,6 +67,17 @@ impl RemoteLink {
     }
 }
 
+/// Le type de saisie d'un champ a changé (verrou d'un mot de passe…) : ce n'est ni une
+/// case ni une valeur, le serveur doit recevoir le texte entier.
+pub fn inputs_changed(synced: &crate::model::Document, doc: &crate::model::Document) -> bool {
+    use crate::model::LineKind;
+    synced.lines.len() != doc.lines.len()
+        || synced.lines.iter().zip(&doc.lines).any(|(a, b)| match (&a.kind, &b.kind) {
+            (LineKind::Item(x), LineKind::Item(y)) => x.input != y.input,
+            _ => false,
+        })
+}
+
 /// Une instruction : la ligne, la nouvelle valeur et la valeur vue avant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Op {

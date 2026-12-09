@@ -193,6 +193,8 @@ forget = "Rimuovi dall'elenco"
 new_blank = "Nuova checklist"
 
 [view]
+hide_passwords_help = "Stampa, PDF ed esportazioni: le password sono sostituite da punti."
+hide_passwords = "Nascondere le password in stampa"
 title = "Visualizzazione e carta"
 mode = "Visualizzazione"
 screen = "Schermo"
@@ -789,6 +791,8 @@ menu_tab = "Duplica…"
 menu_copy = "Copia in una nuova lista…"
 
 [field]
+hide = "Nascondi la password"
+show = "Mostra la password"
 generate = "Genera una password"
 copy = "Copia la password"
 lock = "Blocca: mantieni questa password (non sarà più modificata né cancellata per una nuova lista)"
