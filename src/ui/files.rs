@@ -641,7 +641,8 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
                 item(ui, "files.use_template", MenuAction::UseTemplate);
                 item(ui, "lists.menu", MenuAction::TemplateLists);
             }
-            if !r.is_dir && r.mine {
+            // Seulement ses listes : un modèle n'est jamais « terminé ».
+            if !r.is_dir && r.mine && r.state != "start" && !e.nature.is_template() {
                 if r.finished {
                     item(ui, "lists.reopen", MenuAction::Finish(false));
                 } else {
@@ -741,6 +742,8 @@ fn preview(app: &mut App, ui: &mut egui::Ui, entries: &[Entry]) {
     }
     let place = match &e.target {
         Target::LocalFile(p) | Target::LocalDir(p) => p.parent().map(|d| d.display().to_string()).unwrap_or_default(),
+        // Mes listes : leur espace, jamais le nom de fichier (identifiant caché).
+        Target::Remote(r) if r.path.starts_with('~') => lang.t("web.my_lists"),
         Target::Remote(r) => r.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_else(|| r.path.clone()),
         Target::Example(_) => lang.t("files.examples"),
     };

@@ -17,11 +17,12 @@ pub struct RemoteLink {
     /// Dernier état confirmé par le serveur : la base des instructions (valeurs vues avant).
     pub synced: crate::model::Document,
     pub version: u64,
-    /// Changer les cases (liste partagée ou sa liste ; jamais un modèle).
+    /// Changer les cases (liste partagée, sa liste, ou modèle dont la copie se crée).
     pub can_fill: bool,
     /// Nom affiché (onglet) : celui de la checklist de travail, ou du modèle.
     pub name: String,
-    /// Modèle ouvert en lecture (jamais rempli : voir `can_fill`).
+    /// Modèle : la première modification crée une nouvelle copie, où va la suite ; le modèle
+    /// lui-même ne change jamais.
     pub is_template: bool,
     /// Checklist de travail du compte (son espace personnel).
     pub mine: bool,
@@ -48,8 +49,8 @@ impl RemoteLink {
             path: data.path.clone(),
             synced: crate::markdown::parse(&data.text),
             version: data.version,
-            // Un modèle ne se remplit pas (lecture seule) : « Utiliser ce modèle » crée une liste.
-            can_fill: data.fill || (data.copy && !is_template),
+            // Modèle : écrire dedans crée sa copie (le serveur l'indique par `moved`), où va la suite.
+            can_fill: data.fill || data.copy,
             name: data.name.clone(),
             is_template,
             mine: data.mine,

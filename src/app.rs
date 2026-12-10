@@ -856,11 +856,13 @@ impl App {
                 self.remote_ui.results = None;
                 self.remote_ui.navigate(&ctx, r.path.clone());
             }
-            // Modèle (du serveur ou de ce poste) : modèle et liste restent **séparés**. On
-            // demande toujours ce qu'on veut en faire : « Utiliser » crée une nouvelle liste
-            // nommée, « Éditer » ouvre le modèle lui-même (avec le droit). Un modèle ne se
-            // remplit jamais et ne devient jamais une liste (« Ne plus demander » : seulement
-            // le nom de la nouvelle liste).
+            // Modèle du serveur : c'est **le modèle** qui s'ouvre (jamais une de mes listes). En
+            // mode normal, écrire dedans crée une nouvelle copie et la suite est enregistrée
+            // dans cette copie ; le modèle ne change pas. « Utiliser… », ses listes et
+            // « Éditer » sont au clic droit et dans l'aperçu.
+            Target::Remote(r) if e.nature.is_template() => self.remote_ui.open(&ctx, r.path.clone()),
+            // Modèle de ce poste : le remplir changerait le fichier lui-même ; on demande
+            // (« Ne plus demander » : seulement le nom de la copie).
             _ if e.nature.is_template() => self.ask_template(e, self.settings.use_on_double_click),
             Target::LocalFile(p) => self.open(p),
             Target::Remote(r) => self.remote_ui.open(&ctx, r.path.clone()),
