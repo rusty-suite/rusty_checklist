@@ -173,7 +173,8 @@ pub fn build(ty: LineType, text: &str, noprint: bool, old: Option<&LineKind>) ->
                 _ => ItemKind::Field,
             };
             // La note d'une case devient le contenu du champ, et inversement.
-            markdown::item_line(&Item { prefix: bullet, kind, label: text, note, noprint, input })
+            // La marque d'avancement (`count` / `nocount`) choisie reste.
+            markdown::item_line(&Item { prefix: bullet, kind, label: text, note, noprint, input, count: old_item.and_then(|it| it.count) })
         }
         LineType::Text => {
             let mut s = text;
@@ -221,7 +222,7 @@ pub fn insert(doc: &mut Document, after: Option<usize>, ty: LineType, text: &str
     let above = after.and_then(|i| doc.lines.get(i)).map(|l| l.kind.clone());
     let template = match (&above, ty) {
         (Some(LineKind::Item(it)), t) if t.is_field() || matches!(t, LineType::Task | LineType::Choice) => {
-            Some(LineKind::Item(Item { prefix: it.prefix.clone(), kind: ItemKind::Field, label: String::new(), note: String::new(), noprint: false, input: FieldInput::Text }))
+            Some(LineKind::Item(Item { prefix: it.prefix.clone(), kind: ItemKind::Field, label: String::new(), note: String::new(), noprint: false, input: FieldInput::Text, count: None }))
         }
         _ => None,
     };
@@ -337,6 +338,10 @@ pub fn outline(doc: &Document) -> Vec<OutlineItem> {
                 cur.lines += 1;
                 if it.kind == ItemKind::Field {
                     cur.fields += 1;
+                    continue;
+                }
+                // Hors avancement (choix sans `<!-- count -->`, `<!-- nocount -->`).
+                if !it.counts() {
                     continue;
                 }
                 cur.total += 1;
@@ -619,7 +624,8 @@ mod tests {
         let o = outline(&d);
         assert_eq!(o.len(), 3);
         assert_eq!((o[0].title.as_str(), o[0].fields), ("", 1));
-        assert_eq!((o[1].done, o[1].progress, o[1].refused, o[1].total), (1, 1, 1, 3));
+        // Le choix « (Pas OK) z » ne compte pas dans l'avancement (pas de `<!-- count -->`).
+        assert_eq!((o[1].done, o[1].progress, o[1].refused, o[1].total), (1, 1, 0, 2));
         assert_eq!((o[2].title.as_str(), o[2].fields, o[2].total), ("Remarques", 1, 0));
     }
 

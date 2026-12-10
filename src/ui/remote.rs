@@ -203,6 +203,10 @@ pub fn error_text(lang: &crate::lang::Lang, e: &RemoteError) -> String {
         RemoteError::Network(detail) => format!("{} ({detail})", lang.t("remote.err_network")),
         RemoteError::TwoFactor(_) => lang.t("remote.code_needed"),
         RemoteError::Conflict => lang.t("remote.err_conflict"),
+        RemoteError::Version(v) => match v.message_key() {
+            Some((key, version)) => lang.tf(key, &[("version", version)]),
+            None => lang.t("web.msg_error"),
+        },
     }
 }
 

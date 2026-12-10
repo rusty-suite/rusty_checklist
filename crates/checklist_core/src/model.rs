@@ -111,6 +111,18 @@ pub struct Item {
     pub noprint: bool,
     /// Type de saisie d'un champ (`<!-- date -->`, `<!-- password -->`…) ; `Text` ailleurs.
     pub input: FieldInput,
+    /// Compté dans l'avancement : `<!-- count -->` (oui), `<!-- nocount -->` (non), `None` :
+    /// la règle par défaut ([`Item::counts`]).
+    pub count: Option<bool>,
+}
+
+impl Item {
+    /// La ligne compte-t-elle dans l'avancement ? Par défaut, oui pour une tâche ou un champ,
+    /// non pour un choix `( )` (une question OK / Pas OK n'est pas du travail à faire) ; la
+    /// marque de la ligne l'emporte.
+    pub fn counts(&self) -> bool {
+        self.count.unwrap_or(!matches!(self.kind, ItemKind::Choice(_)))
+    }
 }
 
 /// Une ligne du fichier.
@@ -167,6 +179,19 @@ impl Document {
             LineKind::Heading { level: 1, text, .. } => Some(text.as_str()),
             _ => None,
         })
+    }
+
+    /// Premier titre de la liste, quel que soit son niveau (nom proposé à l'export).
+    pub fn first_heading(&self) -> Option<&str> {
+        self.lines.iter().find_map(|l| match &l.kind {
+            LineKind::Heading { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Nom de fichier d'export : le premier titre, valable sous Windows ; `fallback` sinon.
+    pub fn export_name(&self, fallback: &str) -> String {
+        crate::fsio::windows_file_name(self.first_heading().unwrap_or(fallback), fallback)
     }
 
     /// Index des lignes de case ou de champ.

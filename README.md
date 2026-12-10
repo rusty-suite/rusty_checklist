@@ -16,6 +16,7 @@ et signée, portable).
 | `- ( ) texte` | choix ; `(OK)` `(Pas OK)` |
 | `- Client {}` ou `### Client {}` | zone de texte seule |
 | `<!-- noprint -->` en fin de ligne | ligne (ou section d'un titre) absente du rapport |
+| `<!-- count -->` / `<!-- nocount -->` en fin de ligne | compter la ligne dans l'avancement, ou non (par défaut : tâches et champs oui, choix `( )` non) |
 
 Les blocs de code et le code en ligne ne sont jamais interprétés.
 
