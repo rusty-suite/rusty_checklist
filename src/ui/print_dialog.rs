@@ -17,8 +17,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 /// Largeur de l'aperçu de la page dans la fenêtre.
-const PREVIEW_W: f32 = 340.0;
-const PREVIEW_H: f32 = 440.0;
+const PREVIEW_W: f32 = 300.0;
+const PREVIEW_H: f32 = 380.0;
 
 /// Où envoyer le document.
 #[derive(Clone, Debug, PartialEq)]
@@ -185,18 +185,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(tk::SPACE_3);
                 // ── Réglages ──
                 ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    ui_kit::setting_row(ui, &lang.t("print.printer"), None, |ui| {
-                        if loading {
-                            ui.spinner();
-                        } else {
-                            let labels: Vec<String> = dests.iter().map(|d| dest_label(&lang, state, d)).collect();
-                            let mut i = dest.as_ref().and_then(|d| dests.iter().position(|x| x == d)).unwrap_or(0);
-                            if ui_kit::select(ui, "rcl_print_dest", &mut i, &labels) {
-                                dest = dests.get(i).cloned();
-                            }
+                    ui.set_width(340.0);
+                    // Imprimante : libellé au-dessus (les noms d'imprimante sont souvent longs).
+                    ui.label(Text::Label.rich(lang.t("print.printer")).color(tk::TEXT_SECONDARY));
+                    if loading {
+                        ui.spinner();
+                    } else {
+                        let labels: Vec<String> = dests.iter().map(|d| dest_label(&lang, state, d)).collect();
+                        let mut i = dest.as_ref().and_then(|d| dests.iter().position(|x| x == d)).unwrap_or(0);
+                        if ui_kit::select(ui, "rcl_print_dest", &mut i, &labels) {
+                            dest = dests.get(i).cloned();
                         }
-                    });
+                    }
+                    ui.add_space(tk::SPACE_1);
                     // Serveur connecté mais sans imprimante partagée (ou trop ancien) : dit pourquoi.
                     match &state.server {
                         Some(Err(e)) => {

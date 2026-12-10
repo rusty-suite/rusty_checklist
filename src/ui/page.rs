@@ -648,10 +648,15 @@ pub fn thumbnail(ui: &mut egui::Ui, doc: &Document, setup: &layout::PageSetup, p
     let mut y = 0.0;
     for &b in blocks_of_page {
         let line = blocks[b].line;
+        // Hauteur du bloc mis en forme à cette échelle : en petit, egui arrondit les largeurs
+        // des caractères et une ligne peut passer à la ligne plus tôt qu'en taille réelle (la
+        // hauteur mesurée à l'échelle 1 ferait alors chevaucher la ligne suivante).
+        let mut height = blocks[b].height;
         if let Some(laid) = lay_printed(ui.ctx(), &doc.lines[line].kind, &doc.lines[line].raw, line, cw, s) {
             draw(ui, &painter, origin + Vec2::new(0.0, y * s), s, cw, &laid, lang, &mut copy, Interact::No);
+            height = height.max(laid.height);
         }
-        y += blocks[b].height;
+        y += height;
     }
     pages.len()
 }
