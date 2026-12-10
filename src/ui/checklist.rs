@@ -105,7 +105,10 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
         .iter()
         .map(|d| {
             let n = d.nature();
-            pe::DocTab { icon: n.icon(), icon_color: n.color(), title: d.name(), dirty: d.is_dirty(), hover: d.path.display().to_string() }
+            // Survol : liste du serveur → seulement le nom choisi (jamais l'identifiant caché
+            // du fichier) ; fichier de ce poste → son chemin.
+            let hover = if d.remote.is_some() { d.name() } else { d.path.display().to_string() };
+            pe::DocTab { icon: n.icon(), icon_color: n.color(), title: d.name(), dirty: d.is_dirty(), hover }
         })
         .collect();
     let mut detach = None;
