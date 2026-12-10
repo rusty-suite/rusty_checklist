@@ -424,10 +424,16 @@ impl App {
             return;
         }
         // Liste en lecture seule pour ce compte : la modification est annulée tout de suite.
+        // Modèle : il ne se remplit jamais ; on propose d'en créer une liste.
         if !link.can_fill {
+            let template = link.is_template;
             doc.doc = link.synced.clone();
             doc.dirty_since = None;
-            self.toasts.push(Tone::Warning, self.lang.t("web.msg_unsaved"), self.lang.t("web.msg_refused"));
+            if template {
+                self.use_open_template();
+            } else {
+                self.toasts.push(Tone::Warning, self.lang.t("web.msg_unsaved"), self.lang.t("web.msg_refused"));
+            }
             return;
         }
         let ops = crate::remote::diff(&link.synced, &doc.doc);
@@ -850,12 +856,11 @@ impl App {
                 self.remote_ui.results = None;
                 self.remote_ui.navigate(&ctx, r.path.clone());
             }
-            // Modèle du serveur : il s'ouvre lui-même (sa première modification crée une liste,
-            // comme sur la page web) ; « Utiliser… », ses listes et « Éditer » sont au clic droit
-            // et dans l'aperçu.
-            Target::Remote(r) if e.nature.is_template() => self.remote_ui.open(&ctx, r.path.clone()),
-            // Modèle de ce poste : le remplir changerait le fichier lui-même ; on demande
-            // (« Ne plus demander » : seulement le nom de la copie).
+            // Modèle (du serveur ou de ce poste) : modèle et liste restent **séparés**. On
+            // demande toujours ce qu'on veut en faire : « Utiliser » crée une nouvelle liste
+            // nommée, « Éditer » ouvre le modèle lui-même (avec le droit). Un modèle ne se
+            // remplit jamais et ne devient jamais une liste (« Ne plus demander » : seulement
+            // le nom de la nouvelle liste).
             _ if e.nature.is_template() => self.ask_template(e, self.settings.use_on_double_click),
             Target::LocalFile(p) => self.open(p),
             Target::Remote(r) => self.remote_ui.open(&ctx, r.path.clone()),
