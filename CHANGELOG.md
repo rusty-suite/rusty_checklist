@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.26.1] - 2026-12-10
+
 ### Corrigé
 - Modèle et liste sont maintenant strictement séparés : ouvrir un modèle du serveur demande toujours ce qu'on veut en faire (« Utiliser » crée une nouvelle liste nommée, « Éditer » ouvre le modèle avec le droit), comme pour un modèle de ce poste. Un modèle ouvert est en lecture seule et ne se transforme plus en liste quand on coche une case : la fenêtre « Utiliser ce modèle » s'ouvre à la place.
 
