@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.26.0] - 2026-12-10
+
 ### Ajouté
 - **Fenêtre Imprimer** (Ctrl+P, bouton Imprimer) : aperçu des pages tel qu'imprimé, choix de l'imprimante — celles du poste, ou celles **partagées par le serveur** connecté (serveur v0.14) —, papier et orientation, nombre de copies, mots de passe masqués ou non. Le document est envoyé **directement** à l'imprimante avec son papier et son orientation (le lecteur PDF du système n'impose plus ses réglages) ; « Ouvrir le PDF » reste proposé.
 - **Avancement** : les choix `( )` ne comptent plus par défaut ; marque `<!-- count -->` en fin de ligne pour compter un choix, `<!-- nocount -->` pour ne pas compter une tâche ; réglage « Compter dans l'avancement » de la ligne sélectionnée (mode Éditer) et bouton « Compté » du mode Texte. Les filtres par état montrent toujours toutes les cases.
