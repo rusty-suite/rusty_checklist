@@ -8,6 +8,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- **Ouvrir un modèle dans un dossier du serveur** montrait une de mes listes au lieu du modèle : le modèle s'ouvre maintenant lui-même ; sa première modification crée une nouvelle liste (nom demandé). « Utiliser ce modèle », « Mes listes de ce modèle… » et « Éditer » restent au clic droit et dans l'aperçu.
+
 ## [0.25.0] - 2026-12-09
 
 ### Ajouté
