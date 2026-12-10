@@ -266,6 +266,12 @@ pub struct NoteFeed {
     pub items: Vec<Note>,
 }
 
+/// Imprimante partagée par le serveur (`GET /api/printers`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ServerPrinter {
+    pub name: String,
+}
+
 /// Compatibilité client / serveur (charte Rusty Suite, section 14), au même endroit pour les
 /// deux côtés : le serveur se présente avec ces valeurs (`GET /api/info`), le programme les
 /// compare avant d'utiliser une fonction.
@@ -291,7 +297,9 @@ pub mod compat {
     pub const TEMPLATE_FIRST: &str = "template_first";
     /// Génération réglable des mots de passe (marqueur `password` étendu).
     pub const PWGEN: &str = "pwgen";
+    /// Impression sur les imprimantes partagées par le serveur (`/api/printers`, `/api/print`).
+    pub const PRINT: &str = "print";
 
     /// Capacités annoncées par le serveur de cette version.
-    pub const FEATURES: [&str; 6] = [COPIES, FINISH, WEB_TICKET, OWN_STRUCTURE, TEMPLATE_FIRST, PWGEN];
+    pub const FEATURES: [&str; 7] = [COPIES, FINISH, WEB_TICKET, OWN_STRUCTURE, TEMPLATE_FIRST, PWGEN, PRINT];
 }

@@ -53,6 +53,16 @@ pub enum Shape {
 
 /// Met en forme une ligne à l'échelle `s` (pixels par point) pour une largeur utile `w` (points).
 pub fn lay(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32, s: f32) -> Option<Laid> {
+    lay_mode(ctx, kind, raw, line, w, s, false)
+}
+
+/// Comme [`lay`], pour l'impression (PDF, aperçu) : une case sans note prend toute la
+/// largeur (à l'écran, la place de la note reste libre pour cliquer et en écrire une).
+pub fn lay_printed(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32, s: f32) -> Option<Laid> {
+    lay_mode(ctx, kind, raw, line, w, s, true)
+}
+
+fn lay_mode(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32, s: f32, printed: bool) -> Option<Laid> {
     let galley = |text: &str, style: Text, size: f32, color: egui::Color32, width: f32| -> Arc<egui::Galley> {
         let mut job = super::inline(text, style, color);
         for section in &mut job.sections {
@@ -78,6 +88,7 @@ pub fn lay(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32,
             let after_box = w - indent - m::BOX - m::BOX_GAP;
             let (label_w, note_w) = match it.kind {
                 ItemKind::Field => (after_box * 0.4, after_box * 0.6 - m::BOX_GAP),
+                _ if printed && it.note.is_empty() => (after_box, 0.0),
                 _ => (after_box * (1.0 - m::NOTE_SHARE) - m::BOX_GAP, after_box * m::NOTE_SHARE),
             };
             let state = it.kind.state(&it.note);
@@ -122,14 +133,16 @@ pub enum Lines {
 
 pub fn measure(ctx: &egui::Context, doc: &Document, setup: &layout::PageSetup, lines: Lines, paged: bool) -> (Vec<Block>, Vec<Vec<usize>>) {
     let (cw, ch) = setup.content_pt();
+    let lines_kind = lines;
     let lines: Vec<usize> = match lines {
         Lines::All => (0..doc.lines.len()).collect(),
         Lines::Printed => crate::export::printable(doc),
         Lines::PrintedFillable => crate::export::printable_lines(doc, true),
     };
+    let printed = lines_kind == Lines::Printed;
     let blocks: Vec<Block> = lines
         .iter()
-        .filter_map(|&i| lay(ctx, &doc.lines[i].kind, &doc.lines[i].raw, i, cw, 1.0))
+        .filter_map(|&i| lay_mode(ctx, &doc.lines[i].kind, &doc.lines[i].raw, i, cw, 1.0, printed))
         .map(|l| {
             let level = match &doc.lines[l.line].kind {
                 LineKind::Heading { level, .. } => Some(*level),
@@ -635,7 +648,7 @@ pub fn thumbnail(ui: &mut egui::Ui, doc: &Document, setup: &layout::PageSetup, p
     let mut y = 0.0;
     for &b in blocks_of_page {
         let line = blocks[b].line;
-        if let Some(laid) = lay(ui.ctx(), &doc.lines[line].kind, &doc.lines[line].raw, line, cw, s) {
+        if let Some(laid) = lay_printed(ui.ctx(), &doc.lines[line].kind, &doc.lines[line].raw, line, cw, s) {
             draw(ui, &painter, origin + Vec2::new(0.0, y * s), s, cw, &laid, lang, &mut copy, Interact::No);
         }
         y += blocks[b].height;

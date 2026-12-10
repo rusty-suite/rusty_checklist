@@ -483,6 +483,29 @@ impl Connection {
         Ok(())
     }
 
+    /// Imprimantes partagées par le serveur.
+    pub fn printers(&self) -> Result<Vec<crate::protocol::ServerPrinter>, RemoteError> {
+        self.feature(crate::protocol::compat::PRINT, || self.get("/api/printers"))
+    }
+
+    /// Envoie un PDF à une imprimante du serveur (papier et orientation : ceux du PDF).
+    pub fn print(&self, printer: &str, title: &str, copies: u32, pdf: &[u8]) -> Result<(), RemoteError> {
+        self.feature(crate::protocol::compat::PRINT, || {
+            let seen = Arc::new(Mutex::new(None));
+            let url = format!("{}/api/print?printer={}&title={}&copies={copies}", self.base, enc(printer), enc(title));
+            self.agent
+                .post(&url)
+                .set("Cookie", &self.cookie)
+                .set("X-CSRF", &self.csrf)
+                .set("Content-Type", "application/pdf")
+                // Impression de plusieurs pages : plus long qu'une requête ordinaire.
+                .timeout(Duration::from_secs(120))
+                .send_bytes(pdf)
+                .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+            Ok(())
+        })
+    }
+
     /// Instruction de modification d'une case ou d'une note, avec la valeur vue avant.
     pub fn edit(&self, path: &str, line: usize, state: Option<&str>, note: Option<&str>, expect_state: Option<&str>, expect_note: Option<&str>) -> Result<EditReply, RemoteError> {
         let body = serde_json::json!({ "path": path, "line": line, "state": state, "note": note, "expect_state": expect_state, "expect_note": expect_note });

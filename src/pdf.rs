@@ -9,7 +9,7 @@
 
 use crate::layout::{metrics as m, PageSetup};
 use crate::model::{Document, ItemKind, State};
-use crate::ui::page::{lay, measure, Laid, Lines, Shape};
+use crate::ui::page::{lay_printed, measure, Laid, Lines, Shape};
 use egui::Color32;
 use std::collections::BTreeMap;
 #[cfg(test)]
@@ -67,8 +67,11 @@ impl Writer {
                 let f = font_index(&section.format.font_id.family);
                 let Some(gid) = self.faces[f].glyph_index(g.chr) else { continue };
                 self.used[f].insert(gid.0, g.chr);
-                let px = x + row.rect.min.x + g.pos.x;
-                let py = page_h - (y + row.rect.min.y + g.pos.y);
+                // `g.pos` : ligne de base **par rapport au bloc** (egui 0.31), décalage de sa
+                // ligne compris. Y ajouter `row.rect.min` le comptait deux fois : la deuxième
+                // ligne d'un libellé passait sur la ligne suivante.
+                let px = x + g.pos.x;
+                let py = page_h - (y + g.pos.y);
                 let _ = writeln!(out, "BT {} rg /F{f} {:.2} Tf 1 0 0 1 {:.2} {:.2} Tm <{:04X}> Tj ET", rgb(section.format.color), section.format.font_id.size, px, py, gid.0);
             }
         }
@@ -93,7 +96,7 @@ pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &st
         let mut y = margin;
         for &b in page {
             let line = blocks[b].line;
-            if let Some(laid) = lay(ctx, &doc.lines[line].kind, &doc.lines[line].raw, line, cw, 1.0) {
+            if let Some(laid) = lay_printed(ctx, &doc.lines[line].kind, &doc.lines[line].raw, line, cw, 1.0) {
                 draw(&mut w, &mut ops, &laid, margin, y, cw, ph);
             }
             y += blocks[b].height;
@@ -315,6 +318,28 @@ mod tests {
         std::fs::write(out, pdf).unwrap();
     }
 
+    /// Un libellé sur deux lignes reste dans la hauteur de son bloc (la deuxième ligne
+    /// passait sur la case suivante : décalage de ligne compté deux fois).
+    #[test]
+    fn wrapped_label_stays_inside_its_block() {
+        let ctx = ctx();
+        let doc = crate::markdown::parse("- [ ] Configurer la sauvegarde automatique du profil utilisateur vers le serveur de fichiers chaque soir à 22 h, puis vérifier la restauration complète
+");
+        let setup = PageSetup::default();
+        let laid = lay_printed(&ctx, &doc.lines[0].kind, &doc.lines[0].raw, 0, setup.content_pt().0, 1.0).unwrap();
+        let Shape::Item { label, .. } = &laid.kind else { panic!("case attendue") };
+        assert!(label.rows.len() >= 2, "le libellé doit passer à la ligne");
+        let (top, page_h) = (100.0, 842.0);
+        let mut w = Writer::new();
+        let mut ops = String::new();
+        draw(&mut w, &mut ops, &laid, 50.0, top, setup.content_pt().0, page_h);
+        // Ligne de base de chaque caractère (opérateur Tm), ramenée au haut de la page.
+        for y in ops.lines().filter_map(|l| l.split(" Tm").next()?.split_whitespace().last()?.parse::<f32>().ok()) {
+            let from_top = page_h - y;
+            assert!(from_top > top && from_top <= top + laid.height, "texte hors de son bloc : {from_top} (bloc {top} + {})", laid.height);
+        }
+    }
+
     #[test]
     fn fonts_used_follow_the_text_styles() {
         let ctx = ctx();
@@ -325,7 +350,7 @@ mod tests {
         let (blocks, pages) = measure(&ctx, &doc, &setup, Lines::Printed, true);
         for &b in &pages[0] {
             let line = blocks[b].line;
-            let laid = lay(&ctx, &doc.lines[line].kind, &doc.lines[line].raw, line, setup.content_pt().0, 1.0).unwrap();
+            let laid = lay_printed(&ctx, &doc.lines[line].kind, &doc.lines[line].raw, line, setup.content_pt().0, 1.0).unwrap();
             draw(&mut w, &mut ops, &laid, 50.0, 50.0, 400.0, 842.0);
         }
         // Titre (gras) et texte normal : au moins deux polices, case dessinée.
