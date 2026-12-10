@@ -162,7 +162,7 @@ pub fn build(ty: LineType, text: &str, noprint: bool, old: Option<&LineKind>) ->
             let input = match (ty, old_item.map(|it| it.input)) {
                 (LineType::Date, _) => FieldInput::Date,
                 (LineType::Password, Some(p @ FieldInput::Password { .. })) => p,
-                (LineType::Password, _) => FieldInput::Password { locked: false },
+                (LineType::Password, _) => FieldInput::password(),
                 _ => FieldInput::Text,
             };
             let kind = match (ty, old_item.map(|it| it.kind)) {
@@ -435,7 +435,7 @@ pub fn copy_of(text: &str, name: &str, keep: Keep) -> String {
                     ItemKind::Field => {}
                 }
             }
-            if !keep.comments && it.input != (FieldInput::Password { locked: true }) {
+            if !keep.comments && !matches!(it.input, FieldInput::Password { locked: true, .. }) {
                 it.note.clear();
             }
         });

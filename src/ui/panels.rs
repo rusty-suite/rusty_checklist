@@ -128,6 +128,74 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
     }
 }
 
+/// Rouage « Génération du mot de passe » (mode Éditer : modèle, liste de ce poste ou
+/// structure de sa liste du serveur) : forme, nombre, séparateur, chiffres, symboles,
+/// majuscules ; exemple et solidité. Renvoie les nouveaux réglages s'ils changent.
+fn password_settings(ui: &mut egui::Ui, lang: &crate::lang::Lang, doc: &crate::model::Document, line: usize) -> Option<crate::model::PwGen> {
+    use crate::model::{FieldInput, PwGen, PwKind};
+    let Some(FieldInput::Password { gen, .. }) = doc.item(line).map(|it| it.input) else { return None };
+    let mut g = gen;
+    let id = ui.make_persistent_id(("rcl_pw_gen", line));
+    // Toute la ligne (rouage et titre) ouvre et ferme les réglages, pas seulement la flèche.
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let header = ui.horizontal(|ui| {
+        state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        let gear = ui.add(egui::Label::new(rusty_ui::icons::rich(ph::GEAR, 14.0).color(tk::TEXT_SECONDARY)).sense(egui::Sense::click()));
+        let title = ui.add(egui::Label::new(Text::Label.rich(lang.t("pwgen.title")).color(tk::TEXT_PRIMARY)).sense(egui::Sense::click()));
+        if gear.clicked() || title.clicked() {
+            state.toggle(ui);
+        }
+    });
+    state
+        .show_body_indented(&header.response, ui, |ui| {
+            let kinds = [lang.t("pwgen.words"), lang.t("pwgen.chars")];
+            let mut k = usize::from(g.kind == PwKind::Chars);
+            ui_kit::setting_row(ui, &lang.t("pwgen.kind"), None, |ui| {
+                if ui_kit::select(ui, ("rcl_pw_kind", line), &mut k, &kinds) {
+                    let kind = if k == 1 { PwKind::Chars } else { PwKind::Words };
+                    g = PwGen::of_kind(kind);
+                }
+            });
+            let label = lang.t(if g.kind == PwKind::Words { "pwgen.word_count" } else { "pwgen.length" });
+            ui_kit::setting_row(ui, &label, None, |ui| {
+                let range = g.count_range();
+                ui.add(egui::DragValue::new(&mut g.count).range(range));
+            });
+            if g.kind == PwKind::Words {
+                let seps = ['-', ' ', '_', '.', '\0'];
+                let names: Vec<String> = ["pwgen.sep_dash", "pwgen.sep_space", "pwgen.sep_underscore", "pwgen.sep_dot", "pwgen.sep_none"].iter().map(|k| lang.t(k)).collect();
+                let mut s = seps.iter().position(|c| *c == g.sep).unwrap_or(0);
+                ui_kit::setting_row(ui, &lang.t("pwgen.sep"), None, |ui| {
+                    if ui_kit::select(ui, ("rcl_pw_sep", line), &mut s, &names) {
+                        g.sep = seps[s];
+                    }
+                });
+            }
+            for (key, flag) in [("pwgen.digits", &mut g.digits), ("pwgen.symbols", &mut g.symbols), ("pwgen.upper", &mut g.upper)] {
+                ui_kit::setting_row(ui, &lang.t(key), None, |ui| {
+                    let text = lang.t(if *flag { "panel.yes" } else { "panel.no" });
+                    ui_kit::slider2(ui, flag, &text);
+                });
+            }
+            // Exemple (changé à chaque réglage) et solidité.
+            let ex_id = id.with("example");
+            let example: Option<(PwGen, String)> = ui.data(|d| d.get_temp(ex_id));
+            let example = match example {
+                Some((eg, s)) if eg == g => s,
+                _ => {
+                    let s = crate::password::generate_with(g).unwrap_or_default();
+                    ui.data_mut(|d| d.insert_temp(ex_id, (g, s.clone())));
+                    s
+                }
+            };
+            ui.label(Text::Mono.rich(example).color(tk::ACCENT_TEAL_TEXT));
+            let bits = crate::password::strength_bits(g);
+            let (tone, key) = if bits >= 60 { (tk::SUCCESS, "pwgen.strong") } else if bits >= 40 { (tk::WARNING, "pwgen.medium") } else { (tk::DANGER, "pwgen.weak") };
+            ui.label(Text::Caption.rich(lang.tf(key, &[("bits", &bits.to_string())])).color(tone));
+        });
+    (g != gen).then_some(g)
+}
+
 // ── Éditer ──────────────────────────────────────────────────────────────────
 
 /// Types proposés dans la palette d'insertion : (type, icône, clé du libellé).
@@ -152,6 +220,7 @@ pub fn edit(app: &mut App, ui: &mut egui::Ui, now: f64) {
             let view = editor::view(&app.docs[i].doc, line);
             let mut op: Option<u8> = None;
             let mut set: Option<(LineType, bool)> = None;
+            let mut gen_set: Option<crate::model::PwGen> = None;
             inset(ui, |ui| {
                 let Some(v) = &view else { return };
                 ui_kit::setting_row(ui, &lang.t("panel.type"), None, |ui| {
@@ -175,6 +244,12 @@ pub fn edit(app: &mut App, ui: &mut egui::Ui, now: f64) {
                         }
                     });
                 }
+                if v.ty == LineType::Password {
+                    ui_kit::row_separator(ui);
+                    if let Some(g) = password_settings(ui, &lang, &app.docs[i].doc, line) {
+                        gen_set = Some(g);
+                    }
+                }
                 ui_kit::row_separator(ui);
                 let n = app.docs[i].doc.lines.len();
                 op = pe::item_actions(
@@ -185,6 +260,14 @@ pub fn edit(app: &mut App, ui: &mut egui::Ui, now: f64) {
                 .map(|k| k as u8);
             });
             let d = &mut app.docs[i];
+            if let Some(g) = gen_set {
+                d.doc.edit_item(line, |x| {
+                    if let crate::model::FieldInput::Password { locked, .. } = x.input {
+                        x.input = crate::model::FieldInput::Password { locked, gen: g };
+                    }
+                });
+                d.touch(now);
+            }
             if let (Some((ty, noprint)), Some(v)) = (set, &view) {
                 editor::set(&mut d.doc, line, ty, &v.text, noprint);
                 d.touch(now);
