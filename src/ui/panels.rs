@@ -21,6 +21,8 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
     let lang = app.lang.clone();
     let Some(d) = app.docs.get(app.active) else { return };
     let (counts, _) = stats::compute(&d.doc);
+    // Filtres : toutes les cases, même celles qui ne comptent pas dans l'avancement (choix).
+    let all = stats::by_state(&d.doc);
     pe::panel_title(ui, &lang.t("panel.progress"));
     inset(ui, |ui| {
         ui.horizontal(|ui| {
@@ -42,11 +44,11 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
         // Filtres : « Tout », puis chaque état présent, avec son nombre.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(tk::SPACE_1 + 2.0, tk::SPACE_1 + 2.0);
-            if ui_kit::filter_chip(ui, app.filter.is_none(), None, &lang.t("summary.all"), counts.total).clicked() {
+            if ui_kit::filter_chip(ui, app.filter.is_none(), None, &lang.t("summary.all"), all.total).clicked() {
                 app.filter = None;
             }
             for s in State::ALL {
-                let n = counts.get(s);
+                let n = all.get(s);
                 if n == 0 && app.filter != Some(s) {
                     continue;
                 }
@@ -221,6 +223,9 @@ pub fn edit(app: &mut App, ui: &mut egui::Ui, now: f64) {
             let mut op: Option<u8> = None;
             let mut set: Option<(LineType, bool)> = None;
             let mut gen_set: Option<crate::model::PwGen> = None;
+            let mut count_set: Option<bool> = None;
+            // Case ou champ : compté dans l'avancement ? (choix : non par défaut)
+            let item = app.docs[i].doc.item(line).map(|it| (it.counts(), it.kind));
             inset(ui, |ui| {
                 let Some(v) = &view else { return };
                 ui_kit::setting_row(ui, &lang.t("panel.type"), None, |ui| {
@@ -244,6 +249,16 @@ pub fn edit(app: &mut App, ui: &mut egui::Ui, now: f64) {
                         }
                     });
                 }
+                if let Some((counted, _)) = item {
+                    ui_kit::row_separator(ui);
+                    ui_kit::setting_row(ui, &lang.t("panel.count"), None, |ui| {
+                        let mut on = counted;
+                        let label = lang.t(if on { "panel.yes" } else { "panel.no" });
+                        if ui_kit::slider2(ui, &mut on, &label).changed() {
+                            count_set = Some(on);
+                        }
+                    });
+                }
                 if v.ty == LineType::Password {
                     ui_kit::row_separator(ui);
                     if let Some(g) = password_settings(ui, &lang, &app.docs[i].doc, line) {
@@ -260,6 +275,14 @@ pub fn edit(app: &mut App, ui: &mut egui::Ui, now: f64) {
                 .map(|k| k as u8);
             });
             let d = &mut app.docs[i];
+            if let Some(on) = count_set {
+                // Marque écrite seulement quand elle change la règle par défaut : fichier sobre.
+                d.doc.edit_item(line, |x| {
+                    x.count = None;
+                    x.count = (x.counts() != on).then_some(on);
+                });
+                d.touch(now);
+            }
             if let Some(g) = gen_set {
                 d.doc.edit_item(line, |x| {
                     if let crate::model::FieldInput::Password { locked, .. } = x.input {

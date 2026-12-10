@@ -82,3 +82,43 @@ pub fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
     s.push(format!(".{ext}"));
     PathBuf::from(s)
 }
+
+/// Longueur maximale d'un nom proposé (sans extension) : reste loin de la limite de chemin
+/// de Windows (260) une fois le dossier ajouté.
+const NAME_MAX: usize = 120;
+
+/// Nom de fichier valable sous Windows (et donc partout) tiré d'un titre : caractères
+/// interdits (`< > : " / \ | ? *`) et de contrôle retirés, espaces regroupés, points et
+/// espaces finaux enlevés, noms réservés (`CON`, `NUL`, `COM1`…) évités. Les accents et la
+/// ponctuation permise restent. `fallback` si rien ne reste.
+pub fn windows_file_name(title: &str, fallback: &str) -> String {
+    let kept: String = title.chars().map(|c| if c.is_control() || ['<', '>', ':', '"', '/', '\\', '|', '?', '*'].contains(&c) { ' ' } else { c }).collect();
+    let mut name: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NAME_MAX).collect();
+    name = name.trim_end_matches(['.', ' ']).to_string();
+    let base = name.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        name.push('_');
+    }
+    if name.is_empty() {
+        fallback.to_string()
+    } else {
+        name
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::windows_file_name;
+
+    #[test]
+    fn titles_become_valid_windows_names() {
+        assert_eq!(windows_file_name("Audit : client <ACME> / 2026?", "x"), "Audit client ACME 2026");
+        assert_eq!(windows_file_name("Contrôle d'été, n° 3.", "x"), "Contrôle d'été, n° 3");
+        assert_eq!(windows_file_name("CON", "x"), "CON_");
+        assert_eq!(windows_file_name("com1.txt", "x"), "com1.txt_");
+        assert_eq!(windows_file_name(" ** ", "checklist"), "checklist");
+        assert_eq!(windows_file_name(&"a".repeat(300), "x").len(), 120);
+    }
+}

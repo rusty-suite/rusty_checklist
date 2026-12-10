@@ -265,3 +265,41 @@ pub struct NoteFeed {
     pub unread: usize,
     pub items: Vec<Note>,
 }
+
+/// Imprimante partagée par le serveur (`GET /api/printers`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ServerPrinter {
+    pub name: String,
+}
+
+/// Compatibilité client / serveur (charte Rusty Suite, section 14), au même endroit pour les
+/// deux côtés : le serveur se présente avec ces valeurs (`GET /api/info`), le programme les
+/// compare avant d'utiliser une fonction.
+pub mod compat {
+    /// Protocole parlé : + 1 seulement pour une rupture (une fonction ajoutée = une capacité).
+    pub const PROTOCOL: u32 = 1;
+    /// Protocole minimal des programmes acceptés par le serveur : 0 = tous, même antérieurs
+    /// au standard.
+    pub const MIN_CLIENT_PROTOCOL: u32 = 0;
+    /// Protocole minimal du serveur dont le programme a besoin : 0 = tout serveur ; les
+    /// fonctions plus récentes sont vérifiées une à une (capacités ci-dessous).
+    pub const MIN_SERVER_PROTOCOL: u32 = 0;
+
+    /// Plusieurs listes par modèle (`/api/copies`, `/api/use` avec `new`).
+    pub const COPIES: &str = "copies";
+    /// Listes terminées (`/api/finish`).
+    pub const FINISH: &str = "finish";
+    /// Ouverture du site déjà connecté (`/api/web_ticket`).
+    pub const WEB_TICKET: &str = "web_ticket";
+    /// Changement de structure de sa propre liste.
+    pub const OWN_STRUCTURE: &str = "own_structure";
+    /// Navigation : un modèle s'ouvre lui-même, pas la liste qu'on en a faite.
+    pub const TEMPLATE_FIRST: &str = "template_first";
+    /// Génération réglable des mots de passe (marqueur `password` étendu).
+    pub const PWGEN: &str = "pwgen";
+    /// Impression sur les imprimantes partagées par le serveur (`/api/printers`, `/api/print`).
+    pub const PRINT: &str = "print";
+
+    /// Capacités annoncées par le serveur de cette version.
+    pub const FEATURES: [&str; 7] = [COPIES, FINISH, WEB_TICKET, OWN_STRUCTURE, TEMPLATE_FIRST, PWGEN, PRINT];
+}

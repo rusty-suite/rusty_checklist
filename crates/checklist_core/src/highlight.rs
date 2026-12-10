@@ -74,8 +74,8 @@ fn line_spans(raw: &str, at: usize, out: &mut Vec<(Range<usize>, Role)>) {
     let end = at + raw.len();
     // Marque « ne pas imprimer » en fin de ligne.
     let trimmed_end = raw.trim_end();
-    // Marques de fin de ligne (ne pas imprimer, type de champ) : même rôle, discret.
-    let (body_len, _, _) = strip_marks(raw);
+    // Marques de fin de ligne (ne pas imprimer, type de champ, avancement) : même rôle, discret.
+    let (body_len, _) = strip_marks(raw);
     // Les espaces avant la première marque restent du texte ordinaire.
     let noprint = (body_len < trimmed_end.len()).then(|| {
         let first = trimmed_end[body_len..].find('<').map_or(body_len, |i| body_len + i);

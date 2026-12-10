@@ -437,6 +437,19 @@ fn server_tree(app: &mut App, ui: &mut egui::Ui, parent: &str, depth: usize) {
             server_tree(app, ui, &d.path.clone(), depth + 1);
         }
     }
+    // Modèles et listes du dossier, sous ses sous-dossiers : un clic les montre dans leur
+    // dossier, choisis (aperçu : Ouvrir, Utiliser ce modèle, ses listes…).
+    for f in children.iter().filter(|e| !e.is_dir) {
+        let entry = explorer::remote(f);
+        let key = entry.key();
+        let row = TreeRow { depth, icon: entry.nature.icon(), icon_color: entry.nature.color(), label: &f.name, count: None, expanded: None, active: app.files.selected.as_deref() == Some(key.as_str()), locked: false };
+        if ex::tree_row(ui, &row).clicked {
+            if parent != "~" && !parent.is_empty() {
+                go(app, Go::Server(ServerPlace::Folder(parent.to_string())));
+            }
+            app.files.select(Some(key));
+        }
+    }
 }
 
 /// Branche de l'arbre local ; renvoie `true` si l'utilisateur retire ce favori.

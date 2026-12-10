@@ -225,6 +225,8 @@ pub struct App {
     pub template_open: Option<crate::ui::template_open::TemplateOpen>,
     /// Listes d'un modèle du serveur (clic droit) et listes terminées.
     pub template_lists: crate::ui::template_lists::State,
+    /// Fenêtre « Imprimer » (aperçu, imprimantes du poste et du serveur).
+    pub print: crate::ui::print_dialog::State,
     /// Fenêtre « Dupliquer la liste » (onglet ou clic droit dans Fichiers).
     pub duplicate: Option<crate::ui::duplicate::Duplicate>,
     /// Section « Fichiers » (explorateur).
@@ -324,6 +326,7 @@ impl App {
             template_open: None,
             duplicate: None,
             template_lists: Default::default(),
+            print: Default::default(),
             files: Default::default(),
             servers: Default::default(),
             ctx: cc.egui_ctx.clone(),
@@ -1190,8 +1193,9 @@ impl App {
     /// Export de l'onglet actif dans le format choisi.
     pub fn export(&mut self, ctx: &egui::Context, format: Format) {
         let Some(doc) = self.current() else { return };
-        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
-        let name = format!("{stem}-rapport.{}", format.extension());
+        // Nom proposé : le premier titre de la liste (nom du fichier d'une liste du serveur :
+        // identifiant illisible), sans les caractères refusés par Windows.
+        let name = format!("{}.{}", doc.doc.export_name(&doc.name()), format.extension());
         let dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(self.lang.t(format.key()), &[format.extension()]);
         let dialog = match doc.path.parent() {
             Some(dir) => dialog.set_directory(dir),
@@ -1225,8 +1229,7 @@ impl App {
     /// effacées (un mot de passe verrouillé reste), même titre.
     pub fn export_template(&mut self) {
         let Some(doc) = self.current() else { return };
-        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
-        let name = format!("{stem} - {}.md", self.lang.t("export.template_suffix"));
+        let name = format!("{} - {}.md", doc.doc.export_name(&doc.name()), self.lang.t("export.template_suffix"));
         let dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(self.lang.t("export.markdown"), &["md"]);
         let dialog = match doc.path.parent().filter(|p| doc.remote.is_none() && p.is_dir()) {
             Some(dir) => dialog.set_directory(dir),
@@ -1567,16 +1570,25 @@ impl App {
         }
     }
 
-    /// Imprimer : le PDF du document (même rendu que l'export) s'ouvre dans le lecteur du
-    /// système, qui imprime.
-    pub fn print(&mut self, ctx: &egui::Context) {
-        let Some(doc) = self.current() else { return };
+    /// Imprimer : la fenêtre d'impression (aperçu, imprimante, papier, copies).
+    pub fn print(&mut self, _ctx: &egui::Context) {
+        crate::ui::print_dialog::open(self);
+    }
+
+    /// PDF de l'onglet actif (même rendu que l'export) et son nom (premier titre).
+    pub fn print_pdf(&self, ctx: &egui::Context) -> Option<(Vec<u8>, String)> {
+        let doc = self.current()?;
         let lang = self.lang.clone();
         let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
         let printed = if self.settings.page.hide_passwords { crate::ui::field_input::mask_passwords(&doc.doc) } else { doc.doc.clone() };
         let bytes = crate::pdf::render(ctx, &printed, &self.settings.page, &doc.name(), &footer);
+        Some((bytes, doc.doc.export_name(&doc.name())))
+    }
+
+    /// Ouvre un PDF dans le lecteur du système (copie temporaire).
+    pub fn open_pdf(&mut self, bytes: &[u8], name: &str) {
         let dir = std::env::temp_dir().join("rusty_checklist_print");
-        let file = dir.join(crate::explorer::safe_file_name(&doc.name()).replace(".md", ".pdf"));
+        let file = dir.join(format!("{name}.pdf"));
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, bytes)) {
             Ok(()) => ui_kit::open_path(&file.display().to_string()),
             Err(e) => {
@@ -1656,6 +1668,7 @@ impl eframe::App for App {
         crate::ui::template_open::show(self, ctx);
         crate::ui::duplicate::show(self, ctx);
         crate::ui::template_lists::show(self, ctx);
+        crate::ui::print_dialog::show(self, ctx);
         crate::ui::remote::splash(self, ctx);
         self.toasts.show(ctx);
         self.zones.end_frame(ctx);

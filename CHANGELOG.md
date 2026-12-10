@@ -8,6 +8,18 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.26.0] - 2026-12-10
+
+### Ajouté
+- **Fenêtre Imprimer** (Ctrl+P, bouton Imprimer) : aperçu des pages tel qu'imprimé, choix de l'imprimante — celles du poste, ou celles **partagées par le serveur** connecté (serveur v0.14) —, papier et orientation, nombre de copies, mots de passe masqués ou non. Le document est envoyé **directement** à l'imprimante avec son papier et son orientation (le lecteur PDF du système n'impose plus ses réglages) ; « Ouvrir le PDF » reste proposé.
+- **Avancement** : les choix `( )` ne comptent plus par défaut ; marque `<!-- count -->` en fin de ligne pour compter un choix, `<!-- nocount -->` pour ne pas compter une tâche ; réglage « Compter dans l'avancement » de la ligne sélectionnée (mode Éditer) et bouton « Compté » du mode Texte. Les filtres par état montrent toujours toutes les cases.
+- **Contrôle de version avec le serveur** (standard de compatibilité Rusty Suite) : la version du serveur est lue à la connexion ; une fonction que le serveur ne connaît pas affiche un message clair qui dit quoi mettre à jour (le serveur ou le programme), au lieu d'une erreur.
+- **Export** : le nom proposé est le premier titre de la liste, sans les caractères refusés par Windows.
+
+### Corrigé
+- **PDF et impression** : un libellé sur deux lignes passait sur la ligne suivante (texte superposé) ; une case sans note utilise maintenant toute la largeur de la ligne.
+- **Serveur, arborescence** : les modèles d'un dossier apparaissent sous le dossier déroulé.
+
 ## [0.25.1] - 2026-12-10
 
 ### Corrigé

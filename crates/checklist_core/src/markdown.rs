@@ -10,6 +10,7 @@
 //! | `<!-- noprint -->` en fin de ligne | ligne (ou section d'un titre) non imprimée |
 //! | `<!-- date -->` en fin de ligne d'un champ | champ date (calendrier) |
 //! | `<!-- password -->` / `<!-- password locked -->` | champ mot de passe (généré ; verrouillé) |
+//! | `<!-- count -->` / `<!-- nocount -->` en fin de ligne | compter la ligne dans l'avancement, ou non (par défaut : tâches et champs oui, choix `( )` non) |
 //! | `<!-- keep-sections -->` seul sur une ligne, en tête du fichier | ne pas couper une section entre deux pages quand elle tient sur une page |
 //! | autre ligne `<!-- … -->` seule | commentaire : ni affiché ni imprimé (comme en Markdown) |
 //!
@@ -22,6 +23,9 @@ pub const NOPRINT: &str = "<!-- noprint -->";
 pub const DATE: &str = "<!-- date -->";
 pub const PASSWORD: &str = "<!-- password -->";
 pub const PASSWORD_LOCKED: &str = "<!-- password locked -->";
+/// Avancement, en fin de ligne d'une case ou d'un champ : la compter, ou non.
+pub const COUNT: &str = "<!-- count -->";
+pub const NOCOUNT: &str = "<!-- nocount -->";
 
 /// Réglage du document, en tête du fichier : garder chaque section sur une seule page
 /// quand c'est possible.
@@ -128,11 +132,26 @@ pub fn parse_password_mark(mark: &str) -> Option<FieldInput> {
     Some(FieldInput::Password { locked, gen })
 }
 
+/// Marques de fin de ligne lues par [`strip_marks`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub noprint: bool,
+    pub input: FieldInput,
+    /// `<!-- count -->` / `<!-- nocount -->`.
+    pub count: Option<bool>,
+}
+
 /// Retire les marques de fin de ligne : renvoie la longueur du contenu (sans marques ni
-/// espaces avant elles), `noprint` et le type de champ lu.
-pub fn strip_marks(raw: &str) -> (usize, bool, FieldInput) {
-    let (mut rest, mut noprint, mut input) = (raw.trim_end(), false, FieldInput::Text);
+/// espaces avant elles) et les marques lues.
+pub fn strip_marks(raw: &str) -> (usize, Marks) {
+    let (mut rest, mut noprint, mut input, mut count) = (raw.trim_end(), false, FieldInput::Text, None);
     loop {
+        if let Some(r) = rest.strip_suffix(COUNT) {
+            (rest, count) = (r.trim_end(), Some(true));
+        }
+        if let Some(r) = rest.strip_suffix(NOCOUNT) {
+            (rest, count) = (r.trim_end(), Some(false));
+        }
         let before = rest.len();
         if let Some(r) = rest.strip_suffix(NOPRINT) {
             (rest, noprint) = (r.trim_end(), true);
@@ -153,7 +172,7 @@ pub fn strip_marks(raw: &str) -> (usize, bool, FieldInput) {
         }
     }
     let len = if rest.len() == raw.trim_end().len() { raw.len() } else { rest.len() };
-    (len, noprint, input)
+    (len, Marks { noprint, input, count })
 }
 
 /// Marqueurs écrits (format de `checklist.html`).
@@ -296,13 +315,14 @@ pub fn parse(source: &str) -> Document {
 
 /// Sens d'une ligne seule, hors bloc de code (la marque `noprint` finale est lue ici).
 pub fn line_kind(raw: &str) -> LineKind {
-    let (len, noprint, input) = strip_marks(raw);
-    let mut kind = classify(&raw[..len], noprint);
-    // Le type de saisie ne vaut que pour un champ (une marque ailleurs est ignorée).
+    let (len, marks) = strip_marks(raw);
+    let mut kind = classify(&raw[..len], marks.noprint);
     if let LineKind::Item(it) = &mut kind {
+        // Le type de saisie ne vaut que pour un champ (une marque ailleurs est ignorée).
         if it.kind == ItemKind::Field {
-            it.input = input;
+            it.input = marks.input;
         }
+        it.count = marks.count;
     }
     kind
 }
@@ -324,17 +344,17 @@ fn classify(content: &str, noprint: bool) -> LineKind {
         let text = trimmed[hashes..].trim();
         if let Some((label, note)) = split_note(text) {
             let prefix = &content[..content.len() - content.trim_start().len() + hashes + 1];
-            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text });
+            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text, count: None });
         }
         return LineKind::Heading { level: hashes as u8, text: text.to_string(), noprint };
     }
     if let Some((prefix, after)) = split_bullet(content) {
         if let Some((kind, rest)) = leading_box(after) {
             let (label, note) = split_note(rest).unwrap_or((rest, ""));
-            return LineKind::Item(Item { prefix: prefix.to_string(), kind, label: label.trim().to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text });
+            return LineKind::Item(Item { prefix: prefix.to_string(), kind, label: label.trim().to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text, count: None });
         }
         if let Some((label, note)) = split_note(after) {
-            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text });
+            return LineKind::Item(Item { prefix: prefix.to_string(), kind: ItemKind::Field, label: label.to_string(), note: note.trim().to_string(), noprint, input: FieldInput::Text, count: None });
         }
     }
     LineKind::Text
@@ -362,6 +382,10 @@ pub fn item_line(it: &Item) -> String {
     if let Some(mark) = input_mark(it.input).filter(|_| it.kind == ItemKind::Field) {
         s.push(' ');
         s.push_str(&mark);
+    }
+    if let Some(c) = it.count {
+        s.push(' ');
+        s.push_str(if c { COUNT } else { NOCOUNT });
     }
     if it.noprint {
         s.push(' ');
