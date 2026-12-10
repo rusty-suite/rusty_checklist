@@ -501,7 +501,11 @@ impl Connection {
                 // Impression de plusieurs pages : plus long qu'une requête ordinaire.
                 .timeout(Duration::from_secs(120))
                 .send_bytes(pdf)
-                .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+                .map_err(|e| match e {
+                    // Refus de l'imprimante du serveur : son message, tel quel.
+                    ureq::Error::Status(502, resp) => RemoteError::Network(resp.into_string().unwrap_or_default()),
+                    e => call_error(e, &seen, &self.fingerprint),
+                })?;
             Ok(())
         })
     }
