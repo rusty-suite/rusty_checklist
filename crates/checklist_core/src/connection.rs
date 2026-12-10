@@ -8,7 +8,9 @@
 //!
 //! Appels bloquants : à lancer hors du fil de l'interface (voir `ui::remote`).
 
+use crate::protocol::compat::{MIN_SERVER_PROTOCOL, PROTOCOL};
 use crate::protocol::{Browse, EditRefusal, EditReply, Home, ListData, SessionInfo, WebTicket};
+use rusty_core::compat::{ApiError, ApiInfo, Verdict, INFO_PATH, PROTOCOL_HEADER};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -55,6 +57,8 @@ pub enum RemoteError {
     TwoFactor(String),
     /// Le document a changé sur le serveur depuis sa lecture : rien n'a été écrit.
     Conflict,
+    /// Conflit de version (charte 14) : qui mettre à jour, le serveur ou le programme.
+    Version(Verdict),
 }
 
 /// Empreinte d'un texte telle que le serveur la calcule (`rusty_server::auth::token_hash` :
@@ -110,7 +114,10 @@ fn agent(expect: Option<String>, seen: Arc<Mutex<Option<String>>>) -> Result<ure
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Pinned { expect, seen, provider }))
         .with_no_client_auth();
-    Ok(ureq::AgentBuilder::new().tls_config(Arc::new(config)).redirects(0).timeout(TIMEOUT).user_agent(&user_agent()).build())
+    // Chaque requête annonce le protocole du programme : le serveur refuse proprement (426)
+    // un programme trop ancien au lieu de mal le comprendre.
+    let announce = |req: ureq::Request, next: ureq::MiddlewareNext| next.handle(req.set(PROTOCOL_HEADER, &PROTOCOL.to_string()));
+    Ok(ureq::AgentBuilder::new().tls_config(Arc::new(config)).redirects(0).timeout(TIMEOUT).user_agent(&user_agent()).middleware(announce).build())
 }
 
 /// Adresse normalisée : `https://hôte:port` sans `/` final (le schéma est ajouté s'il manque).
@@ -141,6 +148,8 @@ pub struct Connection {
     pub user: String,
     /// Compte administrateur (page Administration du client).
     pub admin: bool,
+    /// Ce que le serveur dit de lui-même ; `None` : serveur antérieur au standard (< 0.14).
+    pub server: Option<ApiInfo>,
     agent: ureq::Agent,
     cookie: String,
     csrf: String,
@@ -154,6 +163,10 @@ impl std::fmt::Debug for Connection {
 }
 
 fn status_error(code: u16, body: String) -> RemoteError {
+    // Erreur standard (fonction inconnue, programme trop ancien) : le message dit qui mettre à jour.
+    if let Some(e) = ApiError::parse(&body) {
+        return RemoteError::Version(e.verdict());
+    }
     match code {
         401 => RemoteError::Session,
         403 => RemoteError::Forbidden,
@@ -213,11 +226,33 @@ pub fn connect_code(base: &str, fingerprint: &str, token: &str, code: &str) -> R
 
 /// Session ouverte : lit le compte et le jeton anti-CSRF.
 fn session(a: ureq::Agent, base: &str, fingerprint: &str, cookie: String, seen: &Arc<Mutex<Option<String>>>) -> Result<Connection, RemoteError> {
+    // Version du serveur : une erreur ici n'empêche pas la connexion (serveur ancien = `None`).
+    let server = a.get(&format!("{base}{INFO_PATH}")).call().ok().and_then(|r| r.into_json::<ApiInfo>().ok());
+    let verdict = rusty_core::compat::check(server.as_ref(), PROTOCOL, MIN_SERVER_PROTOCOL);
+    if verdict.is_conflict() {
+        return Err(RemoteError::Version(verdict));
+    }
     let info: SessionInfo = a.get(&format!("{base}/api/session")).set("Cookie", &cookie).call().map_err(|e| call_error(e, seen, fingerprint))?.into_json().map_err(|e| RemoteError::Network(e.to_string()))?;
-    Ok(Connection { base: base.to_string(), fingerprint: fingerprint.to_string(), user: info.user, admin: info.admin, agent: a, cookie, csrf: info.csrf })
+    Ok(Connection { base: base.to_string(), fingerprint: fingerprint.to_string(), user: info.user, admin: info.admin, server, agent: a, cookie, csrf: info.csrf })
 }
 
 impl Connection {
+    /// Appel d'une fonction apparue après les premières versions du serveur : un serveur qui
+    /// se présente sans cette capacité est signalé **avant** l'envoi ; un serveur antérieur au
+    /// standard qui répond « introuvable » l'est après (la fonction lui est inconnue).
+    fn feature<T>(&self, feature: &str, call: impl FnOnce() -> Result<T, RemoteError>) -> Result<T, RemoteError> {
+        if self.server.is_some() {
+            let verdict = rusty_core::compat::check_feature(self.server.as_ref(), feature);
+            if verdict.is_conflict() {
+                return Err(RemoteError::Version(verdict));
+            }
+        }
+        match call() {
+            Err(RemoteError::NotFound) if self.server.is_none() => Err(RemoteError::Version(Verdict::ServerTooOld { server_version: String::new() })),
+            other => other,
+        }
+    }
+
     fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, RemoteError> {
         let seen = Arc::new(Mutex::new(None));
         self.agent
@@ -314,8 +349,10 @@ impl Connection {
     /// elle-même la remplit, son texte contient déjà toutes ses valeurs). Sans cette relecture,
     /// le serveur refusait l'enregistrement comme un conflit et le changement se perdait.
     pub fn save_own_structure(&self, path: &str, text: &str) -> Result<(), RemoteError> {
-        let current = self.list(path)?.text;
-        self.save_template(path, &current, text)
+        self.feature(crate::protocol::compat::OWN_STRUCTURE, || {
+            let current = self.list(path)?.text;
+            self.save_template(path, &current, text)
+        })
     }
 
     /// Nouvelle liste depuis le modèle `path`, **même si** j'en ai déjà (une par client…) ;
@@ -335,12 +372,12 @@ impl Connection {
 
     /// Mes listes **en cours** créées depuis le modèle `path` (serveur 0.12 ou plus).
     pub fn lists_of(&self, path: &str) -> Result<Vec<crate::protocol::RemoteEntry>, RemoteError> {
-        self.get(&format!("/api/copies?path={}", enc(path)))
+        self.feature(crate::protocol::compat::COPIES, || self.get(&format!("/api/copies?path={}", enc(path))))
     }
 
     /// Marque ma liste `path` (`~/…`) comme terminée, ou la rouvre.
     pub fn set_finished(&self, path: &str, finished: bool) -> Result<(), RemoteError> {
-        self.post_form("/api/finish", &[("path", path), ("finished", if finished { "1" } else { "0" })])
+        self.feature(crate::protocol::compat::FINISH, || self.post_form("/api/finish", &[("path", path), ("finished", if finished { "1" } else { "0" })]))
     }
 
     /// Enregistre le texte modifié d'un modèle (droit « Modifier les modèles »). `base` : le
@@ -458,5 +495,26 @@ impl Connection {
             .send_json(body)
             .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
         resp.into_json().map_err(|e| RemoteError::Network(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    fn info(version: &str) -> ApiInfo {
+        ApiInfo { app: "rusty_checklist_server".into(), version: version.into(), protocol: 1, min_client_protocol: 0, features: vec![] }
+    }
+
+    /// L'erreur standard du serveur devient un conflit de version, le reste ne change pas.
+    #[test]
+    fn standard_errors_say_who_to_update() {
+        let unknown = serde_json::to_string(&ApiError::new(rusty_core::compat::UNKNOWN_API, &info("0.14.0"))).unwrap();
+        assert_eq!(status_error(404, unknown), RemoteError::Version(Verdict::ServerTooOld { server_version: "0.14.0".into() }));
+        let old = serde_json::to_string(&ApiError::new(rusty_core::compat::CLIENT_TOO_OLD, &info("2.0.0"))).unwrap();
+        assert_eq!(status_error(426, old), RemoteError::Version(Verdict::ClientTooOld { server_version: "2.0.0".into() }));
+        // Serveur ancien : 404 simple, erreurs de modification inchangées.
+        assert_eq!(status_error(404, String::new()), RemoteError::NotFound);
+        assert_eq!(status_error(403, String::new()), RemoteError::Forbidden);
     }
 }
