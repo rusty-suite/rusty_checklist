@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.26.2] - 2026-12-10
+
 ### Corrigé
 - Ouvrir un modèle du serveur affiche de nouveau **le modèle**. En mode normal, écrire dedans crée une nouvelle copie, où tout est enregistré ; le modèle ne change pas (la version 0.26.1 ouvrait directement une nouvelle liste).
 - Un modèle ne peut pas être marqué comme terminé (menu du clic droit limité à ses propres listes).
