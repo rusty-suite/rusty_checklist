@@ -847,7 +847,12 @@ impl App {
                 self.remote_ui.results = None;
                 self.remote_ui.navigate(&ctx, r.path.clone());
             }
-            // « Ne plus demander » : seulement le nom de la copie.
+            // Modèle du serveur : il s'ouvre lui-même (sa première modification crée une liste,
+            // comme sur la page web) ; « Utiliser… », ses listes et « Éditer » sont au clic droit
+            // et dans l'aperçu.
+            Target::Remote(r) if e.nature.is_template() => self.remote_ui.open(&ctx, r.path.clone()),
+            // Modèle de ce poste : le remplir changerait le fichier lui-même ; on demande
+            // (« Ne plus demander » : seulement le nom de la copie).
             _ if e.nature.is_template() => self.ask_template(e, self.settings.use_on_double_click),
             Target::LocalFile(p) => self.open(p),
             Target::Remote(r) => self.remote_ui.open(&ctx, r.path.clone()),
