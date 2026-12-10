@@ -181,6 +181,19 @@ impl Document {
         })
     }
 
+    /// Premier titre de la liste, quel que soit son niveau (nom proposé à l'export).
+    pub fn first_heading(&self) -> Option<&str> {
+        self.lines.iter().find_map(|l| match &l.kind {
+            LineKind::Heading { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Nom de fichier d'export : le premier titre, valable sous Windows ; `fallback` sinon.
+    pub fn export_name(&self, fallback: &str) -> String {
+        crate::fsio::windows_file_name(self.first_heading().unwrap_or(fallback), fallback)
+    }
+
     /// Index des lignes de case ou de champ.
     pub fn item_indices(&self) -> impl Iterator<Item = usize> + '_ {
         self.lines.iter().enumerate().filter(|(_, l)| matches!(l.kind, LineKind::Item(_))).map(|(i, _)| i)

@@ -1190,8 +1190,9 @@ impl App {
     /// Export de l'onglet actif dans le format choisi.
     pub fn export(&mut self, ctx: &egui::Context, format: Format) {
         let Some(doc) = self.current() else { return };
-        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
-        let name = format!("{stem}-rapport.{}", format.extension());
+        // Nom proposé : le premier titre de la liste (nom du fichier d'une liste du serveur :
+        // identifiant illisible), sans les caractères refusés par Windows.
+        let name = format!("{}.{}", doc.doc.export_name(&doc.name()), format.extension());
         let dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(self.lang.t(format.key()), &[format.extension()]);
         let dialog = match doc.path.parent() {
             Some(dir) => dialog.set_directory(dir),
@@ -1225,8 +1226,7 @@ impl App {
     /// effacées (un mot de passe verrouillé reste), même titre.
     pub fn export_template(&mut self) {
         let Some(doc) = self.current() else { return };
-        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "checklist".into());
-        let name = format!("{stem} - {}.md", self.lang.t("export.template_suffix"));
+        let name = format!("{} - {}.md", doc.doc.export_name(&doc.name()), self.lang.t("export.template_suffix"));
         let dialog = rfd::FileDialog::new().set_file_name(&name).add_filter(self.lang.t("export.markdown"), &["md"]);
         let dialog = match doc.path.parent().filter(|p| doc.remote.is_none() && p.is_dir()) {
             Some(dir) => dialog.set_directory(dir),
