@@ -188,7 +188,7 @@ fn doc_banner(app: &mut App, ui: &mut egui::Ui) {
     } else if remote.is_some_and(|r| r.editing_template) || (remote.is_none() && editing && d.nature() == Nature::Template) {
         (Tone::Warning, lang.t("banner.template_title"), lang.t("banner.template_text"), Some(("banner.use_instead", 1)))
     } else if remote.is_some_and(|r| r.is_template) {
-        (Tone::Info, lang.t("banner.remote_template_title"), lang.t("remote.is_template"), None)
+        (Tone::Info, lang.t("banner.remote_template_title"), lang.t("remote.is_template"), Some(("files.use_template", 1)))
     } else if remote.is_some() {
         (Tone::Info, lang.t("banner.remote_title"), lang.t("remote.tab_note"), None)
     } else {
