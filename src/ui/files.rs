@@ -595,6 +595,8 @@ enum MenuAction {
     Open,
     Remote(crate::ui::remote::EntryAction),
     ShowInFolder,
+    /// Modèle : nouvelle liste (nom proposé).
+    UseTemplate,
     /// Modèle du serveur : mes listes en cours créées depuis lui.
     TemplateLists,
     /// Ma liste du serveur : terminée (vrai) ou rouverte.
@@ -623,6 +625,7 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
         Target::Remote(r) => {
             // Modèle : ses listes en cours ; ma liste : terminée / rouverte.
             if !r.is_dir && r.state == "start" {
+                item(ui, "files.use_template", MenuAction::UseTemplate);
                 item(ui, "lists.menu", MenuAction::TemplateLists);
             }
             if !r.is_dir && r.mine {
@@ -657,6 +660,7 @@ fn menu(ui: &mut egui::Ui, lang: &crate::lang::Lang, e: &Entry, recent: bool) ->
 fn run_menu(app: &mut App, e: &Entry, a: MenuAction) {
     match (a, &e.target) {
         (MenuAction::Open, _) => app.open_entry(e),
+        (MenuAction::UseTemplate, _) => app.use_entry(e),
         (MenuAction::TemplateLists, Target::Remote(r)) => crate::ui::template_lists::open(app, r),
         (MenuAction::Finish(on), Target::Remote(r)) => crate::ui::template_lists::set_finished(app, &r.path, on),
         (MenuAction::Copy, _) => crate::ui::duplicate::start_entry(app, e),
