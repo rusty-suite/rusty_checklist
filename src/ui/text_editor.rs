@@ -27,7 +27,7 @@ pub struct Snippet {
     pub back: usize,
 }
 
-pub const SNIPPETS: [Snippet; 8] = [
+pub const SNIPPETS: [Snippet; 9] = [
     Snippet { key: "insert.title", icon: ph::TEXT_H, text: "# ", line_start: true, back: 0 },
     Snippet { key: "insert.section", icon: ph::LIST, text: "## ", line_start: true, back: 0 },
     Snippet { key: "insert.task", icon: ph::CHECK_SQUARE, text: "- [ ] ", line_start: true, back: 0 },
@@ -36,6 +36,8 @@ pub const SNIPPETS: [Snippet; 8] = [
     Snippet { key: "insert.field", icon: ph::TEXTBOX, text: "-  {}", line_start: true, back: 3 },
     Snippet { key: "insert.note", icon: ph::NOTE, text: " {}", line_start: false, back: 1 },
     Snippet { key: "insert.noprint", icon: ph::EYE_SLASH, text: " <!-- noprint -->", line_start: false, back: 0 },
+    // Compter un choix dans l'avancement (` <!-- nocount -->` s'écrit à la main pour l'inverse).
+    Snippet { key: "insert.count", icon: ph::PERCENT, text: " <!-- count -->", line_start: false, back: 0 },
     Snippet { key: "insert.rule", icon: ph::MINUS, text: "---", line_start: true, back: 0 },
 ];
 
