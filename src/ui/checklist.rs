@@ -77,9 +77,11 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
 }
 
 /// Modes permis pour l'onglet actif : une liste du serveur se remplit seulement ; un modèle
-/// du serveur ouvert pour être édité s'édite seulement.
+/// que le compte peut modifier passe de Remplir (sa copie se crée) à Éditer / Texte (le
+/// modèle lui-même) ; ouvert par « Éditer », il s'édite seulement.
 pub fn allowed_modes(app: &App) -> [bool; 3] {
     match app.current().and_then(|d| d.remote.as_ref()) {
+        Some(r) if r.is_template && r.template_editable() => [true, true, true],
         Some(r) if r.editing_template => [false, true, true],
         // Sa propre liste : Remplir, Éditer (structure) et Texte, comme une liste de ce poste.
         Some(r) if r.can_edit_structure => [true, true, true],
@@ -245,12 +247,17 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
     let allowed = allowed_modes(app);
     let mut mi = DocMode::ALL.iter().position(|m| *m == app.mode).unwrap_or(0) as u8;
     let several = allowed.iter().filter(|a| **a).count() > 1;
-    ui.add_enabled_ui(several, |ui| {
+    // Modèle du serveur sans le droit de le modifier : dire pourquoi Éditer reste fermé.
+    let no_right = app.current().and_then(|d| d.remote.as_ref()).is_some_and(|r| r.is_template && !r.can_edit_template);
+    let resp = ui.add_enabled_ui(several, |ui| {
         let label = lang.t(DocMode::ALL[mi as usize].key());
         if pe::labeled_slider3(ui, &lang.t("tools.mode"), &mut mi, &label, 64.0) && allowed[mi as usize] {
             app.request_mode(DocMode::ALL[mi as usize]);
         }
     });
+    if no_right {
+        resp.response.on_hover_text(lang.t("files.edit_right_missing"));
+    }
     panes::group_separator(ui);
     if app.mode == DocMode::Text {
         let mut on = !app.settings.hide_text_preview;
