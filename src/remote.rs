@@ -68,6 +68,27 @@ impl RemoteLink {
     pub fn editing_text(&self) -> bool {
         self.editing_template || self.editing_structure
     }
+
+    /// Le texte entier peut passer en modification depuis le curseur « Mode » : sa propre
+    /// liste (structure), ou un modèle que le compte a le droit de modifier.
+    pub fn can_edit_text(&self) -> bool {
+        self.can_edit_structure || self.template_editable()
+    }
+
+    /// Modèle que le compte peut éditer (droit « Modifier les modèles ») : ouvert en
+    /// Remplir, il passe aussi en Éditer / Texte, où il est modifié lui-même.
+    pub fn template_editable(&self) -> bool {
+        self.can_edit_template && (self.is_template || self.editing_template)
+    }
+
+    /// Ouvre ou ferme la modification du texte entier (modèle ou structure de sa liste).
+    pub fn set_editing_text(&mut self, on: bool) {
+        if self.template_editable() {
+            self.editing_template = on;
+        } else {
+            self.editing_structure = on;
+        }
+    }
 }
 
 /// Le type de saisie d'un champ a changé (verrou d'un mot de passe…) : ce n'est ni une

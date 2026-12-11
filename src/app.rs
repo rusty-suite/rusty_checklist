@@ -737,23 +737,23 @@ impl App {
     }
 
     /// Change le mode de l'éditeur (la saisie en cours sur la feuille est abandonnée).
-    /// Curseur « Mode » : sur sa propre liste du serveur, Éditer / Texte ouvrent la
-    /// modification de la structure (enregistrée comme le reste : bouton, Ctrl+S,
-    /// automatiquement) ; revenir à Remplir avec des changements pas encore partis demande
-    /// d'enregistrer ou d'abandonner.
+    /// Curseur « Mode » : sur sa propre liste du serveur, ou sur un modèle que le compte peut
+    /// modifier, Éditer / Texte ouvrent la modification du texte entier (sa liste :
+    /// enregistrée comme le reste ; un modèle : sur « Enregistrer ») ; revenir à Remplir
+    /// avec des changements pas encore partis demande d'enregistrer ou d'abandonner.
     pub fn request_mode(&mut self, mode: DocMode) {
         let i = self.active;
-        let structure = self.docs.get(i).and_then(|d| d.remote.as_ref()).is_some_and(|r| r.can_edit_structure);
-        if structure {
+        let link = self.docs.get(i).and_then(|d| d.remote.as_ref());
+        if link.is_some_and(|r| r.can_edit_text()) {
+            let editing = link.is_some_and(|r| r.editing_text());
             let dirty = self.docs.get(i).is_some_and(|d| d.is_dirty());
-            let editing = self.docs.get(i).and_then(|d| d.remote.as_ref()).is_some_and(|r| r.editing_structure);
             if mode == DocMode::Fill && editing {
                 if dirty {
                     self.confirm = Some(Confirm::LeaveStructure(i));
                     return;
                 }
                 if let Some(link) = self.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
-                    link.editing_structure = false;
+                    link.set_editing_text(false);
                 }
             } else if mode != DocMode::Fill && !editing {
                 // Changements de cases encore en route : ils partent d'abord, case par case.
@@ -761,7 +761,7 @@ impl App {
                     self.save(i, false);
                 }
                 if let Some(link) = self.docs.get_mut(i).and_then(|d| d.remote.as_mut()) {
-                    link.editing_structure = true;
+                    link.set_editing_text(true);
                 }
             }
         }
@@ -779,7 +779,7 @@ impl App {
         }
         if let Some(d) = self.docs.get_mut(i) {
             if let Some(link) = d.remote.as_mut() {
-                link.editing_structure = false;
+                link.set_editing_text(false);
                 link.finish_after_save = false;
                 d.doc = link.synced.clone();
             }
@@ -1164,7 +1164,7 @@ impl App {
                                 structure = link.editing_structure;
                                 // « Enregistrer et terminer » : retour au remplissage, case par case.
                                 if std::mem::take(&mut link.finish_after_save) {
-                                    link.editing_structure = false;
+                                    link.set_editing_text(false);
                                     finish = true;
                                 }
                             }
@@ -1561,7 +1561,7 @@ impl App {
             if self.section == Section::Checklist && pressed(Modifiers::COMMAND, k) {
                 let i = DocMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
                 if crate::ui::checklist::allowed_modes(self)[i] {
-                    self.set_mode(mode);
+                    self.request_mode(mode);
                 }
             }
         }
