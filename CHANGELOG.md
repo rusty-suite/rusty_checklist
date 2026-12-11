@@ -8,6 +8,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.26.3] - 2026-12-11
+
 ### Corrigé
 - Un modèle du serveur passe de nouveau en mode **Éditer** ou **Texte** depuis le curseur « Mode » (et Ctrl+2 / Ctrl+3) quand le compte a le droit « Modifier les modèles » : le modèle lui-même est alors modifié et envoyé sur « Enregistrer ». En Remplir, écrire crée toujours sa copie. Sans ce droit, une info-bulle explique pourquoi le mode reste sur Remplir.
 
