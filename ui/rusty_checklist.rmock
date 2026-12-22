@@ -1,0 +1,1814 @@
+format: 1
+name: "Rusty Checklist"
+description: "Fill in Markdown checklists: statuses, notes, fields, progress and reports"
+style:
+  name: "Rusty Suite"
+  colors:
+    window: "#0b1120"
+    panel: "#111827"
+    raised: "#1a2333"
+    border: "#263042"
+    text: "#f1f5f9"
+    text_muted: "#7f8ba0"
+    primary: "#f97316"
+    on_primary: "#ffffff"
+    accent: "#14b8a6"
+    success: "#22c55e"
+    warning: "#eab308"
+    danger: "#ef4444"
+  radius: 6.0
+  font_size: 14.0
+groups:
+  - name: "Screens"
+    color: "#60a5fa"
+  - name: "Dialogs"
+    color: "#fbbf24"
+pages:
+  - id: "files"
+    title: "Files"
+    width: 1200.0
+    height: 720.0
+    notes: "From src/ui/files.rs (show): 15 components in code order; panels placed where the code puts them. Sizes are approximate."
+    group: "Screens"
+    elements:
+      - id: "header"
+        kind: "header"
+        x: 0.0
+        y: 0.0
+        w: 1200.0
+        h: 56.0
+        text: "Rusty Checklist"
+      - id: "menu"
+        kind: "sidebar"
+        x: 0.0
+        y: 56.0
+        w: 220.0
+        h: 638.0
+        items:
+          - "Files"
+          - "Checklist"
+          - "Servers"
+          - "Administration"
+      - id: "toolbar"
+        kind: "toolbar"
+        x: 220.0
+        y: 56.0
+        w: 980.0
+        h: 44.0
+        text: "Files"
+      - id: "status"
+        kind: "status_bar"
+        x: 0.0
+        y: 694.0
+        w: 1200.0
+        h: 26.0
+        text: "Ready"
+      - id: "new_folder"
+        kind: "button"
+        x: 232.0
+        y: 112.0
+        w: 103.0
+        h: 32.0
+        text: "New folder"
+        variant: "link"
+      - id: "remove_favorite"
+        kind: "button"
+        x: 232.0
+        y: 152.0
+        w: 193.0
+        h: 32.0
+        text: "Remove from favourites"
+        variant: "secondary"
+      - id: "add_favorite"
+        kind: "button"
+        x: 232.0
+        y: 192.0
+        w: 193.0
+        h: 32.0
+        text: "Add a favourite folder"
+        variant: "link"
+      - id: "no_server_title"
+        kind: "banner"
+        x: 232.0
+        y: 232.0
+        w: 236.0
+        h: 48.0
+        text: "No server connected."
+        variant: "info"
+      - id: "preview"
+        kind: "heading"
+        x: 912.0
+        y: 112.0
+        w: 276.0
+        h: 28.0
+        text: "Preview"
+      - id: "preview_none"
+        kind: "text"
+        x: 912.0
+        y: 146.0
+        w: 276.0
+        h: 17.0
+        text: "Select an item to see it here."
+        variant: "caption"
+      - id: "text_field"
+        kind: "text_field"
+        x: 912.0
+        y: 169.0
+        w: 276.0
+        h: 32.0
+      - id: "template_help"
+        kind: "text"
+        x: 912.0
+        y: 209.0
+        w: 276.0
+        h: 51.0
+        text: "“Use” creates your copy and opens it. “Edit” opens the original (“Edit templates” right)."
+        variant: "caption"
+      - id: "send_server_help"
+        kind: "text"
+        x: 912.0
+        y: 266.0
+        w: 276.0
+        h: 34.0
+        text: "“Send to server” stays greyed out while no server is connected."
+        variant: "caption"
+      - id: "connect"
+        kind: "button"
+        x: 504.0
+        y: 112.0
+        w: 96.0
+        h: 32.0
+        text: "Connect…"
+        variant: "secondary"
+      - id: "text_field_2"
+        kind: "text_field"
+        x: 504.0
+        y: 152.0
+        w: 360.0
+        h: 32.0
+      - id: "select"
+        kind: "select"
+        x: 504.0
+        y: 192.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "read_failed"
+        kind: "banner"
+        x: 504.0
+        y: 232.0
+        w: 372.0
+        h: 48.0
+        text: "Folder cannot be read"
+        variant: "error"
+      - id: "empty"
+        kind: "text"
+        x: 504.0
+        y: 288.0
+        w: 372.0
+        h: 20.0
+        text: "This folder is empty."
+        variant: "body"
+      - id: "table"
+        kind: "table"
+        x: 504.0
+        y: 314.0
+        w: 372.0
+        h: 150.0
+        items:
+          - "Name"
+          - "Value"
+  - id: "checklist"
+    title: "Checklist"
+    width: 1200.0
+    height: 1221.0
+    notes: "From src/ui/checklist.rs (show): 47 components in code order; panels placed where the code puts them. Sizes are approximate."
+    group: "Screens"
+    elements:
+      - id: "header"
+        kind: "header"
+        x: 0.0
+        y: 0.0
+        w: 1200.0
+        h: 56.0
+        text: "Rusty Checklist"
+      - id: "menu"
+        kind: "sidebar"
+        x: 0.0
+        y: 56.0
+        w: 220.0
+        h: 1139.0
+        items:
+          - "Files"
+          - "Checklist"
+          - "Servers"
+          - "Administration"
+        value: 1.0
+      - id: "toolbar"
+        kind: "toolbar"
+        x: 220.0
+        y: 56.0
+        w: 980.0
+        h: 44.0
+        text: "Checklist"
+      - id: "status"
+        kind: "status_bar"
+        x: 0.0
+        y: 1195.0
+        w: 1200.0
+        h: 26.0
+        text: "Ready"
+      - id: "add_section"
+        kind: "button"
+        x: 232.0
+        y: 112.0
+        w: 126.0
+        h: 32.0
+        text: "Add a section"
+        variant: "link"
+      - id: "insert_cursor"
+        kind: "heading"
+        x: 912.0
+        y: 112.0
+        w: 276.0
+        h: 28.0
+        text: "Insert at cursor"
+      - id: "cheatsheet"
+        kind: "heading"
+        x: 912.0
+        y: 146.0
+        w: 276.0
+        h: 28.0
+        text: "Cheat sheet"
+      - id: "table"
+        kind: "table"
+        x: 912.0
+        y: 180.0
+        w: 276.0
+        h: 150.0
+        items:
+          - "Name"
+          - "Value"
+      - id: "text_keys"
+        kind: "text"
+        x: 912.0
+        y: 338.0
+        w: 276.0
+        h: 51.0
+        text: "The preview follows the cursor (orange frame). Click in the preview: puts the cursor on that line."
+        variant: "caption"
+      - id: "selected_n"
+        kind: "heading"
+        x: 912.0
+        y: 395.0
+        w: 276.0
+        h: 28.0
+        text: "Selected line · {n}"
+      - id: "type"
+        kind: "toggle"
+        x: 912.0
+        y: 429.0
+        w: 276.0
+        h: 28.0
+        text: "Type"
+      - id: "select"
+        kind: "select"
+        x: 912.0
+        y: 463.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "print"
+        kind: "toggle"
+        x: 912.0
+        y: 503.0
+        w: 276.0
+        h: 28.0
+        text: "Print"
+      - id: "count"
+        kind: "toggle"
+        x: 912.0
+        y: 537.0
+        w: 276.0
+        h: 28.0
+        text: "Count in progress"
+      - id: "kind"
+        kind: "toggle"
+        x: 912.0
+        y: 571.0
+        w: 276.0
+        h: 28.0
+        text: "Form"
+      - id: "select_2"
+        kind: "select"
+        x: 912.0
+        y: 605.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "sep"
+        kind: "toggle"
+        x: 912.0
+        y: 645.0
+        w: 276.0
+        h: 28.0
+        text: "Separator"
+      - id: "select_3"
+        kind: "select"
+        x: 912.0
+        y: 679.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "selected"
+        kind: "heading"
+        x: 912.0
+        y: 719.0
+        w: 276.0
+        h: 28.0
+        text: "Selected line"
+      - id: "select_hint_edit"
+        kind: "text"
+        x: 912.0
+        y: 753.0
+        w: 276.0
+        h: 17.0
+        text: "Click a line on the page to edit it."
+        variant: "caption"
+      - id: "edit_keys"
+        kind: "text"
+        x: 912.0
+        y: 776.0
+        w: 276.0
+        h: 34.0
+        text: "Enter: new line of the same type · Ctrl+↑/↓: move · Del: remove the line"
+        variant: "caption"
+      - id: "progress"
+        kind: "heading"
+        x: 912.0
+        y: 816.0
+        w: 276.0
+        h: 28.0
+        text: "Progress"
+      - id: "selected_2"
+        kind: "heading"
+        x: 912.0
+        y: 850.0
+        w: 276.0
+        h: 28.0
+        text: "Selected line"
+      - id: "select_hint"
+        kind: "text"
+        x: 912.0
+        y: 884.0
+        w: 276.0
+        h: 17.0
+        text: "Click a line on the page to see it here."
+        variant: "caption"
+      - id: "fill_keys"
+        kind: "text"
+        x: 912.0
+        y: 907.0
+        w: 276.0
+        h: 34.0
+        text: "Space: next state · 1 to 4: choose the state · N: note · ↑/↓: line"
+        variant: "caption"
+      - id: "text_area"
+        kind: "text_area"
+        x: 912.0
+        y: 947.0
+        w: 276.0
+        h: 96.0
+      - id: "text_field"
+        kind: "text_field"
+        x: 912.0
+        y: 1051.0
+        w: 276.0
+        h: 32.0
+      - id: "fill_keys_2"
+        kind: "text"
+        x: 912.0
+        y: 1091.0
+        w: 276.0
+        h: 34.0
+        text: "Space: next state · 1 to 4: choose the state · N: note · ↑/↓: line"
+        variant: "caption"
+      - id: "reset"
+        kind: "button"
+        x: 912.0
+        y: 1131.0
+        w: 140.0
+        h: 32.0
+        text: "Reset every box"
+        variant: "quiet"
+      - id: "empty_title"
+        kind: "heading"
+        x: 504.0
+        y: 112.0
+        w: 372.0
+        h: 28.0
+        text: "No checklist open"
+      - id: "empty_text"
+        kind: "text"
+        x: 504.0
+        y: 146.0
+        w: 372.0
+        h: 20.0
+        text: "Open a list from Files, or create one."
+        variant: "body"
+      - id: "new_list"
+        kind: "button"
+        x: 504.0
+        y: 172.0
+        w: 96.0
+        h: 32.0
+        text: "New list"
+        variant: "primary"
+      - id: "go_files"
+        kind: "button"
+        x: 608.0
+        y: 172.0
+        w: 110.0
+        h: 32.0
+        text: "Go to files"
+        variant: "secondary"
+      - id: "menu_tab"
+        kind: "button"
+        x: 726.0
+        y: 172.0
+        w: 103.0
+        h: 32.0
+        text: "Duplicate…"
+        variant: "secondary"
+      - id: "open_web"
+        kind: "button"
+        x: 504.0
+        y: 212.0
+        w: 170.0
+        h: 32.0
+        text: "Open in the browser"
+        variant: "secondary"
+      - id: "detach"
+        kind: "button"
+        x: 682.0
+        y: 212.0
+        w: 178.0
+        h: 32.0
+        text: "Open in a new window"
+        variant: "secondary"
+      - id: "close"
+        kind: "button"
+        x: 504.0
+        y: 252.0
+        w: 96.0
+        h: 32.0
+        text: "Close"
+        variant: "secondary"
+      - id: "new_list_2"
+        kind: "button"
+        x: 608.0
+        y: 252.0
+        w: 96.0
+        h: 32.0
+        text: "New list"
+        variant: "secondary"
+      - id: "open"
+        kind: "button"
+        x: 712.0
+        y: 252.0
+        w: 148.0
+        h: 32.0
+        text: "Open a checklist"
+        variant: "secondary"
+      - id: "from_template"
+        kind: "button"
+        x: 504.0
+        y: 292.0
+        w: 186.0
+        h: 32.0
+        text: "Start from a template"
+        variant: "secondary"
+      - id: "undo"
+        kind: "icon_button"
+        x: 504.0
+        y: 332.0
+        w: 32.0
+        h: 32.0
+        action: "Undo"
+      - id: "redo"
+        kind: "icon_button"
+        x: 504.0
+        y: 372.0
+        w: 32.0
+        h: 32.0
+        action: "Redo"
+      - id: "mode"
+        kind: "text"
+        x: 504.0
+        y: 412.0
+        w: 372.0
+        h: 20.0
+        text: "Mode"
+        variant: "body"
+      - id: "preview"
+        kind: "text"
+        x: 504.0
+        y: 438.0
+        w: 372.0
+        h: 20.0
+        text: "Preview"
+        variant: "body"
+      - id: "view"
+        kind: "text"
+        x: 504.0
+        y: 464.0
+        w: 372.0
+        h: 20.0
+        text: "View"
+        variant: "body"
+      - id: "select_4"
+        kind: "select"
+        x: 504.0
+        y: 490.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "text_field_2"
+        kind: "text_field"
+        x: 504.0
+        y: 530.0
+        w: 360.0
+        h: 32.0
+      - id: "text_area_2"
+        kind: "text_area"
+        x: 504.0
+        y: 570.0
+        w: 372.0
+        h: 96.0
+      - id: "text_field_3"
+        kind: "text_field"
+        x: 504.0
+        y: 674.0
+        w: 360.0
+        h: 32.0
+      - id: "field_hint"
+        kind: "text"
+        x: 504.0
+        y: 714.0
+        w: 372.0
+        h: 17.0
+        text: "To fill in"
+        variant: "caption"
+      - id: "text_field_4"
+        kind: "text_field"
+        x: 504.0
+        y: 737.0
+        w: 360.0
+        h: 32.0
+  - id: "servers"
+    title: "Servers"
+    width: 1200.0
+    height: 1194.0
+    notes: "From src/ui/remote.rs (show): 33 components in code order; panels placed where the code puts them. Sizes are approximate."
+    group: "Screens"
+    elements:
+      - id: "header"
+        kind: "header"
+        x: 0.0
+        y: 0.0
+        w: 1200.0
+        h: 56.0
+        text: "Rusty Checklist"
+      - id: "menu"
+        kind: "sidebar"
+        x: 0.0
+        y: 56.0
+        w: 220.0
+        h: 1112.0
+        items:
+          - "Files"
+          - "Checklist"
+          - "Servers"
+          - "Administration"
+        value: 2.0
+      - id: "toolbar"
+        kind: "toolbar"
+        x: 220.0
+        y: 56.0
+        w: 980.0
+        h: 44.0
+        text: "Servers"
+      - id: "status"
+        kind: "status_bar"
+        x: 0.0
+        y: 1168.0
+        w: 1200.0
+        h: 26.0
+        text: "Ready"
+      - id: "title"
+        kind: "heading"
+        x: 244.0
+        y: 112.0
+        w: 932.0
+        h: 28.0
+        text: "Lists of a server"
+      - id: "intro"
+        kind: "text"
+        x: 244.0
+        y: 146.0
+        w: 932.0
+        h: 40.0
+        text: "Connect to a Rusty Checklist server to fill in your checklists in this program. Changes are sent to the server, which checks rights, keeps the history and protects against conflicts."
+        variant: "body"
+      - id: "card"
+        kind: "card"
+        x: 244.0
+        y: 192.0
+        w: 932.0
+        h: 134.0
+      - id: "code_help"
+        kind: "text"
+        x: 260.0
+        y: 208.0
+        w: 900.0
+        h: 20.0
+        text: "Enter the 6-digit code shown by your authenticator app."
+        variant: "body"
+      - id: "text_field"
+        kind: "text_field"
+        x: 260.0
+        y: 234.0
+        w: 360.0
+        h: 32.0
+      - id: "connect"
+        kind: "button"
+        x: 260.0
+        y: 274.0
+        w: 96.0
+        h: 32.0
+        text: "Connect"
+        variant: "primary"
+      - id: "cancel"
+        kind: "button"
+        x: 364.0
+        y: 274.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "quiet"
+      - id: "card_2"
+        kind: "card"
+        x: 244.0
+        y: 330.0
+        w: 932.0
+        h: 249.0
+      - id: "trust_text"
+        kind: "text"
+        x: 260.0
+        y: 346.0
+        w: 900.0
+        h: 40.0
+        text: "{server} presents this certificate fingerprint. Compare it with the one shown on the server's Server page, then trust it: it will be required at every connection."
+        variant: "body"
+      - id: "trust_announced_same"
+        kind: "banner"
+        x: 260.0
+        y: 392.0
+        w: 900.0
+        h: 48.0
+        text: "Same fingerprint as the one announced on the local network."
+        variant: "success"
+      - id: "trust_announced_diff"
+        kind: "banner"
+        x: 260.0
+        y: 448.0
+        w: 900.0
+        h: 48.0
+        text: "Warning: different from the fingerprint announced on the local network. Do not connect unless you are sure."
+        variant: "error"
+      - id: "trust_check"
+        kind: "text"
+        x: 260.0
+        y: 504.0
+        w: 900.0
+        h: 17.0
+        text: "Check it with the server administrator if in doubt."
+        variant: "caption"
+      - id: "trust_ok"
+        kind: "button"
+        x: 260.0
+        y: 527.0
+        w: 156.0
+        h: 32.0
+        text: "Trust and connect"
+        variant: "primary"
+      - id: "cancel_2"
+        kind: "button"
+        x: 424.0
+        y: 527.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "quiet"
+      - id: "card_3"
+        kind: "card"
+        x: 244.0
+        y: 583.0
+        w: 932.0
+        h: 284.0
+      - id: "address"
+        kind: "toggle"
+        x: 260.0
+        y: 599.0
+        w: 900.0
+        h: 28.0
+        text: "Server address"
+      - id: "text_field_2"
+        kind: "text_field"
+        x: 260.0
+        y: 633.0
+        w: 360.0
+        h: 32.0
+      - id: "user"
+        kind: "toggle"
+        x: 260.0
+        y: 673.0
+        w: 900.0
+        h: 28.0
+        text: "Account name"
+      - id: "text_field_3"
+        kind: "text_field"
+        x: 260.0
+        y: 707.0
+        w: 360.0
+        h: 32.0
+      - id: "password"
+        kind: "toggle"
+        x: 260.0
+        y: 747.0
+        w: 900.0
+        h: 28.0
+        text: "Password"
+      - id: "remember"
+        kind: "toggle"
+        x: 260.0
+        y: 781.0
+        w: 900.0
+        h: 28.0
+        text: "Stay connected"
+      - id: "connect_2"
+        kind: "button"
+        x: 260.0
+        y: 815.0
+        w: 96.0
+        h: 32.0
+        text: "Connect"
+        variant: "primary"
+      - id: "card_4"
+        kind: "card"
+        x: 244.0
+        y: 871.0
+        w: 932.0
+        h: 174.0
+      - id: "connected"
+        kind: "text"
+        x: 260.0
+        y: 887.0
+        w: 900.0
+        h: 20.0
+        text: "Connected to {server} as {user}"
+        variant: "body"
+      - id: "mark_all"
+        kind: "button"
+        x: 260.0
+        y: 913.0
+        w: 148.0
+        h: 32.0
+        text: "Mark all as read"
+        variant: "secondary"
+      - id: "refresh"
+        kind: "icon_button"
+        x: 260.0
+        y: 953.0
+        w: 32.0
+        h: 32.0
+        action: "Refresh"
+      - id: "open_site"
+        kind: "button"
+        x: 260.0
+        y: 993.0
+        w: 126.0
+        h: 32.0
+        text: "Open the site"
+        variant: "secondary"
+      - id: "forget"
+        kind: "button"
+        x: 394.0
+        y: 993.0
+        w: 193.0
+        h: 32.0
+        text: "Forget this connection"
+        variant: "quiet"
+      - id: "disconnect"
+        kind: "button"
+        x: 594.0
+        y: 993.0
+        w: 103.0
+        h: 32.0
+        text: "Disconnect"
+        variant: "quiet"
+      - id: "browse_files"
+        kind: "button"
+        x: 706.0
+        y: 993.0
+        w: 200.0
+        h: 32.0
+        text: "Browse the server files"
+        variant: "primary"
+      - id: "card_5"
+        kind: "card"
+        x: 244.0
+        y: 1049.0
+        w: 932.0
+        h: 91.0
+      - id: "mark_all_2"
+        kind: "button"
+        x: 260.0
+        y: 1065.0
+        w: 148.0
+        h: 32.0
+        text: "Mark all as read"
+        variant: "quiet"
+      - id: "empty"
+        kind: "text"
+        x: 260.0
+        y: 1105.0
+        w: 900.0
+        h: 17.0
+        text: "No notification."
+        variant: "caption"
+  - id: "administration"
+    title: "Administration"
+    width: 1200.0
+    height: 1174.0
+    notes: "From src/ui/admin.rs (show): 32 components in code order; panels placed where the code puts them. Sizes are approximate."
+    group: "Screens"
+    elements:
+      - id: "header"
+        kind: "header"
+        x: 0.0
+        y: 0.0
+        w: 1200.0
+        h: 56.0
+        text: "Rusty Checklist"
+      - id: "menu"
+        kind: "sidebar"
+        x: 0.0
+        y: 56.0
+        w: 220.0
+        h: 1092.0
+        items:
+          - "Files"
+          - "Checklist"
+          - "Servers"
+          - "Administration"
+        value: 3.0
+      - id: "toolbar"
+        kind: "toolbar"
+        x: 220.0
+        y: 56.0
+        w: 980.0
+        h: 44.0
+        text: "Administration"
+      - id: "status"
+        kind: "status_bar"
+        x: 0.0
+        y: 1148.0
+        w: 1200.0
+        h: 26.0
+        text: "Ready"
+      - id: "title"
+        kind: "heading"
+        x: 244.0
+        y: 112.0
+        w: 932.0
+        h: 28.0
+        text: "Administration"
+      - id: "refresh"
+        kind: "button"
+        x: 244.0
+        y: 146.0
+        w: 96.0
+        h: 32.0
+        text: "Refresh"
+        variant: "secondary"
+      - id: "intro"
+        kind: "text"
+        x: 244.0
+        y: 186.0
+        w: 932.0
+        h: 20.0
+        text: "Accounts, groups, rights by folder and folders of the connected server. Changes apply at once."
+        variant: "body"
+      - id: "card"
+        kind: "card"
+        x: 244.0
+        y: 212.0
+        w: 932.0
+        h: 344.0
+      - id: "you"
+        kind: "text"
+        x: 260.0
+        y: 228.0
+        w: 900.0
+        h: 17.0
+        text: "(you)"
+        variant: "caption"
+      - id: "is_admin"
+        kind: "checkbox"
+        x: 260.0
+        y: 251.0
+        w: 900.0
+        h: 24.0
+        text: "Administrator"
+      - id: "cancel"
+        kind: "button"
+        x: 260.0
+        y: 281.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "quiet"
+      - id: "confirm_delete"
+        kind: "button"
+        x: 364.0
+        y: 281.0
+        w: 148.0
+        h: 32.0
+        text: "Confirm deletion"
+        variant: "primary"
+      - id: "delete"
+        kind: "button"
+        x: 520.0
+        y: 281.0
+        w: 96.0
+        h: 32.0
+        text: "Delete"
+        variant: "quiet"
+      - id: "text_field"
+        kind: "text_field"
+        x: 260.0
+        y: 321.0
+        w: 360.0
+        h: 32.0
+      - id: "rename"
+        kind: "button"
+        x: 260.0
+        y: 361.0
+        w: 96.0
+        h: 32.0
+        text: "Rename"
+        variant: "secondary"
+      - id: "change_password"
+        kind: "button"
+        x: 364.0
+        y: 361.0
+        w: 96.0
+        h: 32.0
+        text: "Change"
+        variant: "secondary"
+      - id: "admin_all"
+        kind: "text"
+        x: 260.0
+        y: 401.0
+        w: 900.0
+        h: 17.0
+        text: "An administrator has every right everywhere."
+        variant: "caption"
+      - id: "remove"
+        kind: "button"
+        x: 260.0
+        y: 424.0
+        w: 96.0
+        h: 32.0
+        text: "Remove"
+        variant: "quiet"
+      - id: "select"
+        kind: "select"
+        x: 260.0
+        y: 464.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "give"
+        kind: "button"
+        x: 260.0
+        y: 504.0
+        w: 96.0
+        h: 32.0
+        text: "Give"
+        variant: "secondary"
+      - id: "card_2"
+        kind: "card"
+        x: 244.0
+        y: 560.0
+        w: 932.0
+        h: 138.0
+      - id: "text_field_2"
+        kind: "text_field"
+        x: 260.0
+        y: 576.0
+        w: 360.0
+        h: 32.0
+      - id: "is_admin_2"
+        kind: "checkbox"
+        x: 260.0
+        y: 616.0
+        w: 900.0
+        h: 24.0
+        text: "Administrator"
+      - id: "create"
+        kind: "button"
+        x: 260.0
+        y: 646.0
+        w: 96.0
+        h: 32.0
+        text: "Create"
+        variant: "primary"
+      - id: "card_3"
+        kind: "card"
+        x: 244.0
+        y: 702.0
+        w: 932.0
+        h: 131.0
+      - id: "members"
+        kind: "text"
+        x: 260.0
+        y: 718.0
+        w: 900.0
+        h: 17.0
+        text: "{n} member(s)"
+        variant: "caption"
+      - id: "text_field_3"
+        kind: "text_field"
+        x: 260.0
+        y: 741.0
+        w: 360.0
+        h: 32.0
+      - id: "rename_2"
+        kind: "button"
+        x: 260.0
+        y: 781.0
+        w: 96.0
+        h: 32.0
+        text: "Rename"
+        variant: "secondary"
+      - id: "card_4"
+        kind: "card"
+        x: 244.0
+        y: 837.0
+        w: 932.0
+        h: 108.0
+      - id: "text_field_4"
+        kind: "text_field"
+        x: 260.0
+        y: 853.0
+        w: 360.0
+        h: 32.0
+      - id: "create_2"
+        kind: "button"
+        x: 260.0
+        y: 893.0
+        w: 96.0
+        h: 32.0
+        text: "Create"
+        variant: "secondary"
+      - id: "card_5"
+        kind: "card"
+        x: 244.0
+        y: 949.0
+        w: 932.0
+        h: 171.0
+      - id: "folders_help"
+        kind: "text"
+        x: 260.0
+        y: 965.0
+        w: 900.0
+        h: 17.0
+        text: "New folder in the shared tree (on the disk of the server)."
+        variant: "caption"
+      - id: "select_2"
+        kind: "select"
+        x: 260.0
+        y: 988.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "text_field_5"
+        kind: "text_field"
+        x: 260.0
+        y: 1028.0
+        w: 360.0
+        h: 32.0
+      - id: "create_folder"
+        kind: "button"
+        x: 260.0
+        y: 1068.0
+        w: 156.0
+        h: 32.0
+        text: "Create the folder"
+        variant: "secondary"
+  - id: "dialog_rcl_new_folder"
+    title: "Dialog: New folder"
+    width: 520.0
+    height: 240.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 240.0
+        text: "New folder"
+        items:
+          - "OK"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 64.0
+        w: 360.0
+        h: 32.0
+      - id: "create"
+        kind: "button"
+        x: 24.0
+        y: 104.0
+        w: 96.0
+        h: 32.0
+        text: "Create"
+        variant: "primary"
+  - id: "dialog_remote_entry_dialog"
+    title: "Dialog: Remote entry dialog"
+    width: 520.0
+    height: 240.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 240.0
+        text: "Remote entry dialog"
+        items:
+          - "OK"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 64.0
+        w: 360.0
+        h: 32.0
+      - id: "cancel"
+        kind: "button"
+        x: 24.0
+        y: 104.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "quiet"
+  - id: "dialog_rcl_duplicate"
+    title: "Dialog: Duplicate the list"
+    width: 520.0
+    height: 390.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 390.0
+        text: "Duplicate the list"
+        items:
+          - "OK"
+      - id: "text"
+        kind: "text"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 40.0
+        text: "A new list is created from this one, for example for another client. Give it its name."
+        variant: "body"
+      - id: "name"
+        kind: "toggle"
+        x: 24.0
+        y: 110.0
+        w: 472.0
+        h: 28.0
+        text: "Name of the new list"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 144.0
+        w: 360.0
+        h: 32.0
+      - id: "keep_answers"
+        kind: "toggle"
+        x: 24.0
+        y: 184.0
+        w: 472.0
+        h: 28.0
+        text: "Keep the answers"
+      - id: "keep_comments"
+        kind: "toggle"
+        x: 24.0
+        y: 218.0
+        w: 472.0
+        h: 28.0
+        text: "Keep the comments"
+      - id: "stored_in"
+        kind: "toggle"
+        x: 24.0
+        y: 252.0
+        w: 472.0
+        h: 28.0
+        text: "Stored in"
+      - id: "create"
+        kind: "button"
+        x: 24.0
+        y: 286.0
+        w: 140.0
+        h: 32.0
+        text: "Create the list"
+        variant: "primary"
+      - id: "cancel"
+        kind: "button"
+        x: 172.0
+        y: 286.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "secondary"
+  - id: "dialog_rcl_import"
+    title: "Dialog: Import checklists"
+    width: 520.0
+    height: 544.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 544.0
+        text: "Import checklists"
+        items:
+          - "OK"
+      - id: "steps"
+        kind: "steps"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 28.0
+        items:
+          - "Step 1"
+          - "Step 2"
+          - "Step 3"
+      - id: "change"
+        kind: "button"
+        x: 24.0
+        y: 100.0
+        w: 96.0
+        h: 32.0
+        text: "Change…"
+        variant: "link"
+      - id: "duplicates"
+        kind: "banner"
+        x: 24.0
+        y: 140.0
+        w: 472.0
+        h: 48.0
+        text: "{n} name(s) already exist in this folder."
+        variant: "warning"
+      - id: "table"
+        kind: "table"
+        x: 24.0
+        y: 196.0
+        w: 472.0
+        h: 150.0
+        items:
+          - "Name"
+          - "Value"
+      - id: "select"
+        kind: "select"
+        x: 24.0
+        y: 354.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "new"
+        kind: "text"
+        x: 24.0
+        y: 394.0
+        w: 472.0
+        h: 17.0
+        text: "new"
+        variant: "caption"
+      - id: "footer"
+        kind: "text"
+        x: 24.0
+        y: 417.0
+        w: 472.0
+        h: 17.0
+        text: "Imported as templates into “{folder}”"
+        variant: "caption"
+      - id: "back"
+        kind: "button"
+        x: 24.0
+        y: 440.0
+        w: 96.0
+        h: 32.0
+        text: "Back"
+        variant: "secondary"
+  - id: "dialog_confirm"
+    title: "Dialog: Confirm"
+    width: 520.0
+    height: 240.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 240.0
+        text: "Confirm"
+        items:
+          - "OK"
+      - id: "cancel"
+        kind: "button"
+        x: 24.0
+        y: 64.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "quiet"
+  - id: "dialog_rcl_print"
+    title: "Dialog: Print"
+    width: 520.0
+    height: 539.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 539.0
+        text: "Print"
+        items:
+          - "OK"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 64.0
+        w: 360.0
+        h: 32.0
+      - id: "previous"
+        kind: "icon_button"
+        x: 24.0
+        y: 104.0
+        w: 32.0
+        h: 32.0
+        action: "Previous page"
+      - id: "next"
+        kind: "icon_button"
+        x: 24.0
+        y: 144.0
+        w: 32.0
+        h: 32.0
+        action: "Next page"
+      - id: "select"
+        kind: "select"
+        x: 24.0
+        y: 184.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "server_none"
+        kind: "text"
+        x: 24.0
+        y: 224.0
+        w: 472.0
+        h: 17.0
+        text: "The server shares no printer."
+        variant: "caption"
+      - id: "no_local"
+        kind: "text"
+        x: 24.0
+        y: 247.0
+        w: 472.0
+        h: 17.0
+        text: "No printer found on this computer."
+        variant: "caption"
+      - id: "paper"
+        kind: "toggle"
+        x: 24.0
+        y: 270.0
+        w: 472.0
+        h: 28.0
+        text: "Paper"
+      - id: "select_2"
+        kind: "select"
+        x: 24.0
+        y: 304.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "copies"
+        kind: "toggle"
+        x: 24.0
+        y: 344.0
+        w: 472.0
+        h: 28.0
+        text: "Copies"
+      - id: "hide_passwords"
+        kind: "toggle"
+        x: 24.0
+        y: 378.0
+        w: 472.0
+        h: 28.0
+        text: "Hide passwords when printing"
+      - id: "print"
+        kind: "button"
+        x: 24.0
+        y: 412.0
+        w: 96.0
+        h: 32.0
+        text: "Print"
+        variant: "primary"
+      - id: "sending"
+        kind: "text"
+        x: 24.0
+        y: 452.0
+        w: 472.0
+        h: 17.0
+        text: "Sending to the printer…"
+        variant: "caption"
+  - id: "dialog_rename_working"
+    title: "Dialog: Name your working checklist"
+    width: 520.0
+    height: 254.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 254.0
+        text: "Name your working checklist"
+        items:
+          - "OK"
+      - id: "rename_text"
+        kind: "text"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 40.0
+        text: "Your answers created your own working checklist; the template does not change. Give it a name to find it easily:"
+        variant: "body"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 110.0
+        w: 360.0
+        h: 32.0
+      - id: "rename_ok"
+        kind: "button"
+        x: 24.0
+        y: 150.0
+        w: 96.0
+        h: 32.0
+        text: "Rename"
+        variant: "primary"
+      - id: "rename_keep"
+        kind: "button"
+        x: 128.0
+        y: 150.0
+        w: 133.0
+        h: 32.0
+        text: "Keep this name"
+        variant: "quiet"
+  - id: "dialog_rcl_save"
+    title: "Dialog: Rcl save"
+    width: 520.0
+    height: 355.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 355.0
+        text: "Rcl save"
+        items:
+          - "OK"
+      - id: "name"
+        kind: "toggle"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 28.0
+        text: "Name"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 98.0
+        w: 360.0
+        h: 32.0
+      - id: "saved_as"
+        kind: "toggle"
+        x: 24.0
+        y: 138.0
+        w: 472.0
+        h: 28.0
+        text: "Saved as"
+      - id: "no_right"
+        kind: "banner"
+        x: 24.0
+        y: 172.0
+        w: 472.0
+        h: 48.0
+        text: "You cannot create in this folder: choose My lists or a folder where you have the Create right."
+        variant: "info"
+      - id: "right"
+        kind: "text"
+        x: 24.0
+        y: 228.0
+        w: 472.0
+        h: 17.0
+        text: "Right in “{folder}”: {right}"
+        variant: "caption"
+      - id: "here"
+        kind: "button"
+        x: 24.0
+        y: 251.0
+        w: 96.0
+        h: 32.0
+        text: "Save here"
+        variant: "primary"
+      - id: "cancel"
+        kind: "button"
+        x: 128.0
+        y: 251.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "secondary"
+  - id: "dialog_settings"
+    title: "Dialog: Settings"
+    width: 520.0
+    height: 678.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 678.0
+        text: "Settings"
+        items:
+          - "OK"
+      - id: "check_updates"
+        kind: "toggle"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 28.0
+        text: "Check for updates"
+      - id: "mode"
+        kind: "toggle"
+        x: 24.0
+        y: 98.0
+        w: 472.0
+        h: 28.0
+        text: "Display"
+      - id: "select"
+        kind: "select"
+        x: 24.0
+        y: 132.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "paper"
+        kind: "toggle"
+        x: 24.0
+        y: 172.0
+        w: 472.0
+        h: 28.0
+        text: "Paper size"
+      - id: "select_2"
+        kind: "select"
+        x: 24.0
+        y: 206.0
+        w: 240.0
+        h: 32.0
+        items:
+          - "…"
+      - id: "landscape"
+        kind: "toggle"
+        x: 24.0
+        y: 246.0
+        w: 472.0
+        h: 28.0
+        text: "Landscape"
+      - id: "margins"
+        kind: "toggle"
+        x: 24.0
+        y: 280.0
+        w: 472.0
+        h: 28.0
+        text: "Margins"
+      - id: "print_preview"
+        kind: "toggle"
+        x: 24.0
+        y: 314.0
+        w: 472.0
+        h: 28.0
+        text: "Print preview"
+      - id: "hide_passwords"
+        kind: "toggle"
+        x: 24.0
+        y: 348.0
+        w: 472.0
+        h: 28.0
+        text: "Hide passwords when printing"
+      - id: "update_check_now"
+        kind: "button"
+        x: 24.0
+        y: 382.0
+        w: 96.0
+        h: 32.0
+        variant: "secondary"
+      - id: "about"
+        kind: "heading"
+        x: 24.0
+        y: 422.0
+        w: 472.0
+        h: 28.0
+        text: "About"
+      - id: "table"
+        kind: "table"
+        x: 24.0
+        y: 456.0
+        w: 472.0
+        h: 150.0
+        items:
+          - "Name"
+          - "Value"
+  - id: "dialog_rcl_template_lists"
+    title: "Dialog: My lists of \"{name}\""
+    width: 520.0
+    height: 290.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 290.0
+        text: "My lists of \"{name}\""
+        items:
+          - "OK"
+      - id: "failed"
+        kind: "banner"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 48.0
+        text: "Action not possible"
+        variant: "error"
+      - id: "none"
+        kind: "text"
+        x: 24.0
+        y: 120.0
+        w: 472.0
+        h: 20.0
+        text: "No list in progress for this template."
+        variant: "body"
+      - id: "help"
+        kind: "text"
+        x: 24.0
+        y: 146.0
+        w: 472.0
+        h: 34.0
+        text: "Lists in progress created from this template (finished ones are in \"My lists\"). Click to open."
+        variant: "caption"
+      - id: "new"
+        kind: "button"
+        x: 24.0
+        y: 186.0
+        w: 96.0
+        h: 32.0
+        text: "New list"
+        variant: "primary"
+  - id: "dialog_rcl_template_open"
+    title: "Dialog: Open a template"
+    width: 520.0
+    height: 422.0
+    notes: "Dialog window (rusty_ui::dialog)."
+    group: "Dialogs"
+    elements:
+      - id: "dialog"
+        kind: "dialog"
+        x: 0.0
+        y: 0.0
+        w: 520.0
+        h: 422.0
+        text: "Open a template"
+        items:
+          - "OK"
+      - id: "name_question"
+        kind: "text"
+        x: 24.0
+        y: 64.0
+        w: 472.0
+        h: 40.0
+        text: "Name of your list (a copy of the template, the original does not change):"
+        variant: "body"
+      - id: "question"
+        kind: "text"
+        x: 24.0
+        y: 110.0
+        w: 472.0
+        h: 20.0
+        text: "What do you want to do?"
+        variant: "body"
+      - id: "copy_name"
+        kind: "toggle"
+        x: 24.0
+        y: 136.0
+        w: 472.0
+        h: 28.0
+        text: "Copy name"
+      - id: "text_field"
+        kind: "text_field"
+        x: 24.0
+        y: 170.0
+        w: 360.0
+        h: 32.0
+      - id: "stored_in"
+        kind: "toggle"
+        x: 24.0
+        y: 210.0
+        w: 472.0
+        h: 28.0
+        text: "Stored in"
+      - id: "change"
+        kind: "button"
+        x: 24.0
+        y: 244.0
+        w: 96.0
+        h: 32.0
+        text: "Change…"
+        variant: "link"
+      - id: "dont_ask"
+        kind: "toggle"
+        x: 24.0
+        y: 284.0
+        w: 472.0
+        h: 28.0
+        text: "Don't ask again"
+      - id: "cancel"
+        kind: "button"
+        x: 24.0
+        y: 318.0
+        w: 96.0
+        h: 32.0
+        text: "Cancel"
+        variant: "secondary"
