@@ -14,21 +14,21 @@ use crate::model::{ChoiceStatus, ItemKind, LineKind, TaskStatus};
 /// Résumé du format donné au modèle (court : le modèle est petit et lit tout sur le CPU).
 /// RÈGLE : à mettre à jour avec `docs/ELEMENTS.md` quand un élément est ajouté.
 pub const FORMAT_BRIEF: &str = "\
-Format Rusty Checklist (Markdown) :
-# Titre de la liste
-## Section
-### Sous-section
-- [ ] Tâche à faire
-- ( ) Vérification oui/non (OK / Pas OK)
-- Libellé {} : champ à remplir (texte)
-- Date {} <!-- date --> : champ date
-- Mot de passe {} <!-- password --> : mot de passe généré
-- Photos {} <!-- images --> : images à joindre par la personne qui remplit
-- [ ] Tâche {note} : note courte en fin de ligne
-Indenter de deux espaces sous une tâche pour une sous-tâche.
-<!-- noprint --> en fin de ligne : visible à l'écran, pas imprimé (sur un titre : toute la section).
-Paragraphe : une ligne de texte ordinaire. Séparateur : ---
-N'utilise aucune autre syntaxe.";
+Format Rusty Checklist (Markdown). Chaque ligne ci-dessous donne le sens, puis la syntaxe :
+Titre de la liste → # Titre
+Section → ## Section
+Sous-section → ### Sous-section
+Tâche à cocher → - [ ] Texte
+Vérification oui/non (OK / Pas OK) → - ( ) Texte
+Champ texte à remplir → - Libellé {}
+Champ date → - Libellé {} <!-- date -->
+Mot de passe généré → - Libellé {} <!-- password -->
+Images à joindre par la personne qui remplit → - Libellé {} <!-- images -->
+Note courte en fin de tâche → - [ ] Texte {note}
+Sous-tâche → deux espaces avant le tiret, sous la tâche.
+Visible à l'écran mais pas imprimé → <!-- noprint --> en fin de ligne (sur un titre : toute la section).
+Paragraphe → une ligne de texte ordinaire. Séparateur → ---
+Écris seulement la syntaxe dans la réponse, jamais le sens. N'utilise aucune autre syntaxe.";
 
 /// Exemple court montré au modèle (forme attendue de la réponse).
 const EXAMPLE: &str = "\
@@ -98,6 +98,7 @@ pub fn check(answer: &str) -> Result<String, &'static str> {
     let text: String = answer
         .lines()
         .filter(|l| !l.trim_start().starts_with("```"))
+        .map(strip_after_marker)
         .skip_while(|l| !is_format_line(l))
         .collect::<Vec<_>>()
         .join("\n");
@@ -128,6 +129,17 @@ pub fn check(answer: &str) -> Result<String, &'static str> {
     Ok(crate::markdown::write(&doc))
 }
 
+/// Le modèle recopie parfois une explication après le réglage d'un champ
+/// (`- Photos {} <!-- images --> : photos à joindre`) : ce texte est retiré, sinon la ligne
+/// ne serait plus reconnue comme champ.
+fn strip_after_marker(l: &str) -> &str {
+    let t = l.trim_start();
+    match l.rfind("-->") {
+        Some(end) if t.starts_with("- ") && !l[end + 3..].trim().is_empty() => l[..end + 3].trim_end(),
+        _ => l,
+    }
+}
+
 /// Ligne qui appartient au format (titre, puce, séparateur, commentaire de réglage).
 fn is_format_line(l: &str) -> bool {
     let t = l.trim_start();
@@ -148,6 +160,8 @@ mod tests {
         assert!(out.contains("<!-- date -->"));
         assert!(!out.contains("Bonne visite") && !out.contains("```"), "texte autour retiré : {out}");
         assert_eq!(check("Je ne sais pas."), Err("empty"));
+        let out = check("# A\n- Photos {} <!-- images --> : à joindre\n- Fin {} <!-- date --> : la date").unwrap();
+        assert!(out.contains("- Photos {} <!-- images -->\n") && out.contains("- Fin {} <!-- date -->"), "explication retirée : {out}");
         assert_eq!(check("# Titre seul\n"), Err("empty"));
     }
 
@@ -163,5 +177,24 @@ mod tests {
         assert!(user2.starts_with("Demande : visite"));
         let long = "x".repeat(PROFILE_MAX * 2);
         assert!(prompt(Task::NewList, "a", &long, None).0.len() < sys.len() + PROFILE_MAX + 100, "profil borné");
+    }
+
+    /// Essai réel : télécharge le modèle (1,1 Go, hachages vérifiés) puis rédige une liste.
+    /// `cargo test --release -- --ignored real_model` ; dossier : `RC_MODEL_DATA` (sinon ./target).
+    #[test]
+    #[ignore]
+    fn real_model_writes_a_valid_list() {
+        let data = std::env::var("RC_MODEL_DATA").map(std::path::PathBuf::from).unwrap_or_else(|_| "target".into());
+        if !crate::llm_model::installed(&data) {
+            crate::llm_model::download(&data, &|_, _| {}, &|| false).expect("téléchargement");
+        }
+        let mut llm = crate::llm::Llm::load(&crate::llm_model::dir(&data)).expect("chargement");
+        let (system, user) = prompt(Task::NewList, "Checklist de départ en vacances : maison, voiture, bagages", "Phrases courtes. Un @field.date en haut.", None);
+        let start = std::time::Instant::now();
+        let answer = llm.generate(&system, &user, &mut |_| true).expect("génération");
+        eprintln!("--- {:?} ---\n{answer}", start.elapsed());
+        let list = check(&answer).expect("liste valable");
+        eprintln!("--- après contrôle ---\n{list}");
+        assert!(list.lines().any(|l| l.starts_with("- ")), "{list}");
     }
 }
