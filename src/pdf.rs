@@ -51,6 +51,8 @@ struct Writer {
     image_dir: Option<std::path::PathBuf>,
     /// Images intégrées (une fois chacune) : chemin dans la liste → objet prêt.
     images: Vec<(String, PdfImage)>,
+    /// Mise en forme du texte (noms d'images d'un champ en mode « icônes »).
+    ctx: egui::Context,
 }
 
 /// Image prête pour le PDF : un flux (JPEG tel quel, sinon pixels compressés) et, pour la
@@ -101,9 +103,9 @@ impl PdfImage {
 }
 
 impl Writer {
-    fn new() -> Self {
+    fn new(ctx: &egui::Context) -> Self {
         let faces = FONTS.iter().map(|(_, b)| ttf_parser::Face::parse(b, 0).expect("police intégrée valide")).collect();
-        Self { used: vec![BTreeMap::new(); FONTS.len()], faces, image_dir: None, images: Vec::new() }
+        Self { used: vec![BTreeMap::new(); FONTS.len()], faces, image_dir: None, images: Vec::new(), ctx: ctx.clone() }
     }
 
     /// Numéro (`/Im<n>`) de l'image `src` de la liste, intégrée au premier usage ; `None`
@@ -154,7 +156,7 @@ pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &st
     let margin = setup.margin_pt();
     let (cw, _) = setup.content_pt();
     let (blocks, pages) = measure(ctx, doc, setup, Lines::Printed, true);
-    let mut w = Writer::new();
+    let mut w = Writer::new(ctx);
     w.image_dir = image_dir.map(std::path::Path::to_path_buf);
     let mut outs = Vec::new();
     let total = pages.len();
@@ -231,6 +233,31 @@ fn draw(w: &mut Writer, ops: &mut String, laid: &Laid, x: f32, y: f32, width: f3
             let after_box = width - indent - m::BOX - m::BOX_GAP;
             let note_w = if item.kind == ItemKind::Field { after_box * 0.6 - m::BOX_GAP } else { after_box * m::NOTE_SHARE };
             let note_x = x + width - note_w;
+            // Champ « images à joindre » : vignettes (ou noms) dans la colonne de la valeur.
+            if let crate::model::FieldInput::Images { icons, .. } = item.input {
+                let refs = crate::images::of_field(&item.note);
+                if !refs.is_empty() {
+                    if icons {
+                        // Noms seulement : la valeur texte (galerie hors du PDF).
+                        let names = crate::ui::field_input::image_names(&item.note);
+                        let job = egui::text::LayoutJob::simple(names, egui::FontId::new(m::SMALL, rusty_ui::Text::Body.font().family), Color32::from_rgb(0x6b, 0x72, 0x80), note_w);
+                        let g = w.ctx.fonts(|f| f.layout_job(job));
+                        w.galley(ops, &g, note_x, y, ph);
+                    } else {
+                        let per_row = (((note_w + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1);
+                        for (k, im) in refs.iter().enumerate() {
+                            let (cx, cy) = (note_x + (k % per_row) as f32 * (m::THUMB_W + m::THUMB_GAP), y + (k / per_row) as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP));
+                            if let Some((n, iw, ih)) = w.image(&im.src) {
+                                let k = (m::THUMB_W / iw as f32).min(m::THUMB_H / ih as f32);
+                                let (dw, dh) = (iw as f32 * k, ih as f32 * k);
+                                let (dx, dy) = (cx + (m::THUMB_W - dw) / 2.0, ph - cy - m::THUMB_H + (m::THUMB_H - dh) / 2.0);
+                                let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{n} Do Q");
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
             match note {
                 Some(g) => w.galley(ops, g, note_x, y, ph),
                 // Champ vide : ligne pointillée à remplir à la main.
@@ -435,7 +462,7 @@ mod tests {
         let Shape::Item { label, .. } = &laid.kind else { panic!("case attendue") };
         assert!(label.rows.len() >= 2, "le libellé doit passer à la ligne");
         let (top, page_h) = (100.0, 842.0);
-        let mut w = Writer::new();
+        let mut w = Writer::new(&ctx);
         let mut ops = String::new();
         draw(&mut w, &mut ops, &laid, 50.0, top, setup.content_pt().0, page_h);
         // Ligne de base de chaque caractère (opérateur Tm), ramenée au haut de la page.
@@ -450,7 +477,7 @@ mod tests {
         let ctx = ctx();
         let doc = crate::markdown::parse("# Titre\n- [ ] tâche\n");
         let setup = PageSetup::default();
-        let mut w = Writer::new();
+        let mut w = Writer::new(&ctx);
         let mut ops = String::new();
         let (blocks, pages) = measure(&ctx, &doc, &setup, Lines::Printed, true);
         for &b in &pages[0] {

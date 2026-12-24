@@ -448,6 +448,7 @@ add = "New tab"
 new_blank = "New blank checklist"
 
 [editor]
+type_images = "Images to attach"
 duplicate = "Duplicate"
 editing_tag = "EDITING"
 mode_fill = "Fill in"
@@ -854,6 +855,8 @@ previous = "Previous page"
 next = "Next page"
 
 [images]
+field_add = "Add images (one or several)"
+remove = "Remove this image"
 add = "Add images (or drop them on the sheet)"
 filter = "Images"
 add_failed = "Images not added"

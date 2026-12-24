@@ -448,6 +448,7 @@ add = "Nuova scheda"
 new_blank = "Nuova checklist vuota"
 
 [editor]
+type_images = "Immagini da allegare"
 duplicate = "Duplica"
 editing_tag = "IN MODIFICA"
 mode_fill = "Compila"
@@ -854,6 +855,8 @@ previous = "Pagina precedente"
 next = "Pagina successiva"
 
 [images]
+field_add = "Aggiungi immagini (una o più)"
+remove = "Rimuovi questa immagine"
 add = "Aggiungi immagini (o trascinale sul foglio)"
 filter = "Immagini"
 add_failed = "Immagini non aggiunte"

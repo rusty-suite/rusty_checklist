@@ -448,6 +448,7 @@ add = "Neuer Tab"
 new_blank = "Neue leere Checkliste"
 
 [editor]
+type_images = "Anzuhängende Bilder"
 duplicate = "Duplizieren"
 editing_tag = "IN BEARBEITUNG"
 mode_fill = "Ausfüllen"
@@ -854,6 +855,8 @@ previous = "Vorherige Seite"
 next = "Nächste Seite"
 
 [images]
+field_add = "Bilder hinzufügen (eines oder mehrere)"
+remove = "Dieses Bild entfernen"
 add = "Bilder hinzufügen (oder auf das Blatt ziehen)"
 filter = "Bilder"
 add_failed = "Bilder nicht hinzugefügt"

@@ -27,6 +27,8 @@ pub const NOPRINT: &str = "<!-- noprint -->";
 pub const DATE: &str = "<!-- date -->";
 pub const PASSWORD: &str = "<!-- password -->";
 pub const PASSWORD_LOCKED: &str = "<!-- password locked -->";
+/// Champ « images à joindre » (options `icons`, `describe` dans la marque).
+pub const IMAGES: &str = "<!-- images -->";
 /// Avancement, en fin de ligne d'une case ou d'un champ : la compter, ou non.
 pub const COUNT: &str = "<!-- count -->";
 pub const NOCOUNT: &str = "<!-- nocount -->";
@@ -57,7 +59,28 @@ pub fn input_mark(input: FieldInput) -> Option<String> {
             words.extend(gen_tokens(gen));
             Some(format!("<!-- {} -->", words.join(" ")))
         }
+        FieldInput::Images { icons, describe } => {
+            let mut words = vec!["images"];
+            if icons {
+                words.push("icons");
+            }
+            if describe {
+                words.push("describe");
+            }
+            Some(format!("<!-- {} -->", words.join(" ")))
+        }
     }
+}
+
+/// Lit une marque `<!-- images [icons] [describe] -->` (`None` : autre marque).
+pub fn parse_images_mark(mark: &str) -> Option<FieldInput> {
+    let inner = mark.trim().strip_prefix("<!--")?.strip_suffix("-->")?.trim();
+    let mut words = inner.split_whitespace();
+    if words.next()? != "images" {
+        return None;
+    }
+    let rest: Vec<&str> = words.collect();
+    Some(FieldInput::Images { icons: rest.contains(&"icons"), describe: rest.contains(&"describe") })
 }
 
 /// Réglages de génération en mots de la marque (seulement ce qui diffère du défaut).
@@ -166,7 +189,7 @@ pub fn strip_marks(raw: &str) -> (usize, Marks) {
         // Mot de passe : `<!-- password … -->` avec ses réglages (verrou, génération).
         if rest.ends_with("-->") {
             if let Some(start) = rest.rfind("<!--") {
-                if let Some(v) = parse_password_mark(&rest[start..]) {
+                if let Some(v) = parse_password_mark(&rest[start..]).or_else(|| parse_images_mark(&rest[start..])) {
                     (rest, input) = (rest[..start].trim_end(), v);
                 }
             }

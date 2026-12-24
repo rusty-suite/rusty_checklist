@@ -43,6 +43,11 @@ pub fn set_base(ctx: &egui::Context, dir: Option<PathBuf>) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("rcl_image_base"), dir));
 }
 
+/// Dossier de la checklist affichée (où ajouter des images), `None` pour une liste d'un serveur.
+pub fn current_base(ctx: &egui::Context) -> Option<PathBuf> {
+    base(ctx)
+}
+
 fn base(ctx: &egui::Context) -> Option<PathBuf> {
     ctx.data(|d| d.get_temp::<Option<PathBuf>>(egui::Id::new("rcl_image_base"))).flatten()
 }

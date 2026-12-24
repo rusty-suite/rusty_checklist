@@ -10,6 +10,9 @@
 //! | `… <!-- noprint -->` en fin de ligne | visibles à l'écran, ni imprimées ni dans le PDF |
 //!
 //! Des lignes d'images qui se suivent forment une **galerie** (disposée en rangées).
+//!
+//! Champ à remplir : `- Photos {} <!-- images [icons] [describe] -->` ; les images choisies
+//! par la personne qui remplit sont écrites dans les accolades, même syntaxe.
 //! Les fichiers sont rangés dans le dossier caché `.images` à côté des listes : un nom par
 //! contenu (empreinte), donc une même image n'est gardée qu'une fois pour tout le dossier.
 //! Ce chemin relatif est lu par n'importe quel lecteur Markdown.
@@ -136,18 +139,26 @@ pub fn line(indent: &str, images: &[ImageRef], noprint: bool) -> String {
     }
 }
 
-/// Noms des fichiers du dossier `.images` utilisés par une liste (texte Markdown).
+/// Images écrites dans la note d'un champ « images à joindre » (vide si aucune).
+pub fn of_field(note: &str) -> Vec<ImageRef> {
+    parse_line(note).unwrap_or_default()
+}
+
+/// Noms des fichiers du dossier `.images` utilisés par une liste (texte Markdown) : lignes
+/// d'images et champs « images à joindre ».
 pub fn referenced(markdown: &str) -> BTreeSet<String> {
-    crate::markdown::parse(markdown)
-        .lines
-        .iter()
-        .filter_map(|l| match &l.kind {
-            crate::model::LineKind::Images { images, .. } => Some(images),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|i| stored_name(&i.src).map(str::to_string))
-        .collect()
+    use crate::model::{FieldInput, LineKind};
+    let doc = crate::markdown::parse(markdown);
+    let mut out = BTreeSet::new();
+    for l in &doc.lines {
+        let refs = match &l.kind {
+            LineKind::Images { images, .. } => images.clone(),
+            LineKind::Item(it) if matches!(it.input, FieldInput::Images { .. }) => of_field(&it.note),
+            _ => continue,
+        };
+        out.extend(refs.iter().filter_map(|i| stored_name(&i.src).map(str::to_string)));
+    }
+    out
 }
 
 /// Fichiers du dossier `.images` qu'aucune liste du dossier n'utilise plus (à supprimer).
@@ -199,6 +210,25 @@ mod tests {
         for bad in ["../x.png", ".images/../x.png", ".images/.cache", ".images/a b.png", "https://x/a.png", "images/a.png"] {
             assert_eq!(stored_name(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn image_field_marks_and_its_images_round_trip() {
+        use crate::model::{FieldInput, LineKind};
+        let src = "- Photos {} <!-- images -->\n- Constat {![Fuite](.images/f1.jpg) ![](.images/f2.jpg)} <!-- images icons describe --> <!-- noprint -->\n";
+        let d = parse(src);
+        assert_eq!(write(&d), src);
+        let LineKind::Item(it) = &d.lines[1].kind else { panic!() };
+        assert_eq!(it.input, FieldInput::Images { icons: true, describe: true });
+        assert!(it.noprint);
+        assert_eq!(of_field(&it.note).len(), 2);
+        let mut edited = d.clone();
+        if let LineKind::Item(it) = &mut edited.lines[0].kind {
+            it.note = line("", &[ImageRef { alt: "A".into(), src: ".images/n.png".into() }], false);
+        }
+        edited.lines[0].changed = true;
+        assert!(write(&edited).starts_with("- Photos {![A](.images/n.png)} <!-- images -->"));
+        assert!(referenced(src).contains("f2.jpg"), "images d'un champ comptées comme utilisées");
     }
 
     #[test]

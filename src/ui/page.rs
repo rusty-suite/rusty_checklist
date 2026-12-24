@@ -97,8 +97,12 @@ fn lay_mode(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32
             let color = if matches!(state, State::Done | State::Cancel) && it.kind != ItemKind::Field { tk::INK_MUTED } else { tk::INK };
             let style = if it.kind == ItemKind::Field { Text::BodyStrong } else { Text::Body };
             let label = galley(&it.label, style, m::BODY, color, label_w);
-            let note = (!it.note.is_empty()).then(|| galley(&super::field_input::shown(ctx, it, line), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
-            let h = px_to_pt(label.size().y).max(note.as_ref().map_or(0.0, |n| px_to_pt(n.size().y))).max(m::BOX + 2.0);
+            let images_field = matches!(it.input, crate::model::FieldInput::Images { .. });
+            let note = (!it.note.is_empty() && !images_field).then(|| galley(&super::field_input::shown(ctx, it, line), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
+            let mut h = px_to_pt(label.size().y).max(note.as_ref().map_or(0.0, |n| px_to_pt(n.size().y))).max(m::BOX + 2.0);
+            if let crate::model::FieldInput::Images { icons, .. } = it.input {
+                h = h.max(field_images_height(&crate::images::of_field(&it.note), note_w, icons));
+            }
             Laid { line, height: h + m::SPACE_AFTER, keep_with_next: false, kind: Shape::Item { item: it.clone(), label, note, indent } }
         }
         LineKind::Text | LineKind::TableRow | LineKind::Code => {
@@ -432,6 +436,52 @@ fn block(ui: &mut egui::Ui, doc: &mut Document, laid: &Laid, rect: Rect, selecte
     }
 }
 
+/// Hauteur (points) des images d'un champ dans sa colonne de valeur (largeur `w`).
+pub fn field_images_height(refs: &[crate::images::ImageRef], w: f32, icons: bool) -> f32 {
+    if refs.is_empty() {
+        return 0.0;
+    }
+    if icons {
+        return refs.len() as f32 * m::SMALL * 1.5;
+    }
+    let per_row = (((w + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1);
+    refs.len().div_ceil(per_row) as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP)
+}
+
+/// Images d'un champ dessinées dans sa colonne (`area` en pixels) : vignettes, ou icône et
+/// nom (`icons`). `remove` : bouton « × » au survol (mode Remplir) ; renvoie l'image retirée.
+fn draw_field_images(ui: &mut egui::Ui, painter: &egui::Painter, area: Rect, refs: &[crate::images::ImageRef], icons: bool, s: f32, remove: Option<(&crate::lang::Lang, egui::Id)>) -> Option<String> {
+    let mut removed = None;
+    let per_row = if icons { 1 } else { (((area.width() / s + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1) };
+    for (k, im) in refs.iter().enumerate() {
+        let cell = if icons {
+            Rect::from_min_size(area.min + Vec2::new(0.0, k as f32 * m::SMALL * 1.5 * s), Vec2::new(area.width(), m::SMALL * 1.4 * s))
+        } else {
+            let (row, col) = (k / per_row, k % per_row);
+            Rect::from_min_size(area.min + Vec2::new(col as f32 * (m::THUMB_W + m::THUMB_GAP) * s, row as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP) * s), Vec2::new(m::THUMB_W * s, m::THUMB_H * s))
+        };
+        if icons {
+            let name = if im.alt.trim().is_empty() { im.src.rsplit('/').next().unwrap_or(&im.src).to_string() } else { im.alt.trim().to_string() };
+            painter.text(cell.left_center(), egui::Align2::LEFT_CENTER, format!("{}  {name}", rusty_ui::icons::phosphor::IMAGE), font(Text::Body, m::SMALL * s), tk::INK);
+        } else {
+            draw_thumb(painter, cell, im, s);
+        }
+        if let Some((lang, id)) = remove {
+            let hit = ui.interact(cell, id.with(("img", k)), egui::Sense::hover());
+            if hit.hovered() {
+                let b = Rect::from_min_size(Pos2::new(cell.right() - 14.0 * s.max(0.8), cell.top()), Vec2::splat(14.0 * s.max(0.8)));
+                let r = ui.interact(b, id.with(("img_rm", k)), egui::Sense::click()).on_hover_text(lang.t("images.remove"));
+                ui.painter().rect_filled(b, 3.0, if r.hovered() { tk::DANGER } else { tk::INK_MUTED });
+                ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, "×", font(Text::LabelStrong, 9.0 * s.max(0.8)), tk::PAPER);
+                if r.clicked() {
+                    removed = Some(im.src.clone());
+                }
+            }
+        }
+    }
+    removed
+}
+
 /// Vignette d'une image : ajustée dans sa case sans déformation, légende dessous ;
 /// cadre et nom du fichier tant qu'elle se charge ou si elle est introuvable.
 fn draw_thumb(painter: &egui::Painter, cell: Rect, im: &crate::images::ImageRef, s: f32) {
@@ -602,6 +652,21 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
                         changed = true;
                     }
                 }
+            }
+            // Champ « images à joindre » : vignettes dans la colonne de la valeur (pas de texte).
+            if let crate::model::FieldInput::Images { icons, .. } = input {
+                let refs = crate::images::of_field(&item.note);
+                let area = Rect::from_min_size(note_rect.min, Vec2::new(note_rect.width(), field_images_height(&refs, note_w, icons) * s));
+                if refs.is_empty() {
+                    let y = note_rect.bottom() - 1.0;
+                    painter.line_segment([Pos2::new(note_rect.left(), y), Pos2::new(note_rect.right(), y)], Stroke::new(0.8, tk::PAPER_RULE));
+                }
+                let remove = interactive.then(|| (lang, ui.id().with(("page_imgs", line))));
+                if let Some(src) = draw_field_images(ui, painter, area, &refs, icons, s, remove) {
+                    doc.edit_item(line, |x| x.note = super::field_input::without_image(&x.note, &src));
+                    changed = true;
+                }
+                return changed;
             }
             if !interactive {
                 match note {

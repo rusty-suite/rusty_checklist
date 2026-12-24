@@ -448,6 +448,7 @@ add = "Nouvel onglet"
 new_blank = "Nouvelle checklist vierge"
 
 [editor]
+type_images = "Images à joindre"
 duplicate = "Dupliquer"
 editing_tag = "EN ÉDITION"
 mode_fill = "Remplir"
@@ -854,6 +855,8 @@ previous = "Page précédente"
 next = "Page suivante"
 
 [images]
+field_add = "Ajouter des images (une ou plusieurs)"
+remove = "Retirer cette image"
 add = "Ajouter des images (ou les déposer sur la feuille)"
 filter = "Images"
 add_failed = "Images non ajoutées"

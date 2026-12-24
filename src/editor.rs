@@ -20,6 +20,8 @@ pub enum LineType {
     /// Champ date (calendrier) et champ mot de passe (généré, verrouillable).
     Date,
     Password,
+    /// Champ « images à joindre » (rempli par la personne qui remplit la liste).
+    Images,
     Text,
     Rule,
     Blank,
@@ -29,7 +31,7 @@ pub enum LineType {
 
 impl LineType {
     /// Types proposés dans la liste de choix (`Raw` n'est jamais proposé : il se constate).
-    pub const CHOICES: [LineType; 11] = [
+    pub const CHOICES: [LineType; 12] = [
         LineType::Title,
         LineType::Section,
         LineType::Subsection,
@@ -38,6 +40,7 @@ impl LineType {
         LineType::Field,
         LineType::Date,
         LineType::Password,
+        LineType::Images,
         LineType::Text,
         LineType::Rule,
         LineType::Blank,
@@ -53,6 +56,7 @@ impl LineType {
             LineType::Field => "editor.type_field",
             LineType::Date => "editor.type_date",
             LineType::Password => "editor.type_password",
+            LineType::Images => "editor.type_images",
             LineType::Text => "editor.type_text",
             LineType::Rule => "editor.type_rule",
             LineType::Blank => "editor.type_blank",
@@ -67,7 +71,7 @@ impl LineType {
 
     /// Un des types de champ (texte, date, mot de passe) : pas de case, une valeur.
     pub fn is_field(self) -> bool {
-        matches!(self, LineType::Field | LineType::Date | LineType::Password)
+        matches!(self, LineType::Field | LineType::Date | LineType::Password | LineType::Images)
     }
 }
 
@@ -99,6 +103,7 @@ pub fn view(doc: &Document, i: usize) -> Option<LineView> {
                     FieldInput::Text => LineType::Field,
                     FieldInput::Date => LineType::Date,
                     FieldInput::Password { .. } => LineType::Password,
+                    FieldInput::Images { .. } => LineType::Images,
                 },
             };
             LineView { ty, text: it.label.clone(), noprint: it.noprint }
@@ -157,12 +162,14 @@ pub fn build(ty: LineType, text: &str, noprint: bool, old: Option<&LineKind>) ->
             mark(&mut s);
             s
         }
-        LineType::Task | LineType::Choice | LineType::Field | LineType::Date | LineType::Password => {
+        LineType::Task | LineType::Choice | LineType::Field | LineType::Date | LineType::Password | LineType::Images => {
             // Un mot de passe garde son verrou quand seul son libellé change.
             let input = match (ty, old_item.map(|it| it.input)) {
                 (LineType::Date, _) => FieldInput::Date,
                 (LineType::Password, Some(p @ FieldInput::Password { .. })) => p,
                 (LineType::Password, _) => FieldInput::password(),
+                (LineType::Images, Some(i @ FieldInput::Images { .. })) => i,
+                (LineType::Images, _) => FieldInput::Images { icons: false, describe: false },
                 _ => FieldInput::Text,
             };
             let kind = match (ty, old_item.map(|it| it.kind)) {
