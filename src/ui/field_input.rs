@@ -7,6 +7,8 @@
 //!   verrou : verrouillé, la valeur ne se modifie plus et ne se régénère plus, pour conserver
 //!   celui qui a été créé. Le verrou est écrit dans le fichier (`<!-- password locked -->`) :
 //!   liste de ce poste, ou sa propre liste du serveur (le texte entier y est envoyé).
+//! - Images à joindre : bouton « + » (explorateur, une ou plusieurs) ; les images sont
+//!   copiées dans le dossier `.images` de la liste et écrites dans la valeur du champ.
 //! - Impression, PDF, exports : mots de passe masqués si le réglage le demande
 //!   (`mask_passwords`).
 
@@ -64,6 +66,8 @@ fn set_hidden(ctx: &egui::Context, line: usize, hidden: bool) {
 pub fn shown(ctx: &egui::Context, it: &Item, line: usize) -> String {
     match input_of(it) {
         FieldInput::Password { .. } if is_hidden(ctx, line) => crate::password::masked(&it.note),
+        // Images : leurs noms (la feuille dessine les vignettes à part).
+        FieldInput::Images { .. } => image_names(&it.note),
         _ => it.note.clone(),
     }
 }
@@ -88,6 +92,7 @@ pub fn width(input: FieldInput, size: f32, can_lock: bool) -> f32 {
         FieldInput::Text => 0.0,
         FieldInput::Date => size + gap,
         FieldInput::Password { .. } => (size + gap) * if can_lock { 4.0 } else { 3.0 },
+        FieldInput::Images { .. } => size + gap,
     }
 }
 
@@ -98,6 +103,19 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
     ui.spacing_mut().item_spacing.x = 2.0;
     match input_of(it) {
         FieldInput::Text => {}
+        FieldInput::Images { .. } => {
+            // Liste de ce poste seulement pour l'instant (dossier `.images` à côté du fichier).
+            let base = crate::image_store::current_base(ui.ctx());
+            if mini_button(ui, ph::IMAGE, &lang.t("images.field_add"), size, base.is_some(), None).clicked() {
+                let files = rfd::FileDialog::new().add_filter(lang.t("images.filter"), &crate::app::IMAGE_EXTENSIONS).pick_files().unwrap_or_default();
+                if let (Some(dir), false) = (base, files.is_empty()) {
+                    match crate::image_store::import(&dir, &files) {
+                        Ok(new) => out.value = Some(with_images(&it.note, &new)),
+                        Err(e) => log::warn!("Images non ajoutées : {e}"),
+                    }
+                }
+            }
+        }
         FieldInput::Date => {
             let mut value = it.note.clone();
             if ui_kit::calendar_button(ui, id_salt, &mut value, size) {
@@ -128,6 +146,28 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
         }
     }
     out
+}
+
+/// Noms lisibles des images d'un champ (légende, sinon nom du fichier).
+pub fn image_names(note: &str) -> String {
+    crate::images::of_field(note).iter().map(|i| if i.alt.trim().is_empty() { i.src.rsplit('/').next().unwrap_or(&i.src).to_string() } else { i.alt.trim().to_string() }).collect::<Vec<_>>().join(", ")
+}
+
+/// Valeur d'un champ images après l'ajout de `new` (une image déjà présente n'est pas doublée).
+pub fn with_images(note: &str, new: &[crate::images::ImageRef]) -> String {
+    let mut all = crate::images::of_field(note);
+    for n in new {
+        if !all.iter().any(|a| a.src == n.src) {
+            all.push(n.clone());
+        }
+    }
+    crate::images::line("", &all, false)
+}
+
+/// Valeur d'un champ images sans l'image `src`.
+pub fn without_image(note: &str, src: &str) -> String {
+    let rest: Vec<_> = crate::images::of_field(note).into_iter().filter(|i| i.src != src).collect();
+    if rest.is_empty() { String::new() } else { crate::images::line("", &rest, false) }
 }
 
 /// Bouton icône exactement de côté `size` (la feuille a des lignes plus basses que les

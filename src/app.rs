@@ -182,6 +182,13 @@ pub enum Confirm {
     LeaveStructure(usize),
 }
 
+/// Extensions d'images proposées et reconnues au dépôt (le contenu est vérifié à l'import).
+pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+pub fn is_image_file(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
 pub struct App {
     pub lang: Lang,
     pub work_dir: PathBuf,
@@ -816,6 +823,56 @@ impl App {
         }
     }
 
+    /// Joint des images à la liste active : copiées dans son dossier `.images` (un fichier
+    /// par contenu) et ajoutées en galerie sous la ligne choisie (sous une case : décalées
+    /// pour lui appartenir). Liste d'un serveur : après l'envoi au serveur (étape suivante).
+    pub fn add_images(&mut self, files: Vec<PathBuf>) {
+        let now = self.ctx.input(|i| i.time);
+        let lang = self.lang.clone();
+        let Some(origin) = self.image_base(self.active) else { return };
+        let Some(d) = self.docs.get_mut(self.active) else { return };
+        // Liste d'un serveur : poser une image change la structure (modèle ou sa propre liste).
+        if d.remote.as_ref().is_some_and(|r| !r.can_edit_structure) {
+            self.toasts.push(Tone::Warning, lang.t("images.add_failed"), lang.t("images.no_structure_right"));
+            return;
+        }
+        match crate::image_store::import(&origin, &files) {
+            Ok(refs) if !refs.is_empty() => {
+                let after = d.selected.or(d.doc.lines.len().checked_sub(1));
+                let indent = match after.and_then(|i| d.doc.lines.get(i)).map(|l| &l.kind) {
+                    Some(crate::model::LineKind::Item(it)) => format!("{}  ", it.prefix.chars().take_while(|c| c.is_whitespace()).collect::<String>()),
+                    Some(crate::model::LineKind::Images { indent, .. }) => indent.clone(),
+                    _ => String::new(),
+                };
+                let at = crate::editor::insert_raw(&mut d.doc, after, &crate::images::line(&indent, &refs, false));
+                d.selected = Some(at);
+                d.touch(now);
+                self.edit_state.clear();
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.toasts.push(Tone::Error, lang.t("images.add_failed"), e);
+            }
+        }
+    }
+
+    /// Origine des images de l'onglet `i` : dossier du fichier, ou serveur (avec cache).
+    pub fn image_base(&self, i: usize) -> Option<crate::image_store::Base> {
+        let d = self.docs.get(i)?;
+        Some(match &d.remote {
+            Some(r) => crate::image_store::Base::Remote { conn: r.conn.clone(), path: r.path.clone(), cache: crate::image_store::cache_dir(&self.work_dir) },
+            None => crate::image_store::Base::Local(d.path.parent()?.to_path_buf()),
+        })
+    }
+
+    /// Choisir des images dans l'explorateur de fichiers.
+    pub fn pick_images(&mut self) {
+        let files = rfd::FileDialog::new().add_filter(self.lang.t("images.filter"), &IMAGE_EXTENSIONS).pick_files().unwrap_or_default();
+        if !files.is_empty() {
+            self.add_images(files);
+        }
+    }
+
     /// Nouvelle ligne du même type que `after` (une case, sinon une tâche), juste dessous.
     pub fn insert_line_like(&mut self, after: usize) {
         use crate::editor::LineType;
@@ -1218,7 +1275,7 @@ impl App {
         let bytes = match format {
             Format::Pdf => {
                 let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
-                crate::pdf::render(ctx, &exported, &self.settings.page, &doc.name(), &footer)
+                crate::pdf::render(ctx, &exported, &self.settings.page, &doc.name(), &footer, self.docs.iter().position(|x| std::ptr::eq(x, doc)).and_then(|i| self.image_base(i)))
             }
             _ => export::render(&exported, format, &export::Labels { state: &state, generated }).into_bytes(),
         };
@@ -1588,7 +1645,7 @@ impl App {
         let lang = self.lang.clone();
         let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
         let printed = if self.settings.page.hide_passwords { crate::ui::field_input::mask_passwords(&doc.doc) } else { doc.doc.clone() };
-        let bytes = crate::pdf::render(ctx, &printed, &self.settings.page, &doc.name(), &footer);
+        let bytes = crate::pdf::render(ctx, &printed, &self.settings.page, &doc.name(), &footer, self.image_base(self.active));
         Some((bytes, doc.doc.export_name(&doc.name())))
     }
 
@@ -1645,7 +1702,16 @@ impl eframe::App for App {
         // ailleurs, ils s'ouvrent ici.
         if self.section != Section::Files {
             let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-            for f in dropped {
+            // Images déposées sur une checklist ouverte : jointes à la liste ; le reste s'ouvre.
+            let (images, others): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|f| is_image_file(f));
+            if !images.is_empty() && self.section == Section::Checklist && self.current().is_some() {
+                self.add_images(images);
+            } else {
+                for f in images {
+                    self.open(&f);
+                }
+            }
+            for f in others {
                 self.open(&f);
             }
         }

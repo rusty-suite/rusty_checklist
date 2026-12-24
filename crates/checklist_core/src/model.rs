@@ -40,6 +40,10 @@ pub enum FieldInput {
     Text,
     Date,
     Password { locked: bool, gen: PwGen },
+    /// Images à joindre par la personne qui remplit (`<!-- images -->`) : écrites dans la
+    /// note (`{![](.images/a.jpg) ![](.images/b.jpg)}`). `icons` : icône et nom au lieu des
+    /// vignettes ; `describe` : description automatique proposée (modèle d'images local).
+    Images { icons: bool, describe: bool },
 }
 
 impl FieldInput {
@@ -137,6 +141,9 @@ pub enum LineKind {
     Code,
     /// Séparateur `---`.
     Rule,
+    /// Ligne faite seulement d'images (`![légende](.images/….jpg)`, une ou plusieurs) ;
+    /// `noprint` : visibles à l'écran mais ni imprimées ni dans le PDF. Voir `images`.
+    Images { images: Vec<crate::images::ImageRef>, noprint: bool, indent: String },
     /// Ligne vide.
     Blank,
     /// Tout le reste (paragraphe, liste sans case…).

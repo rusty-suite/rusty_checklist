@@ -17,6 +17,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let signature = app.signature.clone();
     let (mut view, mut page) = (app.settings.view, app.settings.page);
     let mut export_log = false;
+    let mut clear_images = false;
     ui_kit::dialog(
         ctx,
         "settings",
@@ -62,6 +63,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let text = lang.t(if page.hide_passwords { "settings.on" } else { "settings.off" });
                 ui_kit::slider2(ui, &mut page.hide_passwords, &text);
             });
+            // Images : copies gardées des listes des serveurs (jamais celles de ce poste).
+            ui_kit::setting_row(ui, &lang.t("images.cache"), Some(&lang.t("images.cache_help")), |ui| {
+                if ui_kit::button(ui, &lang.t("images.cache_clear"), ui_kit::ButtonKind::Secondary).clicked() {
+                    clear_images = true;
+                }
+            });
             ui.separator();
             ui.add_enabled_ui(!checking, |ui| {
                 if ui_kit::button_icon(ui, ui_kit::icons::UPDATE, &lang.t("kit.update_check_now"), ui_kit::ButtonKind::Secondary).clicked() {
@@ -86,6 +93,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         },
         |_| {},
     );
+    if clear_images {
+        let freed = crate::image_store::clear_cache(&app.work_dir);
+        let lang = app.lang.clone();
+        app.toasts.push(rusty_ui::Tone::Success, lang.t("images.cache_cleared"), lang.tf("images.cache_freed", &[("mb", &format!("{:.1}", freed as f64 / 1_048_576.0))]));
+    }
     if check_updates != app.settings.common.check_updates {
         app.settings.common.check_updates = check_updates;
         app.save_settings();
