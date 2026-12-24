@@ -16,6 +16,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.27.0] - 2026-12-24
+
 ### Ajouté
 - Images jointes : images fixes (`![légende](.images/…)`, logo, schéma) en galerie de vignettes, ajoutées par le bouton « Image » du mode Éditer ou par dépôt de fichiers sur la feuille ; une ou plusieurs à la fois.
 - Champ « images à joindre » (`<!-- images -->`, nouveau type de ligne) : la personne qui remplit ajoute ses images (bouton ou dépôt) et les retire (« × ») ; option `icons` (noms au lieu des vignettes) ; option `describe` lue (description automatique à venir avec le modèle d'images).
