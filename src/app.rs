@@ -1265,7 +1265,7 @@ impl App {
         let bytes = match format {
             Format::Pdf => {
                 let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
-                crate::pdf::render(ctx, &exported, &self.settings.page, &doc.name(), &footer)
+                crate::pdf::render(ctx, &exported, &self.settings.page, &doc.name(), &footer, doc.remote.is_none().then(|| doc.path.parent()).flatten())
             }
             _ => export::render(&exported, format, &export::Labels { state: &state, generated }).into_bytes(),
         };
@@ -1635,7 +1635,7 @@ impl App {
         let lang = self.lang.clone();
         let footer = |p: usize, t: usize| lang.tf("view.page_of", &[("page", &p.to_string()), ("total", &t.to_string())]);
         let printed = if self.settings.page.hide_passwords { crate::ui::field_input::mask_passwords(&doc.doc) } else { doc.doc.clone() };
-        let bytes = crate::pdf::render(ctx, &printed, &self.settings.page, &doc.name(), &footer);
+        let bytes = crate::pdf::render(ctx, &printed, &self.settings.page, &doc.name(), &footer, doc.remote.is_none().then(|| doc.path.parent()).flatten());
         Some((bytes, doc.doc.export_name(&doc.name())))
     }
 

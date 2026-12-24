@@ -76,6 +76,9 @@ pub fn printable_lines(doc: &Document, keep_unanswered: bool) -> Vec<usize> {
         }
         let drop = match &line.kind {
             LineKind::Item(it) => it.noprint || (!keep_unanswered && it.kind == ItemKind::Choice(ChoiceStatus::Todo)),
+            LineKind::Images { noprint, .. } => *noprint,
+            // Paragraphe marqué : la marque est gardée dans le texte brut (pas de champ à part).
+            LineKind::Text => crate::markdown::strip_marks(&line.raw).1.noprint,
             _ => false,
         };
         if !drop {

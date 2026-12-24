@@ -47,12 +47,77 @@ struct PageOut {
 struct Writer {
     used: Vec<BTreeMap<u16, char>>,
     faces: Vec<ttf_parser::Face<'static>>,
+    /// Dossier de la liste (images jointes) ; `None` : liste d'un serveur sans copie locale.
+    image_dir: Option<std::path::PathBuf>,
+    /// Images intégrées (une fois chacune) : chemin dans la liste → objet prêt.
+    images: Vec<(String, PdfImage)>,
+}
+
+/// Image prête pour le PDF : un flux (JPEG tel quel, sinon pixels compressés) et, pour la
+/// transparence, un masque.
+struct PdfImage {
+    w: u32,
+    h: u32,
+    /// Dictionnaire et données du flux principal.
+    dict: String,
+    data: Vec<u8>,
+    /// Masque de transparence (pixels en niveaux de gris compressés).
+    alpha: Option<Vec<u8>>,
+}
+
+/// Plus grand côté d'une image recompressée (PNG, GIF, WebP) : assez fin pour l'impression
+/// d'une vignette, sans PDF démesuré. Un JPEG est repris tel quel.
+const PDF_IMAGE_MAX: u32 = 1600;
+
+impl PdfImage {
+    fn from_bytes(raw: &[u8]) -> Option<PdfImage> {
+        let fmt = crate::images::Format::sniff(raw)?;
+        let img = image::load_from_memory(raw).ok()?;
+        // JPEG en couleurs ou en gris : repris tel quel (léger, pas de perte de plus).
+        if fmt == crate::images::Format::Jpeg {
+            let space = match img.color() {
+                image::ColorType::L8 => Some("/DeviceGray"),
+                image::ColorType::Rgb8 => Some("/DeviceRGB"),
+                _ => None,
+            };
+            if let Some(space) = space {
+                let dict = format!("/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {space} /BitsPerComponent 8 /Filter /DCTDecode", img.width(), img.height());
+                return Some(PdfImage { w: img.width(), h: img.height(), dict, data: raw.to_vec(), alpha: None });
+            }
+        }
+        let img = if img.width() > PDF_IMAGE_MAX || img.height() > PDF_IMAGE_MAX { img.thumbnail(PDF_IMAGE_MAX, PDF_IMAGE_MAX) } else { img };
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        let mut a = Vec::with_capacity((w * h) as usize);
+        for p in rgba.pixels() {
+            rgb.extend_from_slice(&p.0[..3]);
+            a.push(p.0[3]);
+        }
+        let alpha = a.iter().any(|v| *v != 255).then(|| deflate(&a));
+        let dict = format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode");
+        Some(PdfImage { w, h, dict, data: deflate(&rgb), alpha })
+    }
 }
 
 impl Writer {
     fn new() -> Self {
         let faces = FONTS.iter().map(|(_, b)| ttf_parser::Face::parse(b, 0).expect("police intégrée valide")).collect();
-        Self { used: vec![BTreeMap::new(); FONTS.len()], faces }
+        Self { used: vec![BTreeMap::new(); FONTS.len()], faces, image_dir: None, images: Vec::new() }
+    }
+
+    /// Numéro (`/Im<n>`) de l'image `src` de la liste, intégrée au premier usage ; `None`
+    /// si elle est introuvable ou illisible.
+    fn image(&mut self, src: &str) -> Option<(usize, u32, u32)> {
+        if let Some(i) = self.images.iter().position(|(s, _)| s == src) {
+            let im = &self.images[i].1;
+            return Some((i, im.w, im.h));
+        }
+        let raw = crate::image_store::bytes(self.image_dir.as_ref()?, src)?;
+        let im = PdfImage::from_bytes(&raw)?;
+        let (w, h) = (im.w, im.h);
+        self.images.push((src.to_string(), im));
+        Some((self.images.len() - 1, w, h))
     }
 
     /// Écrit le texte d'un bloc mis en forme (`galley` à l'échelle 1) à `(x, y)` en points
@@ -79,7 +144,8 @@ impl Writer {
 }
 
 /// Construit le PDF de la checklist (lignes imprimées, au format choisi).
-pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &str, footer: &dyn Fn(usize, usize) -> String) -> Vec<u8> {
+/// `image_dir` : dossier de la liste, où sont ses images jointes (`None` : aucune image).
+pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &str, footer: &dyn Fn(usize, usize) -> String, image_dir: Option<&std::path::Path>) -> Vec<u8> {
     // L'œil des mots de passe ne vaut que pour l'écran : le PDF suit seulement le réglage
     // « Masquer les mots de passe à l'impression » (appliqué par l'appelant). Onglet fictif :
     // aucun mot de passe caché ici ; la section Checklist remet le vrai à l'image suivante.
@@ -89,6 +155,7 @@ pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &st
     let (cw, _) = setup.content_pt();
     let (blocks, pages) = measure(ctx, doc, setup, Lines::Printed, true);
     let mut w = Writer::new();
+    w.image_dir = image_dir.map(std::path::Path::to_path_buf);
     let mut outs = Vec::new();
     let total = pages.len();
     for (n, page) in pages.iter().enumerate() {
@@ -121,14 +188,22 @@ fn draw(w: &mut Writer, ops: &mut String, laid: &Laid, x: f32, y: f32, width: f3
             let _ = writeln!(ops, "0.85 0.87 0.89 RG 0.75 w {x:.2} {yy:.2} m {:.2} {yy:.2} l S", x + width);
         }
         Shape::Blank => {}
-        // Galerie : cadre et légende de chaque image (les images elles-mêmes arrivent dans
-        // l'étape suivante : flux JPEG/PNG intégrés).
+        // Galerie : chaque image ajustée dans sa case sans déformation (cadre si introuvable).
         Shape::Images { images, indent, per_row } => {
             for (k, im) in images.iter().enumerate() {
                 let (row, col) = (k / per_row, k % per_row);
                 let (cx, cy) = (x + indent + col as f32 * (m::THUMB_W + m::THUMB_GAP), y + row as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP));
-                let _ = writeln!(ops, "0.85 0.87 0.89 RG 0.75 w {cx:.2} {:.2} {:.2} {:.2} re S", ph - cy - m::THUMB_H, m::THUMB_W, m::THUMB_H);
-                let _ = im;
+                match w.image(&im.src) {
+                    Some((n, iw, ih)) => {
+                        let k = (m::THUMB_W / iw as f32).min(m::THUMB_H / ih as f32);
+                        let (dw, dh) = (iw as f32 * k, ih as f32 * k);
+                        let (dx, dy) = (cx + (m::THUMB_W - dw) / 2.0, ph - cy - m::THUMB_H + (m::THUMB_H - dh) / 2.0);
+                        let _ = writeln!(ops, "q {dw:.2} 0 0 {dh:.2} {dx:.2} {dy:.2} cm /Im{n} Do Q");
+                    }
+                    None => {
+                        let _ = writeln!(ops, "0.85 0.87 0.89 RG 0.75 w {cx:.2} {:.2} {:.2} {:.2} re S", ph - cy - m::THUMB_H, m::THUMB_W, m::THUMB_H);
+                    }
+                }
             }
         }
         Shape::Item { item, label, note, indent } => {
@@ -237,12 +312,32 @@ fn assemble(w: &Writer, pages: &[PageOut], (pw, ph): (f32, f32), title: &str) ->
         let _ = write!(font_refs, "/F{f} {font} 0 R ");
     }
 
+    // Images intégrées (une fois chacune, partagées par toutes les pages).
+    let mut image_refs = String::new();
+    for (n, (_, im)) in w.images.iter().enumerate() {
+        let smask = im.alpha.as_ref().map(|a| {
+            let o = reserve(&mut objects);
+            let mut obj = format!("<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n", im.w, im.h, a.len()).into_bytes();
+            obj.extend_from_slice(a);
+            obj.extend_from_slice(b"\nendstream");
+            objects[o - 1] = obj;
+            o
+        });
+        let o = reserve(&mut objects);
+        let mask = smask.map(|s| format!(" /SMask {s} 0 R")).unwrap_or_default();
+        let mut obj = format!("<< {}{mask} /Length {} >>\nstream\n", im.dict, im.data.len()).into_bytes();
+        obj.extend_from_slice(&im.data);
+        obj.extend_from_slice(b"\nendstream");
+        objects[o - 1] = obj;
+        let _ = write!(image_refs, "/Im{n} {o} 0 R ");
+    }
+    let xobjects = if image_refs.is_empty() { String::new() } else { format!(" /XObject << {image_refs}>>") };
     let mut kids = Vec::new();
     for p in pages {
         let content = reserve(&mut objects);
         objects[content - 1] = stream(p.ops.as_bytes());
         let page = reserve(&mut objects);
-        objects[page - 1] = format!("<< /Type /Page /Parent {pages_obj} 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /Font << {font_refs}>> >> /Contents {content} 0 R >>").into_bytes();
+        objects[page - 1] = format!("<< /Type /Page /Parent {pages_obj} 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /Font << {font_refs}>>{xobjects} >> /Contents {content} 0 R >>").into_bytes();
         kids.push(format!("{page} 0 R"));
     }
     objects[catalog - 1] = format!("<< /Type /Catalog /Pages {pages_obj} 0 R >>").into_bytes();
@@ -311,7 +406,7 @@ mod tests {
         let doc = crate::markdown::parse(&text);
         let setup = PageSetup::default();
         let (_, pages) = measure(&ctx, &doc, &setup, Lines::Printed, true);
-        let pdf = render(&ctx, &doc, &setup, "Liste de contrôle", &|p, t| format!("Page {p} / {t}"));
+        let pdf = render(&ctx, &doc, &setup, "Liste de contrôle", &|p, t| format!("Page {p} / {t}"), None);
         let s = String::from_utf8_lossy(&pdf);
         assert!(s.starts_with("%PDF-1.4") && s.trim_end().ends_with("%%EOF"));
         assert!(pages.len() > 1);
@@ -324,7 +419,7 @@ mod tests {
     fn real_checklist_to_pdf() {
         let (Ok(src), Ok(out)) = (std::env::var("RCL_SAMPLE"), std::env::var("RCL_PDF_OUT")) else { return };
         let doc = crate::markdown::parse(&std::fs::read_to_string(src).unwrap());
-        let pdf = render(&ctx(), &doc, &PageSetup::default(), "Échantillon", &|p, t| format!("Page {p} / {t}"));
+        let pdf = render(&ctx(), &doc, &PageSetup::default(), "Échantillon", &|p, t| format!("Page {p} / {t}"), None);
         std::fs::write(out, pdf).unwrap();
     }
 
@@ -367,4 +462,32 @@ mod tests {
         assert!(used_fonts(&w).len() >= 2, "{:?}", used_fonts(&w));
         assert!(ops.contains(" re S"));
     }
+
+    #[test]
+    fn printed_images_are_embedded_once_and_noprint_images_are_left_out() {
+        let dir = std::env::temp_dir().join(format!("rcl_pdf_img_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([10, 120, 200, 128])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let mut jpg = Vec::new();
+        image::RgbImage::from_pixel(32, 32, image::Rgb([200, 50, 50])).write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
+        std::fs::write(dir.join("a.png"), &png).unwrap();
+        std::fs::write(dir.join("b.jpg"), &jpg).unwrap();
+        let mut hidden = Vec::new();
+        image::RgbaImage::from_pixel(7, 7, image::Rgba([0, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut hidden), image::ImageFormat::Png).unwrap();
+        std::fs::write(dir.join("c.png"), &hidden).unwrap();
+        let refs = crate::image_store::import(&dir, &[dir.join("a.png"), dir.join("b.jpg"), dir.join("c.png")]).unwrap();
+        let (a, b, c) = (&refs[0].src, &refs[1].src, &refs[2].src);
+        let text = format!("# Images\n![A]({a}) ![A encore]({a})\n![B]({b})\n![Cachée]({c}) <!-- noprint -->\n");
+        let doc = crate::markdown::parse(&text);
+        let pdf = render(&ctx(), &doc, &PageSetup::default(), "Images", &|p, t| format!("{p}/{t}"), Some(&dir));
+        let s = String::from_utf8_lossy(&pdf);
+        assert_eq!(s.matches("/Width 40 /Height 30 /ColorSpace /DeviceRGB").count(), 1, "PNG intégré une seule fois (son masque à part)");
+        assert!(s.contains("/SMask"), "transparence du PNG gardée");
+        assert!(s.contains("/DCTDecode"), "JPEG repris tel quel");
+        assert!(!s.contains("/Width 7 /Height 7"), "image « noprint » absente du PDF");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
