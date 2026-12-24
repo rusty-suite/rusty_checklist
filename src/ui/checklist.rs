@@ -434,7 +434,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, now: f64) {
     };
     let i = app.active;
     let selected = app.docs[i].selected;
-    crate::image_store::set_base(ui.ctx(), app.docs[i].remote.is_none().then(|| app.docs[i].path.parent().map(std::path::Path::to_path_buf)).flatten());
+    crate::image_store::set_base(ui.ctx(), app.image_base(i));
     let out = page::view(ui, &mut app.docs[i].doc, selected, &opts, &lang, &mut app.edit_state);
     app.current_page = out.current_page;
     app.page_count = out.pages;

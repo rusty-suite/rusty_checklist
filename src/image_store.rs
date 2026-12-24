@@ -38,29 +38,57 @@ fn store() -> &'static Mutex<Store> {
     S.get_or_init(|| Mutex::new(Store::default()))
 }
 
-/// Dossier de la checklist affichée (`None` : liste d'un serveur pas encore prise en charge).
-pub fn set_base(ctx: &egui::Context, dir: Option<PathBuf>) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("rcl_image_base"), dir));
+/// D'où viennent les images de la checklist affichée.
+#[derive(Clone)]
+pub enum Base {
+    /// Liste de ce poste : dossier du fichier.
+    Local(PathBuf),
+    /// Liste d'un serveur : téléchargées puis gardées dans `cache` (dossier de données).
+    Remote { conn: Arc<crate::remote::Connection>, path: String, cache: PathBuf },
 }
 
-/// Dossier de la checklist affichée (où ajouter des images), `None` pour une liste d'un serveur.
-pub fn current_base(ctx: &egui::Context) -> Option<PathBuf> {
-    base(ctx)
+impl Base {
+    /// Fichier (local, ou copie en cache) d'une image ; `None` si `src` n'est pas une image
+    /// du dossier `.images`.
+    fn file(&self, src: &str) -> Option<PathBuf> {
+        let name = crate::images::stored_name(src)?;
+        Some(match self {
+            Base::Local(dir) => dir.join(crate::images::DIR).join(name),
+            // Par serveur : un même nom (empreinte du contenu) désigne la même image.
+            Base::Remote { conn, cache, .. } => cache.join(crate::remote::host_key(&conn.base).replace([':', '/', '\\'], "_")).join(name),
+        })
+    }
+
+    /// Fichier d'une image, téléchargé d'abord si la liste vient d'un serveur.
+    fn fetch(&self, src: &str) -> Option<PathBuf> {
+        let file = self.file(src)?;
+        if let Base::Remote { conn, path, .. } = self {
+            if !file.is_file() {
+                let data = conn.image(path, src).ok()?;
+                std::fs::create_dir_all(file.parent()?).ok()?;
+                let tmp = file.with_extension("part");
+                std::fs::write(&tmp, &data).and_then(|_| std::fs::rename(&tmp, &file)).ok()?;
+            }
+        }
+        Some(file)
+    }
 }
 
-fn base(ctx: &egui::Context) -> Option<PathBuf> {
-    ctx.data(|d| d.get_temp::<Option<PathBuf>>(egui::Id::new("rcl_image_base"))).flatten()
+/// Origine des images de la checklist affichée (`None` : aucune).
+pub fn set_base(ctx: &egui::Context, base: Option<Base>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("rcl_image_base"), base));
 }
 
-/// Chemin du fichier d'une image (seulement le dossier `.images` de la liste : jamais un
-/// chemin choisi par le contenu du fichier, ni `..`, ni une adresse).
-pub fn resolve(dir: &Path, src: &str) -> Option<PathBuf> {
-    crate::images::stored_name(src).map(|name| dir.join(crate::images::DIR).join(name))
+/// Origine des images de la checklist affichée (où en ajouter).
+pub fn current_base(ctx: &egui::Context) -> Option<Base> {
+    ctx.data(|d| d.get_temp::<Option<Base>>(egui::Id::new("rcl_image_base"))).flatten()
 }
 
 /// Texture d'une image pour l'écran (lancée en tâche de fond au premier appel).
 pub fn look(ctx: &egui::Context, src: &str) -> Look {
-    let Some(path) = base(ctx).and_then(|d| resolve(&d, src)) else { return Look::Missing };
+    let Some(origin) = current_base(ctx) else { return Look::Missing };
+    let Some(path) = origin.file(src) else { return Look::Missing };
+    let src_owned = src.to_string();
     let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
     match s.entries.remove(&path) {
         None => {
@@ -68,7 +96,8 @@ pub fn look(ctx: &egui::Context, src: &str) -> Look {
             drop(s);
             let ctx = ctx.clone();
             std::thread::spawn(move || {
-                let decoded = load(&path);
+                // Liste d'un serveur : téléchargée une fois, puis lue dans le cache.
+                let decoded = origin.fetch(&src_owned).and_then(|_| load(&path));
                 let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
                 match decoded {
                     Some((img, raw)) => {
@@ -104,9 +133,10 @@ pub fn look(ctx: &egui::Context, src: &str) -> Look {
     }
 }
 
-/// Octets d'origine d'une image (PDF), lus maintenant si besoin.
-pub fn bytes(dir: &Path, src: &str) -> Option<Arc<Vec<u8>>> {
-    let path = resolve(dir, src)?;
+/// Octets d'origine d'une image (PDF), lus maintenant si besoin (téléchargés pour une
+/// liste d'un serveur).
+pub fn bytes(origin: &Base, src: &str) -> Option<Arc<Vec<u8>>> {
+    let path = origin.fetch(src)?;
     if let Some(b) = store().lock().unwrap_or_else(|e| e.into_inner()).bytes.get(&path) {
         return Some(b.clone());
     }
@@ -153,11 +183,10 @@ fn load(path: &Path) -> Option<(egui::ColorImage, Vec<u8>)> {
     Some((egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), raw))
 }
 
-/// Ajoute des fichiers image au dossier `.images` de la liste (`dir`) ; renvoie les
-/// chemins à écrire dans la liste, ou l'erreur du premier fichier refusé.
-pub fn import(dir: &Path, files: &[PathBuf]) -> Result<Vec<crate::images::ImageRef>, String> {
-    let target = dir.join(crate::images::DIR);
-    std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+/// Joint des fichiers image : copiés dans le dossier `.images` de la liste (liste de ce
+/// poste) ou envoyés au serveur (liste d'un serveur) ; renvoie les chemins à écrire dans
+/// la liste, ou l'erreur du premier fichier refusé.
+pub fn import(origin: &Base, files: &[PathBuf]) -> Result<Vec<crate::images::ImageRef>, String> {
     let mut out = Vec::new();
     for f in files {
         let raw = std::fs::read(f).map_err(|e| format!("{} : {e}", f.display()))?;
@@ -165,15 +194,23 @@ pub fn import(dir: &Path, files: &[PathBuf]) -> Result<Vec<crate::images::ImageR
             return Err(format!("{} : plus de {} Mo", f.display(), crate::images::MAX_BYTES / (1024 * 1024)));
         }
         let fmt = crate::images::Format::sniff(&raw).ok_or_else(|| format!("{} : format non pris en charge (PNG, JPEG, GIF, WebP)", f.display()))?;
-        let name = crate::images::file_name(&raw, fmt);
-        let dest = target.join(&name);
-        if !dest.exists() {
-            // Écrit à côté puis renommé : jamais de fichier à moitié écrit.
-            let tmp = target.join(format!(".{name}.tmp"));
-            std::fs::write(&tmp, &raw).and_then(|_| std::fs::rename(&tmp, &dest)).map_err(|e| e.to_string())?;
-        }
+        let src = match origin {
+            Base::Local(dir) => {
+                let target = dir.join(crate::images::DIR);
+                std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                let name = crate::images::file_name(&raw, fmt);
+                let dest = target.join(&name);
+                if !dest.exists() {
+                    // Écrit à côté puis renommé : jamais de fichier à moitié écrit.
+                    let tmp = target.join(format!(".{name}.tmp"));
+                    std::fs::write(&tmp, &raw).and_then(|_| std::fs::rename(&tmp, &dest)).map_err(|e| e.to_string())?;
+                }
+                crate::images::src_of(&name)
+            }
+            Base::Remote { conn, path, .. } => conn.upload_image(path, &raw).map_err(|e| format!("{} : {e:?}", f.display()))?,
+        };
         let alt = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        out.push(crate::images::ImageRef { alt, src: crate::images::src_of(&name) });
+        out.push(crate::images::ImageRef { alt, src });
     }
     Ok(out)
 }
@@ -193,16 +230,17 @@ mod tests {
         std::fs::write(&png, &buf).unwrap();
         let copy = dir.join("copie.png");
         std::fs::write(&copy, &buf).unwrap();
-        let refs = import(&dir, &[png.clone(), copy]).unwrap();
+        let origin = Base::Local(dir.clone());
+        let refs = import(&origin, &[png.clone(), copy]).unwrap();
         assert_eq!(refs.len(), 2);
         assert_eq!(refs[0].src, refs[1].src, "même contenu : un seul fichier");
         assert_eq!(refs[0].alt, "Tableau");
         assert_eq!(std::fs::read_dir(dir.join(crate::images::DIR)).unwrap().count(), 1);
-        assert!(bytes(&dir, &refs[0].src).is_some());
+        assert!(bytes(&origin, &refs[0].src).is_some());
         let svg = dir.join("x.svg");
         std::fs::write(&svg, "<svg/>").unwrap();
-        assert!(import(&dir, &[svg]).is_err());
-        assert!(resolve(&dir, "../secret.png").is_none());
+        assert!(import(&origin, &[svg]).is_err());
+        assert!(origin.file("../secret.png").is_none() && origin.file(".images/../x.png").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

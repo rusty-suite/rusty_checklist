@@ -47,8 +47,8 @@ struct PageOut {
 struct Writer {
     used: Vec<BTreeMap<u16, char>>,
     faces: Vec<ttf_parser::Face<'static>>,
-    /// Dossier de la liste (images jointes) ; `None` : liste d'un serveur sans copie locale.
-    image_dir: Option<std::path::PathBuf>,
+    /// Origine des images jointes (dossier de la liste ou serveur) ; `None` : aucune image.
+    origin: Option<crate::image_store::Base>,
     /// Images intégrées (une fois chacune) : chemin dans la liste → objet prêt.
     images: Vec<(String, PdfImage)>,
     /// Mise en forme du texte (noms d'images d'un champ en mode « icônes »).
@@ -105,7 +105,7 @@ impl PdfImage {
 impl Writer {
     fn new(ctx: &egui::Context) -> Self {
         let faces = FONTS.iter().map(|(_, b)| ttf_parser::Face::parse(b, 0).expect("police intégrée valide")).collect();
-        Self { used: vec![BTreeMap::new(); FONTS.len()], faces, image_dir: None, images: Vec::new(), ctx: ctx.clone() }
+        Self { used: vec![BTreeMap::new(); FONTS.len()], faces, origin: None, images: Vec::new(), ctx: ctx.clone() }
     }
 
     /// Numéro (`/Im<n>`) de l'image `src` de la liste, intégrée au premier usage ; `None`
@@ -115,7 +115,7 @@ impl Writer {
             let im = &self.images[i].1;
             return Some((i, im.w, im.h));
         }
-        let raw = crate::image_store::bytes(self.image_dir.as_ref()?, src)?;
+        let raw = crate::image_store::bytes(self.origin.as_ref()?, src)?;
         let im = PdfImage::from_bytes(&raw)?;
         let (w, h) = (im.w, im.h);
         self.images.push((src.to_string(), im));
@@ -146,8 +146,8 @@ impl Writer {
 }
 
 /// Construit le PDF de la checklist (lignes imprimées, au format choisi).
-/// `image_dir` : dossier de la liste, où sont ses images jointes (`None` : aucune image).
-pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &str, footer: &dyn Fn(usize, usize) -> String, image_dir: Option<&std::path::Path>) -> Vec<u8> {
+/// `origin` : d'où viennent les images jointes (dossier de la liste ou serveur ; `None` : aucune).
+pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &str, footer: &dyn Fn(usize, usize) -> String, origin: Option<crate::image_store::Base>) -> Vec<u8> {
     // L'œil des mots de passe ne vaut que pour l'écran : le PDF suit seulement le réglage
     // « Masquer les mots de passe à l'impression » (appliqué par l'appelant). Onglet fictif :
     // aucun mot de passe caché ici ; la section Checklist remet le vrai à l'image suivante.
@@ -157,7 +157,7 @@ pub fn render(ctx: &egui::Context, doc: &Document, setup: &PageSetup, title: &st
     let (cw, _) = setup.content_pt();
     let (blocks, pages) = measure(ctx, doc, setup, Lines::Printed, true);
     let mut w = Writer::new(ctx);
-    w.image_dir = image_dir.map(std::path::Path::to_path_buf);
+    w.origin = origin;
     let mut outs = Vec::new();
     let total = pages.len();
     for (n, page) in pages.iter().enumerate() {
@@ -504,11 +504,11 @@ mod tests {
         let mut hidden = Vec::new();
         image::RgbaImage::from_pixel(7, 7, image::Rgba([0, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut hidden), image::ImageFormat::Png).unwrap();
         std::fs::write(dir.join("c.png"), &hidden).unwrap();
-        let refs = crate::image_store::import(&dir, &[dir.join("a.png"), dir.join("b.jpg"), dir.join("c.png")]).unwrap();
+        let refs = crate::image_store::import(&crate::image_store::Base::Local(dir.clone()), &[dir.join("a.png"), dir.join("b.jpg"), dir.join("c.png")]).unwrap();
         let (a, b, c) = (&refs[0].src, &refs[1].src, &refs[2].src);
         let text = format!("# Images\n![A]({a}) ![A encore]({a})\n![B]({b})\n![Cachée]({c}) <!-- noprint -->\n");
         let doc = crate::markdown::parse(&text);
-        let pdf = render(&ctx(), &doc, &PageSetup::default(), "Images", &|p, t| format!("{p}/{t}"), Some(&dir));
+        let pdf = render(&ctx(), &doc, &PageSetup::default(), "Images", &|p, t| format!("{p}/{t}"), Some(crate::image_store::Base::Local(dir.clone())));
         let s = String::from_utf8_lossy(&pdf);
         assert_eq!(s.matches("/Width 40 /Height 30 /ColorSpace /DeviceRGB").count(), 1, "PNG intégré une seule fois (son masque à part)");
         assert!(s.contains("/SMask"), "transparence du PNG gardée");

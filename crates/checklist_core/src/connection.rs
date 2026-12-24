@@ -277,6 +277,40 @@ impl Connection {
         self.get(&format!("/api/search?q={}", enc(query)))
     }
 
+    /// Envoie une image pour la liste `path` (droit de la remplir ou d'en modifier le modèle) ;
+    /// renvoie le chemin à écrire dans la liste (`.images/<nom>`).
+    pub fn upload_image(&self, path: &str, data: &[u8]) -> Result<String, RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let v: serde_json::Value = self
+            .agent
+            .post(&format!("{}/api/image?path={}", self.base, enc(path)))
+            .set("Cookie", &self.cookie)
+            .set("X-CSRF", &self.csrf)
+            .send_bytes(data)
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?
+            .into_json()
+            .map_err(|e| RemoteError::Network(e.to_string()))?;
+        v.get("src").and_then(|s| s.as_str()).filter(|s| crate::images::stored_name(s).is_some()).map(str::to_string).ok_or_else(|| RemoteError::Network("réponse inattendue".into()))
+    }
+
+    /// Octets d'une image de la liste `path` (mêmes droits que la liste), 10 Mo au plus.
+    pub fn image(&self, path: &str, src: &str) -> Result<Vec<u8>, RemoteError> {
+        use std::io::Read;
+        let seen = Arc::new(Mutex::new(None));
+        let res = self
+            .agent
+            .get(&format!("{}/api/image?path={}&src={}", self.base, enc(path), enc(src)))
+            .set("Cookie", &self.cookie)
+            .call()
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?;
+        let mut data = Vec::new();
+        res.into_reader().take(crate::images::MAX_BYTES as u64 + 1).read_to_end(&mut data).map_err(|e| RemoteError::Network(e.to_string()))?;
+        if data.len() > crate::images::MAX_BYTES || crate::images::Format::sniff(&data).is_none() {
+            return Err(RemoteError::Network("image refusée".into()));
+        }
+        Ok(data)
+    }
+
     pub fn list(&self, path: &str) -> Result<ListData, RemoteError> {
         self.get(&format!("/api/list?path={}", enc(path)))
     }
