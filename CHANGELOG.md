@@ -16,6 +16,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Modifié
+- Un clic hors de toute ligne (marges, entre deux feuilles) enlève la sélection de la ligne choisie.
+
 ### Corrigé
 - Aperçu du mode Texte (et aperçus d'impression) : des lignes se chevauchaient. Une case sans note était mesurée à la largeur de l'impression mais dessinée à la largeur de l'écran, plus étroite : son texte, sur plus de lignes, débordait sur la ligne suivante.
 
