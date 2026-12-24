@@ -2,6 +2,7 @@
 //! texte Markdown en ligne).
 
 pub mod admin;
+pub mod assistant;
 pub mod bell;
 pub mod checklist;
 pub mod duplicate;

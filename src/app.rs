@@ -80,6 +80,10 @@ pub struct Settings {
     /// Menu latéral réduit, par section (clé : nom de la section).
     #[serde(default)]
     pub collapsed: std::collections::BTreeMap<String, bool>,
+    /// Profil d'écriture : comment la personne veut ses listes (style, niveau de détail,
+    /// sections habituelles…), donné à l'assistant de création. Modifiable dans les réglages.
+    #[serde(default)]
+    pub writing_profile: String,
 }
 
 
@@ -201,6 +205,8 @@ pub struct App {
     signature_rx: Option<Receiver<ui_kit::SignatureBadge>>,
     pub show_language: bool,
     pub show_settings: bool,
+    /// Fenêtre de l'assistant de création ouverte.
+    pub assistant: Option<crate::ui::assistant::State>,
     pub show_update: bool,
     pub online: Option<bool>,
     net_rx: Option<Receiver<bool>>,
@@ -310,6 +316,7 @@ impl App {
             signature_rx: Some(spawn_signature_check()),
             show_language: false,
             show_settings: false,
+            assistant: None,
             show_update: false,
             online: None,
             net_rx: Some(rusty_core::net::check_in_background(user_agent())),
@@ -703,6 +710,32 @@ impl App {
                 // Le texte du titre est sélectionné pour être renommé tout de suite.
                 d.selected = Some(0);
                 self.edit_state.focus = Some(0);
+            }
+        }
+    }
+
+    /// Proposition de l'assistant acceptée : nouvelle liste (brouillon ouvert en mode Éditer)
+    /// ou lignes ajoutées sous la ligne choisie de la liste ouverte.
+    pub fn use_assistant_text(&mut self, task: crate::assistant::Task, md: &str) {
+        match task {
+            crate::assistant::Task::NewList => {
+                let doc = crate::markdown::parse(md);
+                let title = doc.first_heading().map(str::to_string).unwrap_or_else(|| self.lang.t("editor.new_title"));
+                if self.create_draft(&title, md) {
+                    self.mode = DocMode::Edit;
+                }
+            }
+            crate::assistant::Task::Extend => {
+                let now = self.ctx.input(|i| i.time);
+                let Some(d) = self.docs.get_mut(self.active) else { return };
+                let mut after = d.selected.or(d.doc.lines.len().checked_sub(1));
+                for line in md.lines() {
+                    let at = crate::editor::insert_raw(&mut d.doc, after, line);
+                    after = Some(at);
+                }
+                d.selected = after;
+                d.touch(now);
+                self.edit_state.clear();
             }
         }
     }
@@ -1500,6 +1533,7 @@ impl App {
             self.reload_language(ctx);
         }
         crate::ui::settings::show(self, ctx);
+        crate::ui::assistant::show(self, ctx);
         let rows = crate::keys::help_rows(&lang);
         ui_kit::help_window(ctx, &mut self.key_help, &tr, &rows);
         if let Some(v) = self.update.as_ref().map(|r| r.version.clone()) {

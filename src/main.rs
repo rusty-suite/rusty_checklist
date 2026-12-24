@@ -10,6 +10,9 @@
 // =============================================================================
 
 mod app;
+mod assistant;
+mod llm;
+mod llm_model;
 mod discovery;
 mod document;
 mod editor;

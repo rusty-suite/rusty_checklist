@@ -2,6 +2,7 @@
 //! (avec la signature du programme et l'export du journal).
 
 use crate::app::{App, AUTHORS, LICENSE, REPOSITORY};
+use rusty_ui::ButtonKind;
 use rusty_ui::{self as ui_kit, tokens as tk, Text};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -18,6 +19,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let (mut view, mut page) = (app.settings.view, app.settings.page);
     let mut export_log = false;
     let mut clear_images = false;
+    let mut remove_model = false;
+    let app_dir = app.work_dir.clone();
+    let mut profile = app.settings.writing_profile.clone();
     ui_kit::dialog(
         ctx,
         "settings",
@@ -63,6 +67,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let text = lang.t(if page.hide_passwords { "settings.on" } else { "settings.off" });
                 ui_kit::slider2(ui, &mut page.hide_passwords, &text);
             });
+            // Assistant : profil d'écriture (comment on veut ses listes).
+            ui.label(Text::Overline.rich(lang.t("assistant.title")).color(tk::TEXT_SECONDARY));
+            ui.label(Text::Caption.rich(lang.t("assistant.profile_help")).color(tk::TEXT_MUTED));
+            ui.add(
+                egui::TextEdit::multiline(&mut profile)
+                    .hint_text(crate::assistant::profile_hint(&lang))
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(crate::assistant::PROFILE_MAX),
+            );
+            // Modèle local de l'assistant : place prise, suppression (re-téléchargeable).
+            if crate::llm_model::installed(&app_dir) {
+                ui_kit::setting_row(ui, &lang.t("assistant.model_installed"), Some(&lang.tf("assistant.model_size", &[("mb", &format!("{:.0}", crate::llm_model::total_size() as f64 / 1_048_576.0))])), |ui| {
+                    if ui_kit::button(ui, &lang.t("assistant.model_remove"), ButtonKind::Secondary).clicked() {
+                        remove_model = true;
+                    }
+                });
+            }
             // Images : copies gardées des listes des serveurs (jamais celles de ce poste).
             ui_kit::setting_row(ui, &lang.t("images.cache"), Some(&lang.t("images.cache_help")), |ui| {
                 if ui_kit::button(ui, &lang.t("images.cache_clear"), ui_kit::ButtonKind::Secondary).clicked() {
@@ -93,6 +115,21 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         },
         |_| {},
     );
+    if profile != app.settings.writing_profile {
+        app.settings.writing_profile = profile;
+        app.save_settings();
+    }
+    if remove_model {
+        let lang = app.lang.clone();
+        match crate::llm_model::remove(&app.work_dir) {
+            Ok(()) => {
+                app.toasts.push(rusty_ui::Tone::Success, lang.t("assistant.model_removed"), String::new());
+            }
+            Err(e) => {
+                app.toasts.push(rusty_ui::Tone::Error, lang.t("assistant.model_remove"), e.to_string());
+            }
+        }
+    }
     if clear_images {
         let freed = crate::image_store::clear_cache(&app.work_dir);
         let lang = app.lang.clone();
