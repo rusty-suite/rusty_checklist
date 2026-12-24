@@ -2,6 +2,7 @@
 //! (avec la signature du programme et l'export du journal).
 
 use crate::app::{App, AUTHORS, LICENSE, REPOSITORY};
+use rusty_ui::ButtonKind;
 use rusty_ui::{self as ui_kit, tokens as tk, Text};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -18,6 +19,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let (mut view, mut page) = (app.settings.view, app.settings.page);
     let mut export_log = false;
     let mut clear_images = false;
+    let mut go_ai = false;
+
     ui_kit::dialog(
         ctx,
         "settings",
@@ -63,6 +66,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let text = lang.t(if page.hide_passwords { "settings.on" } else { "settings.off" });
                 ui_kit::slider2(ui, &mut page.hide_passwords, &text);
             });
+            // Assistant : modèle et profils dans la section IA.
+            ui_kit::setting_row(ui, &lang.t("assistant.title"), Some(&lang.t("ai.settings_link_help")), |ui| {
+                if ui_kit::button(ui, &lang.t("ai.settings_link"), ButtonKind::Secondary).clicked() {
+                    go_ai = true;
+                }
+            });
             // Images : copies gardées des listes des serveurs (jamais celles de ce poste).
             ui_kit::setting_row(ui, &lang.t("images.cache"), Some(&lang.t("images.cache_help")), |ui| {
                 if ui_kit::button(ui, &lang.t("images.cache_clear"), ui_kit::ButtonKind::Secondary).clicked() {
@@ -93,6 +102,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         },
         |_| {},
     );
+    if go_ai {
+        app.section = crate::app::Section::Ai;
+        app.show_settings = false;
+    }
     if clear_images {
         let freed = crate::image_store::clear_cache(&app.work_dir);
         let lang = app.lang.clone();

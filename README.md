@@ -39,6 +39,20 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
 - Touche F1 (aide clavier), signature du programme et export du journal dans À propos.
 - Modèles d'exemple en 4 langues (dossier `templates/` de ce dépôt, relus au démarrage) : la langue de l'interface est proposée.
 
+## Assistant de rédaction (modèle local)
+
+Bouton « Assistant » (étincelle) : décrire une checklist en langage courant (« visite
+technique d'un local électrique, avec photos du tableau ») ; un petit modèle de langage qui
+tourne **seulement sur ce poste** (Qwen2.5 1,5B Instruct, licence Apache 2.0) la rédige au
+format des checklists (`docs/ELEMENTS.md`). Rien n'est envoyé sur Internet.
+
+- Modèle téléchargé une fois, avec accord (≈ 1,1 Go), vérifié par son empreinte avant usage ;
+  supprimable dans les réglages.
+- **Profil d'écriture** (réglages) : expliquer comment on veut ses listes (ton, niveau de
+  détail, sections habituelles) ; l'assistant le suit.
+- La proposition est relue par le lecteur de checklists (cases remises à faire, champs vides)
+  et n'est appliquée qu'après accord : nouvelle liste (brouillon) ou lignes ajoutées.
+
 ## Mode serveur
 
 La page **Serveur** partage des dossiers de checklists sur le réseau, par une vue web en HTTPS :

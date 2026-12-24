@@ -16,6 +16,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Assistant de rédaction : un modèle de langage local (Qwen2.5 1,5B Instruct, sur le processeur, rien n'est envoyé sur Internet) rédige une nouvelle checklist ou des lignes à ajouter, à partir d'une demande en langage courant ; proposition vérifiée et appliquée seulement après accord.
+- Modèle téléchargé à la demande (≈ 1,1 Go, accord demandé, empreinte vérifiée), supprimable dans la section « IA ».
+- Section « IA » : modèle local (état, téléchargement, suppression), modèle du serveur, profils d'écriture.
+- Profils d'écriture multiples, à noms uniques (renommer, dupliquer, supprimer), sur ce poste ou dans son compte serveur (privés : aucun autre compte n'y accède), copiés ou déplacés de l'un à l'autre ; profil par défaut ; choix du profil dans l'assistant. L'ancien profil unique des réglages devient « Mon profil ».
+- Variables de balises (`@task`, `@choice`, `@field.date`, `@field.images`…, une par sorte d'élément) dans l'éditeur de profils : colorées, autocomplétion après `@`, description au survol, liste complète ; leur syntaxe est donnée au modèle.
+
 ## [0.27.0] - 2026-12-24
 
 ### Ajouté
