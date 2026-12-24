@@ -1,5 +1,8 @@
 //! Lecture et écriture du format Markdown des checklists (compatible avec `checklist.html`).
 //!
+//! Référence de chaque élément (rôle, comportement, options) : `docs/ELEMENTS.md`, à mettre à
+//! jour dans la même modification que toute nouvelle marque ou sorte de ligne.
+//!
 //! | Écrit dans le fichier | Sens |
 //! |---|---|
 //! | `- [ ] texte {note}` | tâche vide, avec une note |

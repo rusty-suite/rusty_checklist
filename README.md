@@ -9,6 +9,8 @@ et signée, portable).
 
 ## Format
 
+Référence complète de chaque élément (rôle, comportement, options, syntaxe) : **[docs/ELEMENTS.md](docs/ELEMENTS.md)**, à tenir à jour avec chaque nouvel élément. Résumé :
+
 | Écrit dans le fichier | Affiché |
 |---|---|
 | `- [ ] texte {note}` | tâche vide, avec une note |
