@@ -286,6 +286,10 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
         app.settings.page.landscape = choices[pi].1;
         app.save_settings();
     }
+    // Images jointes (mode Éditer) : choix dans l'explorateur ; dépôt sur la fenêtre aussi.
+    if app.mode == DocMode::Edit && app.current().is_some() && pe::toggle_icon(ui, false, ph::IMAGE, &lang.t("images.add")).clicked() {
+        app.pick_images();
+    }
     // Réglage du document (écrit en tête du fichier) : sections entières sur une page.
     // Changer le fichier : seulement pour une liste de ce poste (une liste d'un serveur ne
     // reçoit que des cases et des valeurs).
@@ -430,6 +434,7 @@ fn pages(app: &mut App, ui: &mut egui::Ui, now: f64) {
     };
     let i = app.active;
     let selected = app.docs[i].selected;
+    crate::image_store::set_base(ui.ctx(), app.image_base(i));
     let out = page::view(ui, &mut app.docs[i].doc, selected, &opts, &lang, &mut app.edit_state);
     app.current_page = out.current_page;
     app.page_count = out.pages;

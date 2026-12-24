@@ -76,6 +76,9 @@ pub fn printable_lines(doc: &Document, keep_unanswered: bool) -> Vec<usize> {
         }
         let drop = match &line.kind {
             LineKind::Item(it) => it.noprint || (!keep_unanswered && it.kind == ItemKind::Choice(ChoiceStatus::Todo)),
+            LineKind::Images { noprint, .. } => *noprint,
+            // Paragraphe marqué : la marque est gardée dans le texte brut (pas de champ à part).
+            LineKind::Text => crate::markdown::strip_marks(&line.raw).1.noprint,
             _ => false,
         };
         if !drop {
@@ -143,6 +146,14 @@ fn html(doc: &Document, labels: &Labels) -> String {
             }
             LineKind::Text => body.push_str(&format!("<p>{}</p>\n", escape(line.raw.trim()))),
             LineKind::Rule => body.push_str("<hr>\n"),
+            // Le rapport est une page autonome sans accès aux fichiers (CSP « default-src
+            // 'none' ») : les images y figurent par leur légende.
+            LineKind::Images { images, .. } => {
+                for im in images {
+                    let alt = if im.alt.trim().is_empty() { "—" } else { im.alt.trim() };
+                    body.push_str(&format!("<p><em>[{}]</em></p>\n", escape(alt)));
+                }
+            }
             LineKind::TableRow | LineKind::Code => body.push_str(&format!("<pre>{}</pre>\n", escape(&line.raw))),
             LineKind::Blank => {}
         }

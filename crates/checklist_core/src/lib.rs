@@ -5,6 +5,7 @@
 //! - [`protocol`] : messages échangés entre le serveur et le client ;
 //! - [`export`], [`stats`], [`search`], [`highlight`] : rapports, progression, recherche
 //!   tolérante aux fautes, coloration du Markdown ;
+//! - [`images`] : images jointes (format, noms par contenu, images plus utilisées) ;
 //! - [`fsio`] : écriture sûre des fichiers ;
 //! - [`connection`] : connexion HTTPS au serveur (empreinte épinglée), pour le client
 //!   lourd et les tests de bout en bout du serveur.
@@ -16,6 +17,7 @@ pub mod connection;
 pub mod export;
 pub mod fsio;
 pub mod highlight;
+pub mod images;
 pub mod markdown;
 pub mod model;
 pub mod protocol;

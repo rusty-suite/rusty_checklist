@@ -16,10 +16,19 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Images jointes : images fixes (`![légende](.images/…)`, logo, schéma) en galerie de vignettes, ajoutées par le bouton « Image » du mode Éditer ou par dépôt de fichiers sur la feuille ; une ou plusieurs à la fois.
+- Champ « images à joindre » (`<!-- images -->`, nouveau type de ligne) : la personne qui remplit ajoute ses images (bouton ou dépôt) et les retire (« × ») ; option `icons` (noms au lieu des vignettes) ; option `describe` lue (description automatique à venir avec le modèle d'images).
+- Images rangées dans le dossier caché `.images` à côté des listes, un fichier par contenu (une même image gardée une fois) ; formats PNG, JPEG, GIF, WebP (SVG refusé), 10 Mo au plus.
+- Listes d'un serveur : images envoyées au serveur et téléchargées une fois (cache) ; « Vider le cache des images » dans les réglages.
+- PDF : images intégrées (JPEG repris tel quel, autres formats réduits avec leur transparence), une seule fois chacune ; `<!-- noprint -->` les laisse hors de l'impression.
+- Référence de chaque élément d'une checklist (rôle, comportement, options, syntaxe) : `docs/ELEMENTS.md`.
+
 ### Modifié
 - Un clic hors de toute ligne (marges, entre deux feuilles) enlève la sélection de la ligne choisie.
 
 ### Corrigé
+- Un paragraphe marqué `<!-- noprint -->` était imprimé quand même.
 - Aperçu du mode Texte (et aperçus d'impression) : des lignes se chevauchaient. Une case sans note était mesurée à la largeur de l'impression mais dessinée à la largeur de l'écran, plus étroite : son texte, sur plus de lignes, débordait sur la ligne suivante.
 
 ## [0.26.4] - 2026-12-14

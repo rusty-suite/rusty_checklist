@@ -20,6 +20,8 @@ pub enum LineType {
     /// Champ date (calendrier) et champ mot de passe (généré, verrouillable).
     Date,
     Password,
+    /// Champ « images à joindre » (rempli par la personne qui remplit la liste).
+    Images,
     Text,
     Rule,
     Blank,
@@ -29,7 +31,7 @@ pub enum LineType {
 
 impl LineType {
     /// Types proposés dans la liste de choix (`Raw` n'est jamais proposé : il se constate).
-    pub const CHOICES: [LineType; 11] = [
+    pub const CHOICES: [LineType; 12] = [
         LineType::Title,
         LineType::Section,
         LineType::Subsection,
@@ -38,6 +40,7 @@ impl LineType {
         LineType::Field,
         LineType::Date,
         LineType::Password,
+        LineType::Images,
         LineType::Text,
         LineType::Rule,
         LineType::Blank,
@@ -53,6 +56,7 @@ impl LineType {
             LineType::Field => "editor.type_field",
             LineType::Date => "editor.type_date",
             LineType::Password => "editor.type_password",
+            LineType::Images => "editor.type_images",
             LineType::Text => "editor.type_text",
             LineType::Rule => "editor.type_rule",
             LineType::Blank => "editor.type_blank",
@@ -67,7 +71,7 @@ impl LineType {
 
     /// Un des types de champ (texte, date, mot de passe) : pas de case, une valeur.
     pub fn is_field(self) -> bool {
-        matches!(self, LineType::Field | LineType::Date | LineType::Password)
+        matches!(self, LineType::Field | LineType::Date | LineType::Password | LineType::Images)
     }
 }
 
@@ -99,6 +103,7 @@ pub fn view(doc: &Document, i: usize) -> Option<LineView> {
                     FieldInput::Text => LineType::Field,
                     FieldInput::Date => LineType::Date,
                     FieldInput::Password { .. } => LineType::Password,
+                    FieldInput::Images { .. } => LineType::Images,
                 },
             };
             LineView { ty, text: it.label.clone(), noprint: it.noprint }
@@ -109,7 +114,7 @@ pub fn view(doc: &Document, i: usize) -> Option<LineView> {
             let (text, noprint) = strip_noprint(line.raw.trim());
             LineView { ty: LineType::Text, text: text.to_string(), noprint }
         }
-        LineKind::TableRow | LineKind::Code => LineView { ty: LineType::Raw, text: line.raw.clone(), noprint: false },
+        LineKind::TableRow | LineKind::Code | LineKind::Images { .. } => LineView { ty: LineType::Raw, text: line.raw.clone(), noprint: false },
     })
 }
 
@@ -157,12 +162,14 @@ pub fn build(ty: LineType, text: &str, noprint: bool, old: Option<&LineKind>) ->
             mark(&mut s);
             s
         }
-        LineType::Task | LineType::Choice | LineType::Field | LineType::Date | LineType::Password => {
+        LineType::Task | LineType::Choice | LineType::Field | LineType::Date | LineType::Password | LineType::Images => {
             // Un mot de passe garde son verrou quand seul son libellé change.
             let input = match (ty, old_item.map(|it| it.input)) {
                 (LineType::Date, _) => FieldInput::Date,
                 (LineType::Password, Some(p @ FieldInput::Password { .. })) => p,
                 (LineType::Password, _) => FieldInput::password(),
+                (LineType::Images, Some(i @ FieldInput::Images { .. })) => i,
+                (LineType::Images, _) => FieldInput::Images { icons: false, describe: false },
                 _ => FieldInput::Text,
             };
             let kind = match (ty, old_item.map(|it| it.kind)) {
@@ -229,6 +236,15 @@ pub fn insert(doc: &mut Document, after: Option<usize>, ty: LineType, text: &str
     let raw = build(ty, text, false, template.as_ref());
     let mut all = raws(doc);
     all.insert(at, raw);
+    rebuild(doc, all);
+    at
+}
+
+/// Insère une ligne brute déjà écrite (images…) après `after` ; renvoie son index.
+pub fn insert_raw(doc: &mut Document, after: Option<usize>, raw: &str) -> usize {
+    let at = after.map(|i| (i + 1).min(doc.lines.len())).unwrap_or(0);
+    let mut all = raws(doc);
+    all.insert(at, raw.to_string());
     rebuild(doc, all);
     at
 }

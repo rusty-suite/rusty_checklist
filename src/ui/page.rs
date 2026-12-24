@@ -49,6 +49,8 @@ pub enum Shape {
     Text(Arc<egui::Galley>),
     Rule,
     Blank,
+    /// Galerie : vignettes en rangées (`per_row` par rangée), légende sous chacune.
+    Images { images: Vec<crate::images::ImageRef>, indent: f32, per_row: usize },
 }
 
 /// Met en forme une ligne à l'échelle `s` (pixels par point) pour une largeur utile `w` (points).
@@ -95,8 +97,12 @@ fn lay_mode(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32
             let color = if matches!(state, State::Done | State::Cancel) && it.kind != ItemKind::Field { tk::INK_MUTED } else { tk::INK };
             let style = if it.kind == ItemKind::Field { Text::BodyStrong } else { Text::Body };
             let label = galley(&it.label, style, m::BODY, color, label_w);
-            let note = (!it.note.is_empty()).then(|| galley(&super::field_input::shown(ctx, it, line), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
-            let h = px_to_pt(label.size().y).max(note.as_ref().map_or(0.0, |n| px_to_pt(n.size().y))).max(m::BOX + 2.0);
+            let images_field = matches!(it.input, crate::model::FieldInput::Images { .. });
+            let note = (!it.note.is_empty() && !images_field).then(|| galley(&super::field_input::shown(ctx, it, line), Text::Body, m::SMALL, tk::INK_MUTED, note_w));
+            let mut h = px_to_pt(label.size().y).max(note.as_ref().map_or(0.0, |n| px_to_pt(n.size().y))).max(m::BOX + 2.0);
+            if let crate::model::FieldInput::Images { icons, .. } = it.input {
+                h = h.max(field_images_height(&crate::images::of_field(&it.note), note_w, icons));
+            }
             Laid { line, height: h + m::SPACE_AFTER, keep_with_next: false, kind: Shape::Item { item: it.clone(), label, note, indent } }
         }
         LineKind::Text | LineKind::TableRow | LineKind::Code => {
@@ -112,6 +118,13 @@ fn lay_mode(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32
             Laid { line, height: px_to_pt(g.size().y) + m::SPACE_AFTER, keep_with_next: false, kind: Shape::Text(g) }
         }
         LineKind::Rule => Laid { line, height: 10.0, keep_with_next: false, kind: Shape::Rule },
+        LineKind::Images { images, indent, .. } => {
+            let indent = indent.chars().count() as f32 * 6.0;
+            let per_row = (((w - indent + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1);
+            let rows = images.len().div_ceil(per_row);
+            let height = rows as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP) + m::SPACE_AFTER;
+            Laid { line, height, keep_with_next: false, kind: Shape::Images { images: images.clone(), indent, per_row } }
+        }
         LineKind::Blank => Laid { line, height: m::BLANK, keep_with_next: false, kind: Shape::Blank },
     };
     Some(laid)
@@ -423,6 +436,75 @@ fn block(ui: &mut egui::Ui, doc: &mut Document, laid: &Laid, rect: Rect, selecte
     }
 }
 
+/// Hauteur (points) des images d'un champ dans sa colonne de valeur (largeur `w`).
+pub fn field_images_height(refs: &[crate::images::ImageRef], w: f32, icons: bool) -> f32 {
+    if refs.is_empty() {
+        return 0.0;
+    }
+    if icons {
+        return refs.len() as f32 * m::SMALL * 1.5;
+    }
+    let per_row = (((w + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1);
+    refs.len().div_ceil(per_row) as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP)
+}
+
+/// Images d'un champ dessinées dans sa colonne (`area` en pixels) : vignettes, ou icône et
+/// nom (`icons`). `remove` : bouton « × » au survol (mode Remplir) ; renvoie l'image retirée.
+fn draw_field_images(ui: &mut egui::Ui, painter: &egui::Painter, area: Rect, refs: &[crate::images::ImageRef], icons: bool, s: f32, remove: Option<(&crate::lang::Lang, egui::Id)>) -> Option<String> {
+    let mut removed = None;
+    let per_row = if icons { 1 } else { (((area.width() / s + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1) };
+    for (k, im) in refs.iter().enumerate() {
+        let cell = if icons {
+            Rect::from_min_size(area.min + Vec2::new(0.0, k as f32 * m::SMALL * 1.5 * s), Vec2::new(area.width(), m::SMALL * 1.4 * s))
+        } else {
+            let (row, col) = (k / per_row, k % per_row);
+            Rect::from_min_size(area.min + Vec2::new(col as f32 * (m::THUMB_W + m::THUMB_GAP) * s, row as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP) * s), Vec2::new(m::THUMB_W * s, m::THUMB_H * s))
+        };
+        if icons {
+            let name = if im.alt.trim().is_empty() { im.src.rsplit('/').next().unwrap_or(&im.src).to_string() } else { im.alt.trim().to_string() };
+            painter.text(cell.left_center(), egui::Align2::LEFT_CENTER, format!("{}  {name}", rusty_ui::icons::phosphor::IMAGE), font(Text::Body, m::SMALL * s), tk::INK);
+        } else {
+            draw_thumb(painter, cell, im, s);
+        }
+        if let Some((lang, id)) = remove {
+            let hit = ui.interact(cell, id.with(("img", k)), egui::Sense::hover());
+            if hit.hovered() {
+                let b = Rect::from_min_size(Pos2::new(cell.right() - 14.0 * s.max(0.8), cell.top()), Vec2::splat(14.0 * s.max(0.8)));
+                let r = ui.interact(b, id.with(("img_rm", k)), egui::Sense::click()).on_hover_text(lang.t("images.remove"));
+                ui.painter().rect_filled(b, 3.0, if r.hovered() { tk::DANGER } else { tk::INK_MUTED });
+                ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, "×", font(Text::LabelStrong, 9.0 * s.max(0.8)), tk::PAPER);
+                if r.clicked() {
+                    removed = Some(im.src.clone());
+                }
+            }
+        }
+    }
+    removed
+}
+
+/// Vignette d'une image : ajustée dans sa case sans déformation, légende dessous ;
+/// cadre et nom du fichier tant qu'elle se charge ou si elle est introuvable.
+fn draw_thumb(painter: &egui::Painter, cell: Rect, im: &crate::images::ImageRef, s: f32) {
+    let caption = if im.alt.trim().is_empty() { im.src.rsplit('/').next().unwrap_or(&im.src).to_string() } else { im.alt.trim().to_string() };
+    match crate::image_store::look(painter.ctx(), &im.src) {
+        crate::image_store::Look::Ready(tex, size) => {
+            let k = (cell.width() / size.x).min(cell.height() / size.y);
+            let r = Rect::from_center_size(cell.center(), size * k);
+            painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
+        }
+        look => {
+            painter.rect_filled(cell, 3.0 * s, tk::PAPER_RULE.gamma_multiply(0.35));
+            painter.rect_stroke(cell, 3.0 * s, Stroke::new(1.0, tk::PAPER_RULE), egui::StrokeKind::Inside);
+            let mark = if matches!(look, crate::image_store::Look::Loading) { "…" } else { "?" };
+            painter.text(cell.center(), egui::Align2::CENTER_CENTER, mark, font(Text::BodyStrong, 14.0 * s), tk::INK_MUTED);
+        }
+    }
+    let at = Pos2::new(cell.center().x, cell.bottom() + m::CAPTION * s * 0.55);
+    let max_chars = ((cell.width() / (4.6 * s)) as usize).max(6);
+    let shown: String = if caption.chars().count() > max_chars { caption.chars().take(max_chars - 1).chain(std::iter::once('…')).collect() } else { caption };
+    painter.text(at, egui::Align2::CENTER_CENTER, shown, font(Text::Caption, 7.5 * s), tk::INK_MUTED);
+}
+
 /// Texte d'une ligne (recherche).
 fn line_text(doc: &Document, line: usize) -> String {
     match doc.lines.get(line).map(|l| &l.kind) {
@@ -497,6 +579,17 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             false
         }
         Shape::Blank => false,
+        Shape::Images { images, indent, per_row } => {
+            for (k, im) in images.iter().enumerate() {
+                let (row, col) = (k / per_row, k % per_row);
+                let cell = Rect::from_min_size(
+                    Pos2::new(top.x + (indent + col as f32 * (m::THUMB_W + m::THUMB_GAP)) * s, top.y + row as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP) * s),
+                    Vec2::new(m::THUMB_W * s, m::THUMB_H * s),
+                );
+                draw_thumb(painter, cell, im, s);
+            }
+            false
+        }
         Shape::Item { item, label, note, indent } => {
             let mut changed = false;
             let x0 = top.x + indent * s;
@@ -559,6 +652,21 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
                         changed = true;
                     }
                 }
+            }
+            // Champ « images à joindre » : vignettes dans la colonne de la valeur (pas de texte).
+            if let crate::model::FieldInput::Images { icons, .. } = input {
+                let refs = crate::images::of_field(&item.note);
+                let area = Rect::from_min_size(note_rect.min, Vec2::new(note_rect.width(), field_images_height(&refs, note_w, icons) * s));
+                if refs.is_empty() {
+                    let y = note_rect.bottom() - 1.0;
+                    painter.line_segment([Pos2::new(note_rect.left(), y), Pos2::new(note_rect.right(), y)], Stroke::new(0.8, tk::PAPER_RULE));
+                }
+                let remove = interactive.then(|| (lang, ui.id().with(("page_imgs", line))));
+                if let Some(src) = draw_field_images(ui, painter, area, &refs, icons, s, remove) {
+                    doc.edit_item(line, |x| x.note = super::field_input::without_image(&x.note, &src));
+                    changed = true;
+                }
+                return changed;
             }
             if !interactive {
                 match note {

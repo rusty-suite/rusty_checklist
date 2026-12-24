@@ -130,6 +130,11 @@ pub mod metrics {
     pub const HEADING_3: f32 = 12.0;
     pub const BODY: f32 = 10.5;
     pub const SMALL: f32 = 9.0;
+    /// Galerie d'images : hauteur d'une vignette, largeur (rapport 4:3), légende, écart (points).
+    pub const THUMB_H: f32 = 72.0;
+    pub const THUMB_W: f32 = 96.0;
+    pub const CAPTION: f32 = 11.0;
+    pub const THUMB_GAP: f32 = 8.0;
     /// Espace avant un titre de niveau 1-2, de niveau 3 et plus.
     pub const SPACE_BEFORE_MAJOR: f32 = 12.0;
     pub const SPACE_BEFORE_MINOR: f32 = 7.0;
