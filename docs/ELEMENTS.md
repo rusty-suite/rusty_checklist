@@ -165,6 +165,14 @@ PNG, JPEG, GIF, WebP (le SVG est refusé : il peut contenir du script) ; 10 Mo a
 | `<!-- password [options] -->` | champ | mot de passe généré (§ 4.1) |
 | `<!-- images [icons] [describe] -->` | champ | images à joindre (§ 7.2) |
 
+## 9 bis. Variables de balises (profils d'écriture)
+
+Chaque élément a une variable, utilisée dans les profils d'écriture de l'assistant
+(`src/tag_vars.rs`, même liste ; description dans les 7 langues, clés `tags.*`) :
+`@title` `@section` `@subsection` `@task` `@choice` `@field` `@field.date`
+`@field.password` `@field.images` `@note` `@image` `@text` `@rule` `@noprint` `@count`
+`@nocount` `@keep_sections`. Un nouvel élément reçoit sa variable dans la même modification.
+
 ## 10. Exemple complet
 
 ```markdown
