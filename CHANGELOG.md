@@ -16,6 +16,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.28.0] - 2026-12-24
+
 ### Ajouté
 - Assistant de rédaction : un modèle de langage local (Qwen2.5 1,5B Instruct, sur le processeur, rien n'est envoyé sur Internet) rédige une nouvelle checklist ou des lignes à ajouter, à partir d'une demande en langage courant ; proposition vérifiée et appliquée seulement après accord.
 - Modèle téléchargé à la demande (≈ 1,1 Go, accord demandé, empreinte vérifiée), supprimable dans la section « IA ».
