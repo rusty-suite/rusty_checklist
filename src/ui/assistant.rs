@@ -16,8 +16,6 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 
 enum Msg {
-    Progress(u64, u64),
-    Downloaded(Result<(), String>),
     Partial(String),
     Done(Result<String, String>),
 }
@@ -25,7 +23,6 @@ enum Msg {
 #[derive(Clone, PartialEq)]
 enum Phase {
     Ask,
-    Downloading(u64, u64),
     Writing(String),
     Proposal(String),
     Failed(String),
@@ -34,14 +31,16 @@ enum Phase {
 pub struct State {
     request: String,
     task: Task,
+    /// Profil d'écriture suivi (`None` : aucun).
+    profile: Option<crate::profiles::ProfileRef>,
     phase: Phase,
     rx: Option<Receiver<Msg>>,
     cancel: Arc<AtomicBool>,
 }
 
 impl State {
-    pub fn new(task: Task) -> State {
-        State { request: String::new(), task, phase: Phase::Ask, rx: None, cancel: Arc::new(AtomicBool::new(false)) }
+    pub fn new(task: Task, profile: Option<crate::profiles::ProfileRef>) -> State {
+        State { request: String::new(), task, profile, phase: Phase::Ask, rx: None, cancel: Arc::new(AtomicBool::new(false)) }
     }
 }
 
@@ -54,6 +53,7 @@ fn engine() -> &'static Mutex<Option<crate::llm::Llm>> {
 /// Action demandée par la fenêtre (appliquée après le dessin).
 enum Act {
     Download,
+    OpenProfiles,
     Write,
     Stop,
     Use(String),
@@ -66,10 +66,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if let Some(rx) = &st.rx {
         for m in rx.try_iter() {
             st.phase = match m {
-                Msg::Progress(d, t) => Phase::Downloading(d, t),
-                Msg::Downloaded(Ok(())) => Phase::Ask,
-                Msg::Downloaded(Err(e)) if e == "cancelled" => Phase::Ask,
-                Msg::Downloaded(Err(e)) => Phase::Failed(e),
                 Msg::Partial(t) => Phase::Writing(t),
                 Msg::Done(Ok(answer)) => match crate::assistant::check(&answer) {
                     Ok(md) => Phase::Proposal(md),
@@ -83,26 +79,25 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
     }
+    // Téléchargement partagé avec la section IA.
+    app.ai.download.poll();
     let lang = app.lang.clone();
     let installed = crate::llm_model::installed(&app.work_dir);
+    let profiles = crate::ui::ai::all_profiles(app);
     let can_extend = app.current().is_some_and(|d| d.remote.as_ref().is_none_or(|r| r.can_edit_structure));
-    let has_profile = !app.settings.writing_profile.trim().is_empty();
     let mut act = None;
     let mut open = true;
     egui::Window::new(lang.t("assistant.title")).open(&mut open).collapsible(false).resizable(true).default_width(560.0).show(ctx, |ui| {
         ui.spacing_mut().item_spacing.y = tk::SPACE_2;
         match st.phase.clone() {
-            Phase::Downloading(done, total) => {
+            _ if app.ai.download.running() => {
                 ui.label(Text::Body.rich(lang.t("assistant.downloading")));
-                ui.add(egui::ProgressBar::new(if total > 0 { done as f32 / total as f32 } else { 0.0 }).text(format!("{:.0} / {:.0} Mo", done as f64 / 1_048_576.0, total as f64 / 1_048_576.0)));
-                if ui_kit::button(ui, &lang.t("assistant.cancel"), ButtonKind::Quiet).clicked() {
-                    act = Some(Act::Stop);
-                }
+                app.ai.download.show(ui, &lang);
             }
             _ if !installed => {
                 ui.label(Text::Body.rich(lang.tf("assistant.need_model", &[("mb", &format!("{:.0}", crate::llm_model::total_size() as f64 / 1_048_576.0))])));
                 ui.label(Text::Caption.rich(lang.t("assistant.model_note")).color(tk::TEXT_MUTED));
-                if let Phase::Failed(e) = &st.phase {
+                if let Some(e) = &app.ai.download.error {
                     ui.label(Text::Caption.rich(e).color(tk::DANGER));
                 }
                 ui.horizontal(|ui| {
@@ -123,7 +118,22 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     st.task = Task::NewList;
                 }
                 ui.add(egui::TextEdit::multiline(&mut st.request).hint_text(lang.t("assistant.request_hint")).desired_rows(3).desired_width(f32::INFINITY).char_limit(1000));
-                ui.label(Text::Caption.rich(lang.t(if has_profile { "assistant.profile_used" } else { "assistant.profile_none" })).color(tk::TEXT_MUTED));
+                // Profil d'écriture suivi (ce poste ou mon compte serveur).
+                ui.horizontal(|ui| {
+                    ui.label(Text::Label.rich(lang.t("assistant.profile")));
+                    let shown = st.profile.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| lang.t("assistant.profile_no"));
+                    egui::ComboBox::from_id_salt("rcl_assistant_profile").selected_text(shown).width(240.0).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut st.profile, None, lang.t("assistant.profile_no"));
+                        for r in &profiles {
+                            let label = if r.place == crate::profiles::Place::Server { format!("{} ({})", r.name, lang.t("ai.place_server")) } else { r.name.clone() };
+                            ui.selectable_value(&mut st.profile, Some(r.clone()), label);
+                        }
+                    });
+                    if ui_kit::button(ui, &lang.t("assistant.edit_profiles"), ButtonKind::Quiet).clicked() {
+                        act = Some(Act::OpenProfiles);
+                    }
+                });
+                ui.label(Text::Caption.rich(lang.t("assistant.vars_tip")).color(tk::TEXT_MUTED));
                 if let Phase::Failed(e) = &st.phase {
                     ui.label(Text::Caption.rich(e).color(tk::DANGER));
                 }
@@ -177,24 +187,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         }
         Some(Act::Stop) => st.cancel.store(true, Ordering::Relaxed),
         Some(Act::Download) => {
-            let (tx, rx) = channel();
-            st.cancel = Arc::new(AtomicBool::new(false));
-            let (cancel, dir, ctx2) = (st.cancel.clone(), app.work_dir.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let progress_tx = tx.clone();
-                let r = crate::llm_model::download(&dir, &|d, t| {
-                    let _ = progress_tx.send(Msg::Progress(d, t));
-                    ctx2.request_repaint();
-                }, &|| cancel.load(Ordering::Relaxed));
-                let _ = tx.send(Msg::Downloaded(r));
-                ctx2.request_repaint();
-            });
-            st.phase = Phase::Downloading(0, crate::llm_model::total_size());
-            st.rx = Some(rx);
+            let dir = app.work_dir.clone();
+            app.ai.download.start(ctx, &dir);
+        }
+        Some(Act::OpenProfiles) => {
+            app.section = crate::app::Section::Ai;
+            app.ai.view = crate::ui::ai::AiView::Profiles;
+            if let Some(r) = st.profile.clone() {
+                crate::ui::ai::open_profile(app, r);
+            }
         }
         Some(Act::Write) => {
             let current = (st.task == Task::Extend).then(|| app.current().map(|d| crate::markdown::write(&d.doc))).flatten();
-            let (system, user) = crate::assistant::prompt(st.task, &st.request, &app.settings.writing_profile, current.as_deref());
+            let profile = st.profile.as_ref().and_then(|r| crate::ui::ai::profile_text(app, r)).unwrap_or_default();
+            let (system, user) = crate::assistant::prompt(st.task, &st.request, &profile, current.as_deref());
             let (tx, rx) = channel();
             st.cancel = Arc::new(AtomicBool::new(false));
             let (cancel, dir, ctx2) = (st.cancel.clone(), crate::llm_model::dir(&app.work_dir), ctx.clone());

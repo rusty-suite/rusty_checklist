@@ -67,6 +67,13 @@ pub fn prompt(task: Task, request: &str, profile: &str, current: Option<&str>) -
     if !profile.is_empty() {
         system.push_str("\n\nPréférences de la personne (à respecter) :\n");
         system.push_str(&profile.chars().take(PROFILE_MAX).collect::<String>());
+        // Variables de balises du profil (`@choice`…) : leur syntaxe, pour que le modèle sache
+        // de quoi la personne parle.
+        let legend = crate::tag_vars::legend(profile);
+        if !legend.is_empty() {
+            system.push_str("\nOù :\n");
+            system.push_str(&legend);
+        }
     }
     let user = match (task, current) {
         (Task::Extend, Some(doc)) => format!(
@@ -127,11 +134,6 @@ fn is_format_line(l: &str) -> bool {
     t.starts_with('#') || t.starts_with("- ") || t.starts_with("* ") || t == "---" || t.starts_with("<!--")
 }
 
-/// Texte de départ du profil d'écriture (ce qu'il est utile d'y dire).
-pub fn profile_hint(lang: &crate::lang::Lang) -> String {
-    lang.t("assistant.profile_hint")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,7 +153,8 @@ mod tests {
 
     #[test]
     fn prompt_carries_format_profile_and_current_list() {
-        let (sys, user) = prompt(Task::Extend, "ajouter une section sécurité", "Phrases courtes, verbes à l'infinitif.", Some("# Visite\n- [ ] Accueil\n"));
+        let (sys, user) = prompt(Task::Extend, "ajouter une section sécurité", "Phrases courtes, verbes à l'infinitif. Préférer @choice.", Some("# Visite\n- [ ] Accueil\n"));
+        assert!(sys.contains("@choice = - ( ) text"), "légende des variables du profil");
         assert!(sys.contains("<!-- images -->") && sys.contains("- ( )"), "format complet");
         assert!(sys.contains("Phrases courtes"), "profil transmis");
         assert!(user.contains("# Visite") && user.contains("section sécurité") && user.contains("AJOUTER"));

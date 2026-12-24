@@ -517,6 +517,32 @@ impl Connection {
         Ok(())
     }
 
+    /// Profils d'écriture de son compte (privés : seul le compte connecté les voit).
+    pub fn profiles(&self) -> Result<Vec<String>, RemoteError> {
+        let v: serde_json::Value = self.get("/api/profiles")?;
+        Ok(v.get("names").and_then(|n| n.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default())
+    }
+
+    /// Texte d'un profil de son compte.
+    pub fn profile(&self, name: &str) -> Result<String, RemoteError> {
+        let v: serde_json::Value = self.get(&format!("/api/profile?name={}", enc(name)))?;
+        Ok(v.get("text").and_then(|t| t.as_str()).unwrap_or_default().to_string())
+    }
+
+    /// Crée ou remplace un profil de son compte.
+    pub fn save_profile(&self, name: &str, text: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/profile", &[("name", name), ("text", text)])
+    }
+
+    /// Renomme un profil de son compte (refusé si le nom est pris).
+    pub fn rename_profile(&self, name: &str, new: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/profile/rename", &[("name", name), ("new", new)])
+    }
+
+    pub fn delete_profile(&self, name: &str) -> Result<(), RemoteError> {
+        self.post_form("/api/profile/delete", &[("name", name)])
+    }
+
     /// Imprimantes partagées par le serveur.
     pub fn printers(&self) -> Result<Vec<crate::protocol::ServerPrinter>, RemoteError> {
         self.feature(crate::protocol::compat::PRINT, || self.get("/api/printers"))

@@ -11,6 +11,8 @@
 
 mod app;
 mod assistant;
+mod profiles;
+mod tag_vars;
 mod llm;
 mod llm_model;
 mod discovery;
@@ -29,6 +31,7 @@ mod nature;
 mod layout;
 pub use checklist_core::markdown;
 pub use checklist_core::model;
+pub use checklist_core::profile_names;
 mod pdf;
 pub use checklist_core::protocol;
 mod remote;

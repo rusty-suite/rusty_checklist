@@ -2,6 +2,8 @@
 //! texte Markdown en ligne).
 
 pub mod admin;
+pub mod ai;
+pub mod model_download;
 pub mod assistant;
 pub mod bell;
 pub mod checklist;

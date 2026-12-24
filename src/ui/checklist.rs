@@ -289,7 +289,7 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
     // Assistant de création (modèle local) : nouvelle liste, ou lignes ajoutées à celle-ci.
     if pe::toggle_icon(ui, app.assistant.is_some(), ph::SPARKLE, &lang.t("assistant.open")).clicked() && app.assistant.is_none() {
         let task = if app.mode == DocMode::Edit { crate::assistant::Task::Extend } else { crate::assistant::Task::NewList };
-        app.assistant = Some(crate::ui::assistant::State::new(task));
+        app.assistant = Some(crate::ui::assistant::State::new(task, app.settings.default_profile.clone()));
     }
     // Images jointes (mode Éditer) : choix dans l'explorateur ; dépôt sur la fenêtre aussi.
     if app.mode == DocMode::Edit && app.current().is_some() && pe::toggle_icon(ui, false, ph::IMAGE, &lang.t("images.add")).clicked() {

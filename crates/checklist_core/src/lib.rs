@@ -20,6 +20,7 @@ pub mod highlight;
 pub mod images;
 pub mod markdown;
 pub mod model;
+pub mod profile_names;
 pub mod protocol;
 pub mod search;
 pub mod stats;
