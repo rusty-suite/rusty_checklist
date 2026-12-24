@@ -116,11 +116,24 @@ pub fn bytes(dir: &Path, src: &str) -> Option<Arc<Vec<u8>>> {
     Some(b)
 }
 
-/// Oublie les images gardées (après un ajout ou un retrait, ou « Vider le cache »).
-pub fn forget_all() {
-    let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
-    s.entries.clear();
-    s.bytes.clear();
+/// Dossier du cache des images téléchargées d'un serveur (dossier de données du programme).
+pub fn cache_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("cache").join("images")
+}
+
+/// « Vider le cache des images » : images gardées en mémoire et copies téléchargées des
+/// serveurs supprimées ; renvoie la place libérée (octets). Les images des listes de ce
+/// poste (dossier `.images`) ne sont jamais touchées.
+pub fn clear_cache(data_dir: &Path) -> u64 {
+    {
+        let mut s = store().lock().unwrap_or_else(|e| e.into_inner());
+        s.entries.clear();
+        s.bytes.clear();
+    }
+    let dir = cache_dir(data_dir);
+    let freed = std::fs::read_dir(&dir).map(|it| it.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()).unwrap_or(0);
+    let _ = std::fs::remove_dir_all(&dir);
+    freed
 }
 
 fn read(path: &Path) -> Option<Vec<u8>> {

@@ -855,6 +855,11 @@ previous = "Vorherige Seite"
 next = "Nächste Seite"
 
 [images]
+cache = "Bilder-Cache"
+cache_help = "Auf diesem Computer gespeicherte Kopien der Bilder von Server-Listen; die Bilder der Listen dieses Computers werden nie gelöscht"
+cache_clear = "Bilder-Cache leeren"
+cache_cleared = "Bilder-Cache geleert"
+cache_freed = "{mb} MB freigegeben"
 field_add = "Bilder hinzufügen (eines oder mehrere)"
 remove = "Dieses Bild entfernen"
 add = "Bilder hinzufügen (oder auf das Blatt ziehen)"

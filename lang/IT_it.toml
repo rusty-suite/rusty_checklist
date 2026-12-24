@@ -855,6 +855,11 @@ previous = "Pagina precedente"
 next = "Pagina successiva"
 
 [images]
+cache = "Cache delle immagini"
+cache_help = "Copie delle immagini delle liste dei server conservate su questo computer; le immagini delle liste di questo computer non vengono mai eliminate"
+cache_clear = "Svuota la cache delle immagini"
+cache_cleared = "Cache delle immagini svuotata"
+cache_freed = "{mb} MB liberati"
 field_add = "Aggiungi immagini (una o più)"
 remove = "Rimuovi questa immagine"
 add = "Aggiungi immagini (o trascinale sul foglio)"

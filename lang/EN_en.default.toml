@@ -855,6 +855,11 @@ previous = "Previous page"
 next = "Next page"
 
 [images]
+cache = "Image cache"
+cache_help = "Copies of the images of server lists kept on this computer; the images of the lists of this computer are never deleted"
+cache_clear = "Clear the image cache"
+cache_cleared = "Image cache cleared"
+cache_freed = "{mb} MB freed"
 field_add = "Add images (one or several)"
 remove = "Remove this image"
 add = "Add images (or drop them on the sheet)"
