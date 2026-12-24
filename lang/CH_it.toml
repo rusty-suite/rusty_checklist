@@ -852,3 +852,9 @@ sent = "Inviato alla stampante"
 failed = "Stampa non riuscita"
 previous = "Pagina precedente"
 next = "Pagina successiva"
+
+[images]
+add = "Aggiungi immagini (o trascinale sul foglio)"
+filter = "Immagini"
+add_failed = "Immagini non aggiunte"
+remote_soon = "Immagini in una lista di un server: nella prossima versione"

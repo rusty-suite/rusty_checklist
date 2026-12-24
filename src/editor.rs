@@ -109,7 +109,7 @@ pub fn view(doc: &Document, i: usize) -> Option<LineView> {
             let (text, noprint) = strip_noprint(line.raw.trim());
             LineView { ty: LineType::Text, text: text.to_string(), noprint }
         }
-        LineKind::TableRow | LineKind::Code => LineView { ty: LineType::Raw, text: line.raw.clone(), noprint: false },
+        LineKind::TableRow | LineKind::Code | LineKind::Images { .. } => LineView { ty: LineType::Raw, text: line.raw.clone(), noprint: false },
     })
 }
 
@@ -229,6 +229,15 @@ pub fn insert(doc: &mut Document, after: Option<usize>, ty: LineType, text: &str
     let raw = build(ty, text, false, template.as_ref());
     let mut all = raws(doc);
     all.insert(at, raw);
+    rebuild(doc, all);
+    at
+}
+
+/// Insère une ligne brute déjà écrite (images…) après `after` ; renvoie son index.
+pub fn insert_raw(doc: &mut Document, after: Option<usize>, raw: &str) -> usize {
+    let at = after.map(|i| (i + 1).min(doc.lines.len())).unwrap_or(0);
+    let mut all = raws(doc);
+    all.insert(at, raw.to_string());
     rebuild(doc, all);
     at
 }

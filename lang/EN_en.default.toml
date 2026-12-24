@@ -852,3 +852,9 @@ sent = "Sent to the printer"
 failed = "Printing failed"
 previous = "Previous page"
 next = "Next page"
+
+[images]
+add = "Add images (or drop them on the sheet)"
+filter = "Images"
+add_failed = "Images not added"
+remote_soon = "Images in a list of a server: coming in the next version"

@@ -852,3 +852,9 @@ sent = "An den Drucker gesendet"
 failed = "Drucken nicht möglich"
 previous = "Vorherige Seite"
 next = "Nächste Seite"
+
+[images]
+add = "Bilder hinzufügen (oder auf das Blatt ziehen)"
+filter = "Bilder"
+add_failed = "Bilder nicht hinzugefügt"
+remote_soon = "Bilder in einer Liste eines Servers: in der nächsten Version"

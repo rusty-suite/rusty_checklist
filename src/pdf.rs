@@ -121,6 +121,16 @@ fn draw(w: &mut Writer, ops: &mut String, laid: &Laid, x: f32, y: f32, width: f3
             let _ = writeln!(ops, "0.85 0.87 0.89 RG 0.75 w {x:.2} {yy:.2} m {:.2} {yy:.2} l S", x + width);
         }
         Shape::Blank => {}
+        // Galerie : cadre et légende de chaque image (les images elles-mêmes arrivent dans
+        // l'étape suivante : flux JPEG/PNG intégrés).
+        Shape::Images { images, indent, per_row } => {
+            for (k, im) in images.iter().enumerate() {
+                let (row, col) = (k / per_row, k % per_row);
+                let (cx, cy) = (x + indent + col as f32 * (m::THUMB_W + m::THUMB_GAP), y + row as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP));
+                let _ = writeln!(ops, "0.85 0.87 0.89 RG 0.75 w {cx:.2} {:.2} {:.2} {:.2} re S", ph - cy - m::THUMB_H, m::THUMB_W, m::THUMB_H);
+                let _ = im;
+            }
+        }
         Shape::Item { item, label, note, indent } => {
             let x0 = x + indent;
             let state = item.kind.state(&item.note);

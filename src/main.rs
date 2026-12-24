@@ -17,6 +17,8 @@ mod explorer;
 mod history;
 pub use checklist_core::highlight;
 pub use checklist_core::export;
+pub use checklist_core::images;
+mod image_store;
 mod keys;
 mod password;
 mod lang;

@@ -49,6 +49,8 @@ pub enum Shape {
     Text(Arc<egui::Galley>),
     Rule,
     Blank,
+    /// Galerie : vignettes en rangées (`per_row` par rangée), légende sous chacune.
+    Images { images: Vec<crate::images::ImageRef>, indent: f32, per_row: usize },
 }
 
 /// Met en forme une ligne à l'échelle `s` (pixels par point) pour une largeur utile `w` (points).
@@ -112,6 +114,13 @@ fn lay_mode(ctx: &egui::Context, kind: &LineKind, raw: &str, line: usize, w: f32
             Laid { line, height: px_to_pt(g.size().y) + m::SPACE_AFTER, keep_with_next: false, kind: Shape::Text(g) }
         }
         LineKind::Rule => Laid { line, height: 10.0, keep_with_next: false, kind: Shape::Rule },
+        LineKind::Images { images, indent, .. } => {
+            let indent = indent.chars().count() as f32 * 6.0;
+            let per_row = (((w - indent + m::THUMB_GAP) / (m::THUMB_W + m::THUMB_GAP)).floor() as usize).max(1);
+            let rows = images.len().div_ceil(per_row);
+            let height = rows as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP) + m::SPACE_AFTER;
+            Laid { line, height, keep_with_next: false, kind: Shape::Images { images: images.clone(), indent, per_row } }
+        }
         LineKind::Blank => Laid { line, height: m::BLANK, keep_with_next: false, kind: Shape::Blank },
     };
     Some(laid)
@@ -411,6 +420,29 @@ fn block(ui: &mut egui::Ui, doc: &mut Document, laid: &Laid, rect: Rect, selecte
     }
 }
 
+/// Vignette d'une image : ajustée dans sa case sans déformation, légende dessous ;
+/// cadre et nom du fichier tant qu'elle se charge ou si elle est introuvable.
+fn draw_thumb(painter: &egui::Painter, cell: Rect, im: &crate::images::ImageRef, s: f32) {
+    let caption = if im.alt.trim().is_empty() { im.src.rsplit('/').next().unwrap_or(&im.src).to_string() } else { im.alt.trim().to_string() };
+    match crate::image_store::look(painter.ctx(), &im.src) {
+        crate::image_store::Look::Ready(tex, size) => {
+            let k = (cell.width() / size.x).min(cell.height() / size.y);
+            let r = Rect::from_center_size(cell.center(), size * k);
+            painter.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
+        }
+        look => {
+            painter.rect_filled(cell, 3.0 * s, tk::PAPER_RULE.gamma_multiply(0.35));
+            painter.rect_stroke(cell, 3.0 * s, Stroke::new(1.0, tk::PAPER_RULE), egui::StrokeKind::Inside);
+            let mark = if matches!(look, crate::image_store::Look::Loading) { "…" } else { "?" };
+            painter.text(cell.center(), egui::Align2::CENTER_CENTER, mark, font(Text::BodyStrong, 14.0 * s), tk::INK_MUTED);
+        }
+    }
+    let at = Pos2::new(cell.center().x, cell.bottom() + m::CAPTION * s * 0.55);
+    let max_chars = ((cell.width() / (4.6 * s)) as usize).max(6);
+    let shown: String = if caption.chars().count() > max_chars { caption.chars().take(max_chars - 1).chain(std::iter::once('…')).collect() } else { caption };
+    painter.text(at, egui::Align2::CENTER_CENTER, shown, font(Text::Caption, 7.5 * s), tk::INK_MUTED);
+}
+
 /// Texte d'une ligne (recherche).
 fn line_text(doc: &Document, line: usize) -> String {
     match doc.lines.get(line).map(|l| &l.kind) {
@@ -485,6 +517,17 @@ fn draw(ui: &mut egui::Ui, painter: &egui::Painter, top: Pos2, s: f32, w: f32, l
             false
         }
         Shape::Blank => false,
+        Shape::Images { images, indent, per_row } => {
+            for (k, im) in images.iter().enumerate() {
+                let (row, col) = (k / per_row, k % per_row);
+                let cell = Rect::from_min_size(
+                    Pos2::new(top.x + (indent + col as f32 * (m::THUMB_W + m::THUMB_GAP)) * s, top.y + row as f32 * (m::THUMB_H + m::CAPTION + m::THUMB_GAP) * s),
+                    Vec2::new(m::THUMB_W * s, m::THUMB_H * s),
+                );
+                draw_thumb(painter, cell, im, s);
+            }
+            false
+        }
         Shape::Item { item, label, note, indent } => {
             let mut changed = false;
             let x0 = top.x + indent * s;
