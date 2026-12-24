@@ -435,6 +435,10 @@ fn pages(app: &mut App, ui: &mut egui::Ui, now: f64) {
     app.page_count = out.pages;
     app.visible_line = out.top_line;
     let d = &mut app.docs[i];
+    if out.deselect && out.select.is_none() && d.selected.is_some() {
+        d.selected = None;
+        app.edit_state.clear();
+    }
     if let Some(l) = out.select {
         if d.selected != Some(l) {
             app.edit_state.clear();

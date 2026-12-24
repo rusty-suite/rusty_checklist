@@ -200,6 +200,8 @@ enum Interact {
 pub struct PageOutput {
     /// Ligne choisie (clic sur la ligne).
     pub select: Option<usize>,
+    /// Clic hors de toute ligne (marges, entre les feuilles) : plus rien n'est choisi.
+    pub deselect: bool,
     /// Cases, notes ou texte modifiés.
     pub edited: bool,
     /// Barre « + » : insérer sous cette ligne.
@@ -289,7 +291,12 @@ pub fn view(ui: &mut egui::Ui, doc: &mut Document, selected: Option<usize>, opts
     let needle = opts.search.trim().to_lowercase();
     let drag_id = opts.id.with("drag");
     area.show_viewport(ui, |ui, viewport| {
-        let (full, _) = ui.allocate_exact_size(total, egui::Sense::hover());
+        // Fond cliquable sous les lignes (elles sont posées par-dessus et gardent leurs clics) :
+        // un clic dans une marge ou entre deux feuilles enlève la sélection.
+        let (full, background) = ui.allocate_exact_size(total, egui::Sense::click());
+        if background.clicked() {
+            out.deselect = true;
+        }
         let origin_all = full.min;
         let mut gaps: Vec<(f32, usize)> = Vec::new();
         let mut current = None;
