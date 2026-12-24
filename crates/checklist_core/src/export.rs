@@ -143,6 +143,14 @@ fn html(doc: &Document, labels: &Labels) -> String {
             }
             LineKind::Text => body.push_str(&format!("<p>{}</p>\n", escape(line.raw.trim()))),
             LineKind::Rule => body.push_str("<hr>\n"),
+            // Le rapport est une page autonome sans accès aux fichiers (CSP « default-src
+            // 'none' ») : les images y figurent par leur légende.
+            LineKind::Images { images, .. } => {
+                for im in images {
+                    let alt = if im.alt.trim().is_empty() { "—" } else { im.alt.trim() };
+                    body.push_str(&format!("<p><em>[{}]</em></p>\n", escape(alt)));
+                }
+            }
             LineKind::TableRow | LineKind::Code => body.push_str(&format!("<pre>{}</pre>\n", escape(&line.raw))),
             LineKind::Blank => {}
         }

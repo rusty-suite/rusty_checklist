@@ -117,6 +117,7 @@ fn line_spans(raw: &str, at: usize, out: &mut Vec<(Range<usize>, Role)>) {
         LineKind::TableRow => push(out, at..at + body_len, Role::Table),
         LineKind::Rule => push(out, at..at + body_len, Role::Rule),
         LineKind::Code => push(out, at..at + body_len, Role::Code),
+        LineKind::Images { .. } => push(out, at..at + body_len, Role::Note),
         LineKind::Blank | LineKind::Text => push(out, at..at + body_len, Role::Plain),
     }
     if let Some(r) = noprint {

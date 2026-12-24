@@ -11,6 +11,7 @@
 //! | `<!-- date -->` en fin de ligne d'un champ | champ date (calendrier) |
 //! | `<!-- password -->` / `<!-- password locked -->` | champ mot de passe (généré ; verrouillé) |
 //! | `<!-- count -->` / `<!-- nocount -->` en fin de ligne | compter la ligne dans l'avancement, ou non (par défaut : tâches et champs oui, choix `( )` non) |
+//! | `![légende](.images/….jpg)` seul(s) sur la ligne | image(s) jointe(s) ; avec `<!-- noprint -->`, pas imprimées (voir `images`) |
 //! | `<!-- keep-sections -->` seul sur une ligne, en tête du fichier | ne pas couper une section entre deux pages quand elle tient sur une page |
 //! | autre ligne `<!-- … -->` seule | commentaire : ni affiché ni imprimé (comme en Markdown) |
 //!
@@ -338,6 +339,10 @@ fn classify(content: &str, noprint: bool) -> LineKind {
     if trimmed.starts_with('|') {
         return LineKind::TableRow;
     }
+    if let Some(images) = crate::images::parse_line(trimmed) {
+        let indent = &content[..content.len() - content.trim_start().len()];
+        return LineKind::Images { images, noprint, indent: indent.to_string() };
+    }
     // Titre, éventuellement champ (« ### Client {} »).
     let hashes = trimmed.chars().take_while(|c| *c == '#').count();
     if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
@@ -398,6 +403,7 @@ pub fn item_line(it: &Item) -> String {
 pub fn write(doc: &Document) -> String {
     let mut out = doc.lines.iter().map(|l| match (&l.kind, l.changed) {
         (LineKind::Item(it), true) => item_line(it),
+        (LineKind::Images { images, noprint, indent }, true) => crate::images::line(indent, images, *noprint),
         _ => l.raw.clone(),
     }).collect::<Vec<_>>().join(&doc.newline);
     if doc.trailing_newline {

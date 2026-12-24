@@ -137,6 +137,9 @@ pub enum LineKind {
     Code,
     /// Séparateur `---`.
     Rule,
+    /// Ligne faite seulement d'images (`![légende](.images/….jpg)`, une ou plusieurs) ;
+    /// `noprint` : visibles à l'écran mais ni imprimées ni dans le PDF. Voir `images`.
+    Images { images: Vec<crate::images::ImageRef>, noprint: bool, indent: String },
     /// Ligne vide.
     Blank,
     /// Tout le reste (paragraphe, liste sans case…).
