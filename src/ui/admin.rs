@@ -135,10 +135,48 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     accounts(ui, &lang, a, &view, &conn.user, &mut op);
     groups(ui, &lang, a, &view, &mut op);
     folders(ui, &lang, a, &view, &mut op);
+    assistant_model(ui, &lang, &view, &mut op);
 
     if let Some(op) = op {
         a.apply(ui.ctx(), conn, op);
     }
+}
+
+/// Modèle de l'assistant sur le serveur (pour la page web) : état, téléchargement,
+/// suppression. Même opération que la page web d'administration.
+fn assistant_model(ui: &mut egui::Ui, lang: &crate::lang::Lang, view: &AdminView, op: &mut Option<AdminOp>) {
+    let Some(m) = &view.assistant else { return };
+    ui.add_space(tk::SPACE_3);
+    ui.label(Text::Overline.rich(lang.t("admin.model_title")).color(tk::TEXT_SECONDARY));
+    ui_kit::card(ui, |ui| {
+        ui.label(Text::Caption.rich(lang.t("admin.model_help")).color(tk::TEXT_MUTED));
+        let mb = format!("{:.0}", m.size as f64 / 1_048_576.0);
+        match (m.downloading, m.installed) {
+            (Some((done, total)), _) => {
+                ui.label(Text::Body.rich(lang.tf("admin.model_downloading", &[("pct", &(done * 100 / total.max(1)).to_string())])));
+                ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32));
+            }
+            (None, true) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(Text::Body.rich(lang.t("admin.model_installed")).color(tk::SUCCESS));
+                    if ui_kit::button(ui, &lang.t("admin.model_remove"), ButtonKind::Destructive).clicked() {
+                        *op = Some(AdminOp::AssistantModel { install: false });
+                    }
+                });
+            }
+            (None, false) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(Text::Body.rich(lang.tf("admin.model_missing", &[("mb", &mb)])));
+                    if ui_kit::button(ui, &lang.tf("admin.model_download", &[("mb", &mb)]), ButtonKind::Primary).clicked() {
+                        *op = Some(AdminOp::AssistantModel { install: true });
+                    }
+                });
+            }
+        }
+        if !m.error.is_empty() {
+            ui.label(Text::Caption.rich(&m.error).color(tk::DANGER));
+        }
+    });
 }
 
 fn accounts(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: &AdminView, me: &str, op: &mut Option<AdminOp>) {
@@ -157,6 +195,15 @@ fn accounts(ui: &mut egui::Ui, lang: &crate::lang::Lang, a: &mut AdminUi, view: 
                 let mut admin = acc.admin;
                 if ui.checkbox(&mut admin, lang.t("admin.is_admin")).changed() {
                     *op = Some(AdminOp::SetAdmin { name: acc.name.clone(), admin });
+                }
+                // Droit « Assistant depuis le web » (serveur qui a l'assistant ; un
+                // administrateur l'a toujours).
+                if view.assistant.is_some() {
+                    let mut on = acc.assistant || acc.admin;
+                    let changed = ui.add_enabled(!acc.admin, egui::Checkbox::new(&mut on, lang.t("admin.assistant_right"))).on_hover_text(lang.t("admin.assistant_right_help")).changed();
+                    if changed {
+                        *op = Some(AdminOp::SetAssistant { name: acc.name.clone(), assistant: on });
+                    }
                 }
                 delete_button(ui, lang, a, &format!("a:{}", acc.name), || AdminOp::DeleteAccount { name: acc.name.clone() }, op);
             });

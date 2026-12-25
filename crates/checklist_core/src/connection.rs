@@ -518,6 +518,12 @@ impl Connection {
     }
 
     /// Profils d'écriture de son compte (privés : seul le compte connecté les voit).
+    /// Assistant du serveur pour ce compte (droit, modèle installé, occupé). Erreur sur un
+    /// serveur sans assistant (version plus ancienne).
+    pub fn assistant_status(&self) -> Result<crate::protocol::AssistantStatus, RemoteError> {
+        self.get("/api/assistant/status")
+    }
+
     pub fn profiles(&self) -> Result<Vec<String>, RemoteError> {
         let v: serde_json::Value = self.get("/api/profiles")?;
         Ok(v.get("names").and_then(|n| n.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default())
