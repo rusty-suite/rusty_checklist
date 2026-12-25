@@ -16,6 +16,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.29.0] - 2026-12-25
+
 ### Ajouté
 - Assistant en conversation dans la checklist (colonne à droite, tous les modes) : nouvelle liste ou modification de la liste ouverte, demande affinée message après message.
 - Propositions montrées en différence (lignes ajoutées, retirées), appliquées seulement sur « Appliquer » ; « Revenir en arrière » ou Annuler (Ctrl+Z) défait une proposition appliquée.
