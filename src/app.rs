@@ -212,8 +212,8 @@ pub struct App {
     signature_rx: Option<Receiver<ui_kit::SignatureBadge>>,
     pub show_language: bool,
     pub show_settings: bool,
-    /// Fenêtre de l'assistant de création ouverte.
-    pub assistant: Option<crate::ui::assistant::State>,
+    /// Assistant de rédaction : colonne de conversation et conversations par onglet.
+    pub assistant: crate::ui::assistant::Assistant,
     /// Section IA : vue, téléchargement du modèle, éditeur de profils.
     pub ai: crate::ui::ai::AiState,
     pub show_update: bool,
@@ -325,7 +325,7 @@ impl App {
             signature_rx: Some(spawn_signature_check()),
             show_language: false,
             show_settings: false,
-            assistant: None,
+            assistant: Default::default(),
             ai: Default::default(),
             show_update: false,
             online: None,
@@ -733,30 +733,31 @@ impl App {
         }
     }
 
-    /// Proposition de l'assistant acceptée : nouvelle liste (brouillon ouvert en mode Éditer)
-    /// ou lignes ajoutées sous la ligne choisie de la liste ouverte.
-    pub fn use_assistant_text(&mut self, task: crate::assistant::Task, md: &str) {
-        match task {
-            crate::assistant::Task::NewList => {
-                let doc = crate::markdown::parse(md);
-                let title = doc.first_heading().map(str::to_string).unwrap_or_else(|| self.lang.t("editor.new_title"));
-                if self.create_draft(&title, md) {
-                    self.mode = DocMode::Edit;
-                }
-            }
-            crate::assistant::Task::Extend => {
-                let now = self.ctx.input(|i| i.time);
-                let Some(d) = self.docs.get_mut(self.active) else { return };
-                let mut after = d.selected.or(d.doc.lines.len().checked_sub(1));
-                for line in md.lines() {
-                    let at = crate::editor::insert_raw(&mut d.doc, after, line);
-                    after = Some(at);
-                }
-                d.selected = after;
-                d.touch(now);
-                self.edit_state.clear();
-            }
+    /// Nouvelle liste proposée par l'assistant et acceptée : brouillon ouvert en mode Éditer.
+    pub fn use_assistant_list(&mut self, md: &str) {
+        let doc = crate::markdown::parse(md);
+        let title = doc.first_heading().map(str::to_string).unwrap_or_else(|| self.lang.t("editor.new_title"));
+        if self.create_draft(&title, md) {
+            self.mode = DocMode::Edit;
         }
+    }
+
+    /// Remplace tout le texte de l'onglet `id` (proposition de l'assistant appliquée, ou
+    /// retour à l'état d'avant) : une seule étape d'annulation, enregistrée comme une
+    /// modification ordinaire. Faux si l'onglet n'est plus ouvert.
+    pub fn replace_doc_text(&mut self, id: u64, text: &str) -> bool {
+        let now = self.ctx.input(|i| i.time);
+        let Some(d) = self.docs.iter_mut().find(|d| d.id == id) else { return false };
+        // L'état actuel devient une étape à part (pas fondue avec une frappe récente).
+        d.observe(now);
+        d.history.checkpoint();
+        let newline = d.doc.newline.clone();
+        d.doc = crate::markdown::parse(text);
+        d.doc.newline = newline;
+        d.selected = None;
+        d.touch(now);
+        self.edit_state.clear();
+        true
     }
 
     /// Brouillon dans le dossier de données du programme, ouvert tout de suite.
@@ -1552,7 +1553,6 @@ impl App {
             self.reload_language(ctx);
         }
         crate::ui::settings::show(self, ctx);
-        crate::ui::assistant::show(self, ctx);
         let rows = crate::keys::help_rows(&lang);
         ui_kit::help_window(ctx, &mut self.key_help, &tr, &rows);
         if let Some(v) = self.update.as_ref().map(|r| r.version.clone()) {

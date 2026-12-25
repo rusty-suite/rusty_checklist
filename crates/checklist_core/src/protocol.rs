@@ -44,6 +44,10 @@ pub struct AdminAccount {
     pub admin: bool,
     pub groups: Vec<String>,
     pub rights: AdminRules,
+    /// Droit « Assistant depuis le web » (le modèle du serveur rédige pour ce compte ; un
+    /// administrateur l'a toujours). Absent d'un ancien serveur.
+    #[serde(default)]
+    pub assistant: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -61,6 +65,33 @@ pub struct AdminView {
     pub folders: Vec<String>,
     pub rights: Vec<String>,
     pub min_password: usize,
+    /// Modèle de l'assistant sur le serveur ; `None` : serveur sans assistant (ancien).
+    #[serde(default)]
+    pub assistant: Option<AssistantModel>,
+}
+
+/// État du modèle de langage de l'assistant sur le serveur.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AssistantModel {
+    pub installed: bool,
+    /// Taille à télécharger (octets).
+    pub size: u64,
+    /// Téléchargement en cours : (reçus, total).
+    #[serde(default)]
+    pub downloading: Option<(u64, u64)>,
+    /// Dernière erreur de téléchargement.
+    #[serde(default)]
+    pub error: String,
+}
+
+/// État de l'assistant du serveur pour le compte connecté (`/api/assistant/status`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AssistantStatus {
+    /// Le compte peut faire rédiger le serveur (droit « Assistant depuis le web »).
+    pub allowed: bool,
+    pub installed: bool,
+    /// Une rédaction est en cours (une seule à la fois sur le serveur).
+    pub busy: bool,
 }
 
 /// Une opération d'administration.
@@ -81,6 +112,10 @@ pub enum AdminOp {
     SetRights { group: bool, subject: String, folder: String, rights: Vec<String> },
     /// Nouveau dossier dans l'arborescence partagée.
     Mkdir { parent: String, name: String },
+    /// Droit « Assistant depuis le web » d'un compte.
+    SetAssistant { name: String, assistant: bool },
+    /// Modèle de l'assistant sur le serveur : télécharger (`true`) ou supprimer (`false`).
+    AssistantModel { install: bool },
 }
 
 /// Réponse à une opération : vue à jour, ou code d'erreur (`name`, `password`, `exists`,

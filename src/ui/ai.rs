@@ -39,6 +39,9 @@ pub struct AiState {
     vars_filter: String,
     message: Option<(bool, String)>,
     confirm_delete: bool,
+    /// Assistant du serveur connecté (relu en ouvrant la section) : serveur visé, réponse.
+    server_status: Option<(String, Result<crate::protocol::AssistantStatus, String>)>,
+    status_rx: Option<std::sync::mpsc::Receiver<(String, Result<crate::protocol::AssistantStatus, String>)>>,
 }
 
 /// Délai avant l'enregistrement automatique d'un profil (secondes).
@@ -141,9 +144,7 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
         });
         ui_kit::card(&mut cols[1], |ui| {
             ui.label(Text::Heading.rich(lang.t("ai.model_server")).color(tk::TEXT_PRIMARY));
-            // Le serveur ne fait pas encore tourner de modèle : dit honnêtement.
-            let text = if app.remote_ui.conn.is_some() { lang.t("ai.server_not_yet") } else { lang.t("ai.server_offline") };
-            ui_kit::banner(ui, ui_kit::Tone::Info, &text, None);
+            server_status(app, ui, &lang);
             ui.label(Text::Caption.rich(lang.t("ai.server_note")).color(tk::TEXT_MUTED));
         });
     });
@@ -561,3 +562,42 @@ fn vars_dialog(app: &mut App, ctx: &egui::Context) {
         app.ai.show_vars = false;
     }
 }
+
+/// État de l'assistant du serveur connecté (modèle, droit du compte), relu en tâche de fond
+/// quand le serveur change. Le programme, lui, utilise toujours son modèle local.
+fn server_status(app: &mut App, ui: &mut egui::Ui, lang: &crate::lang::Lang) {
+    let Some(conn) = app.remote_ui.conn.clone() else {
+        ui_kit::banner(ui, ui_kit::Tone::Info, &lang.t("ai.server_offline"), None);
+        return;
+    };
+    let key = format!("{}|{}", conn.base, conn.user);
+    let st = &mut app.ai;
+    if let Some(r) = st.status_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        st.server_status = Some(r);
+        st.status_rx = None;
+    }
+    let known = st.server_status.as_ref().is_some_and(|(k, _)| *k == key);
+    if !known && st.status_rx.is_none() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ui.ctx().clone();
+        let k = key.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send((k, conn.assistant_status().map_err(|e| format!("{e:?}"))));
+            ctx.request_repaint();
+        });
+        st.status_rx = Some(rx);
+    }
+    match st.server_status.as_ref().filter(|(k, _)| *k == key).map(|(_, r)| r) {
+        None => {
+            ui.spinner();
+        }
+        // Serveur plus ancien, sans assistant.
+        Some(Err(_)) => ui_kit::banner(ui, ui_kit::Tone::Info, &lang.t("ai.server_not_yet"), None),
+        Some(Ok(s)) => {
+            let (tone, model) = if s.installed { (ui_kit::Tone::Success, lang.t("ai.server_installed")) } else { (ui_kit::Tone::Info, lang.t("ai.server_missing")) };
+            ui_kit::banner(ui, tone, &model, None);
+            ui.label(Text::Body.rich(lang.t(if s.allowed { "ai.server_allowed" } else { "ai.server_denied" })).color(tk::TEXT_SECONDARY));
+        }
+    }
+}
+

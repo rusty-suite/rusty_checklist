@@ -7,7 +7,14 @@
 //!   (comment elle veut ses listes, réglage modifiable), la liste ouverte si on y ajoute ;
 //! - **vérification** (`check`) : la réponse est relue par le lecteur de checklists ; blocs
 //!   de code et texte autour retirés, états remis « à faire » (une liste neuve n'est jamais
-//!   déjà remplie), refus si elle ne contient aucune case ni aucun champ.
+//!   déjà remplie), refus si elle ne contient aucune case ni aucun champ. Pour une
+//!   modification, les cases et champs inchangés gardent leur état et leur valeur.
+//!
+//! Conversation : la personne affine sa demande en plusieurs messages ; les demandes
+//! précédentes sont rappelées au modèle, et la liste donnée est toujours la dernière version
+//! (la liste ouverte, ou la proposition en attente que l'on affine). Le modèle réécrit la
+//! liste entière : c'est la forme la plus sûre pour un petit modèle, et la différence est
+//! calculée ensuite (`line_diff`) pour être montrée avant tout accord.
 
 use crate::model::{ChoiceStatus, ItemKind, LineKind, TaskStatus};
 
@@ -51,12 +58,13 @@ Réponse :
 pub enum Task {
     /// Une checklist complète, nouvelle.
     NewList,
-    /// Des lignes à ajouter à la liste ouverte (section, cases).
-    Extend,
+    /// La liste ouverte modifiée (ajouts, retraits, reformulations) : réécrite entière.
+    Edit,
 }
 
-/// Messages (système, utilisateur) pour le modèle.
-pub fn prompt(task: Task, request: &str, profile: &str, current: Option<&str>) -> (String, String) {
+/// Messages (système, utilisateur) pour le modèle. `earlier` : demandes précédentes de la
+/// conversation (les plus anciennes d'abord), rappelées pour le contexte.
+pub fn prompt(task: Task, request: &str, profile: &str, current: Option<&str>, earlier: &[String]) -> (String, String) {
     let mut system = String::from(
         "Tu rédiges des checklists claires et concrètes au format ci-dessous. Réponds UNIQUEMENT par le Markdown de la checklist, sans explication ni bloc de code. Écris dans la langue de la demande.\n\n",
     );
@@ -75,16 +83,39 @@ pub fn prompt(task: Task, request: &str, profile: &str, current: Option<&str>) -
             system.push_str(&legend);
         }
     }
-    let user = match (task, current) {
-        (Task::Extend, Some(doc)) => format!(
-            "Liste actuelle :\n{}\n\nÉcris seulement les lignes à AJOUTER (pas la liste entière) pour : {}",
-            doc.chars().take(CURRENT_MAX).collect::<String>(),
+    let mut user = String::new();
+    let earlier: Vec<&String> = earlier.iter().rev().take(EARLIER_MAX).collect::<Vec<_>>().into_iter().rev().collect();
+    if !earlier.is_empty() {
+        user.push_str("Demandes précédentes (déjà prises en compte) :\n");
+        for e in earlier {
+            user.push_str("- ");
+            user.push_str(&e.trim().chars().take(300).collect::<String>());
+            user.push('\n');
+        }
+        user.push('\n');
+    }
+    match (task, current) {
+        (Task::Edit, Some(doc)) => user.push_str(&format!(
+            "Liste actuelle :\n{}\n\nRéécris la liste ENTIÈRE avec cette modification : {}\nGarde mot pour mot tout ce qui n'est pas concerné.\nRéponse :",
+            doc.chars().take(CURRENT_MAX).collect::<String>().trim_end(),
             request.trim()
-        ),
-        _ => format!("Demande : {}\nRéponse :", request.trim()),
-    };
+        )),
+        _ => user.push_str(&format!("Demande : {}\nRéponse :", request.trim())),
+    }
     (system, user)
 }
+
+/// Longueur de réponse permise (jetons) : une liste neuve tient en 900 ; une liste réécrite
+/// peut être plus longue que l'actuelle (≈ 3 caractères par jeton, plus une marge).
+pub fn max_tokens(task: Task, current: Option<&str>) -> usize {
+    match (task, current) {
+        (Task::Edit, Some(doc)) => (doc.chars().take(CURRENT_MAX).count() / 3 + 400).clamp(900, 3000),
+        _ => 900,
+    }
+}
+
+/// Demandes précédentes rappelées au modèle (les dernières).
+const EARLIER_MAX: usize = 6;
 
 /// Longueur maximale du profil d'écriture (caractères).
 pub const PROFILE_MAX: usize = 2000;
@@ -93,6 +124,33 @@ const CURRENT_MAX: usize = 6000;
 
 /// Réponse du modèle vérifiée : Markdown propre à insérer, ou la raison du refus.
 pub fn check(answer: &str) -> Result<String, &'static str> {
+    check_against(answer, None)
+}
+
+/// Comme `check`, pour une modification de `current` : les cases et champs que le modèle a
+/// gardés (même libellé, même sorte) reprennent leur état et leur valeur de la liste
+/// actuelle ; seuls les nouveaux sont « à faire » et vides.
+pub fn check_edit(answer: &str, current: &str) -> Result<String, &'static str> {
+    check_against(answer, Some(&crate::markdown::parse(current)))
+}
+
+/// Clé de rapprochement d'une case entre deux versions : sorte et libellé.
+fn item_key(it: &crate::model::Item) -> (std::mem::Discriminant<ItemKind>, String) {
+    (std::mem::discriminant(&it.kind), it.label.trim().to_lowercase())
+}
+
+fn check_against(answer: &str, current: Option<&crate::model::Document>) -> Result<String, &'static str> {
+    let known: std::collections::HashMap<_, _> = current
+        .map(|doc| {
+            doc.lines
+                .iter()
+                .filter_map(|l| match &l.kind {
+                    LineKind::Item(it) => Some((item_key(it), (it.kind, it.note.clone()))),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     // Le modèle entoure parfois sa réponse d'un bloc ``` ou d'une phrase : on garde les
     // lignes du format seulement.
     let text: String = answer
@@ -108,6 +166,11 @@ pub fn check(answer: &str) -> Result<String, &'static str> {
         items += 1;
         // Liste neuve : rien n'est déjà fait ni répondu, aucune valeur inventée.
         doc.edit_item(i, |it| {
+            if let Some((kind, note)) = known.get(&item_key(it)) {
+                it.kind = *kind;
+                it.note = note.clone();
+                return;
+            }
             it.kind = match it.kind {
                 ItemKind::Task(_) => ItemKind::Task(TaskStatus::Todo),
                 ItemKind::Choice(_) => ItemKind::Choice(ChoiceStatus::Todo),
@@ -160,6 +223,10 @@ mod tests {
         assert!(out.contains("<!-- date -->"));
         assert!(!out.contains("Bonne visite") && !out.contains("```"), "texte autour retiré : {out}");
         assert_eq!(check("Je ne sais pas."), Err("empty"));
+        // Modification : ce qui était fait ou rempli le reste, le nouveau est à faire.
+        let current = "# V\n- [x] Couper le courant\n- Client {Dupont}\n";
+        let out = check_edit("# V\n- [x] Couper le courant\n- [x] Fermer l'eau\n- Client {Martin}\n", current).unwrap();
+        assert!(out.contains("- [Validé] Couper le courant") && out.contains("- [ ] Fermer l'eau") && out.contains("- Client {Dupont}"), "{out}");
         let out = check("# A\n- Photos {} <!-- images --> : à joindre\n- Fin {} <!-- date --> : la date").unwrap();
         assert!(out.contains("- Photos {} <!-- images -->\n") && out.contains("- Fin {} <!-- date -->"), "explication retirée : {out}");
         assert_eq!(check("# Titre seul\n"), Err("empty"));
@@ -167,16 +234,18 @@ mod tests {
 
     #[test]
     fn prompt_carries_format_profile_and_current_list() {
-        let (sys, user) = prompt(Task::Extend, "ajouter une section sécurité", "Phrases courtes, verbes à l'infinitif. Préférer @choice.", Some("# Visite\n- [ ] Accueil\n"));
+        let (sys, user) = prompt(Task::Edit, "ajouter une section sécurité", "Phrases courtes, verbes à l'infinitif. Préférer @choice.", Some("# Visite\n- [ ] Accueil\n"), &["une visite de chantier".into()]);
         assert!(sys.contains("@choice = - ( ) text"), "légende des variables du profil");
         assert!(sys.contains("<!-- images -->") && sys.contains("- ( )"), "format complet");
         assert!(sys.contains("Phrases courtes"), "profil transmis");
-        assert!(user.contains("# Visite") && user.contains("section sécurité") && user.contains("AJOUTER"));
-        let (sys2, user2) = prompt(Task::NewList, "visite", "", None);
+        assert!(user.contains("# Visite") && user.contains("section sécurité") && user.contains("ENTIÈRE"));
+        assert!(user.starts_with("Demandes précédentes") && user.contains("- une visite de chantier"), "conversation rappelée");
+        assert!(max_tokens(Task::Edit, Some(&"x".repeat(9000))) > max_tokens(Task::NewList, None));
+        let (sys2, user2) = prompt(Task::NewList, "visite", "", None, &[]);
         assert!(!sys2.contains("Préférences"));
         assert!(user2.starts_with("Demande : visite"));
         let long = "x".repeat(PROFILE_MAX * 2);
-        assert!(prompt(Task::NewList, "a", &long, None).0.len() < sys.len() + PROFILE_MAX + 100, "profil borné");
+        assert!(prompt(Task::NewList, "a", &long, None, &[]).0.len() < sys.len() + PROFILE_MAX + 100, "profil borné");
     }
 
     /// Essai réel : télécharge le modèle (1,1 Go, hachages vérifiés) puis rédige une liste.
@@ -189,12 +258,20 @@ mod tests {
             crate::llm_model::download(&data, &|_, _| {}, &|| false).expect("téléchargement");
         }
         let mut llm = crate::llm::Llm::load(&crate::llm_model::dir(&data)).expect("chargement");
-        let (system, user) = prompt(Task::NewList, "Checklist de départ en vacances : maison, voiture, bagages", "Phrases courtes. Un @field.date en haut.", None);
+        let (system, user) = prompt(Task::NewList, "Checklist de départ en vacances : maison, voiture, bagages", "Phrases courtes. Un @field.date en haut.", None, &[]);
         let start = std::time::Instant::now();
-        let answer = llm.generate(&system, &user, &mut |_| true).expect("génération");
+        let answer = llm.generate(&system, &user, max_tokens(Task::NewList, None), &mut |_| true).expect("génération");
         eprintln!("--- {:?} ---\n{answer}", start.elapsed());
         let list = check(&answer).expect("liste valable");
         eprintln!("--- après contrôle ---\n{list}");
         assert!(list.lines().any(|l| l.starts_with("- ")), "{list}");
+        // Modification de la liste obtenue : réécrite entière, la différence est petite.
+        let (system, user) = prompt(Task::Edit, "Ajoute une section Animaux avec deux tâches", "", Some(&list), &["Checklist de départ en vacances".into()]);
+        let start = std::time::Instant::now();
+        let answer = llm.generate(&system, &user, max_tokens(Task::Edit, Some(&list)), &mut |_| true).expect("génération");
+        let edited = check_edit(&answer, &list).expect("liste modifiée valable");
+        eprintln!("--- modification {:?} ---\n{edited}", start.elapsed());
+        let (added, _) = crate::line_diff::counts(&crate::line_diff::diff(&list, &edited));
+        assert!(added > 0, "{edited}");
     }
 }

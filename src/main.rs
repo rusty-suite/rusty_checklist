@@ -10,16 +10,13 @@
 // =============================================================================
 
 mod app;
-mod assistant;
 mod profiles;
-mod tag_vars;
-mod llm;
-mod llm_model;
 mod discovery;
 mod document;
 mod editor;
 mod explorer;
 mod history;
+pub use checklist_core::{assistant, line_diff, llm, llm_model, tag_vars};
 pub use checklist_core::highlight;
 pub use checklist_core::export;
 pub use checklist_core::images;

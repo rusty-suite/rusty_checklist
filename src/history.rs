@@ -37,6 +37,12 @@ impl History {
         }
     }
 
+    /// La prochaine modification observée sera une étape à part, même juste après une autre
+    /// (remplacement complet du texte, par exemple par l'assistant).
+    pub fn checkpoint(&mut self) {
+        self.last_step = f64::NEG_INFINITY;
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -85,5 +91,16 @@ mod tests {
         h.observe("x", 10.0);
         assert!(!h.can_redo());
         assert_eq!(h.undo().as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn checkpoint_keeps_a_replacement_as_its_own_step() {
+        let mut h = History::default();
+        h.observe("a", 0.0);
+        h.observe("ab", 1.0);
+        h.checkpoint();
+        h.observe("liste réécrite", 1.1); // juste après une frappe, mais étape à part
+        assert_eq!(h.undo().as_deref(), Some("ab"));
+        assert_eq!(h.undo().as_deref(), Some("a"));
     }
 }

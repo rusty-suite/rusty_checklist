@@ -16,6 +16,18 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.29.0] - 2026-12-25
+
+### Ajouté
+- Assistant en conversation dans la checklist (colonne à droite, tous les modes) : nouvelle liste ou modification de la liste ouverte, demande affinée message après message.
+- Propositions montrées en différence (lignes ajoutées, retirées), appliquées seulement sur « Appliquer » ; « Revenir en arrière » ou Annuler (Ctrl+Z) défait une proposition appliquée.
+- Section « IA » : état de l'assistant du serveur connecté (modèle installé, droit du compte).
+- Administration : droit « Assistant depuis le web » par compte, modèle de l'assistant du serveur (télécharger, supprimer).
+
+### Modifié
+- Une modification garde l'état des cases et la valeur des champs inchangés.
+- L'assistant (consignes, vérification, modèle) est dans la bibliothèque commune, partagé avec le serveur.
+
 ## [0.28.0] - 2026-12-24
 
 ### Ajouté
