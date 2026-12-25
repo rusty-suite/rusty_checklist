@@ -826,12 +826,16 @@ dependencies = [
 name = "checklist_core"
 version = "0.28.0"
 dependencies = [
+ "candle-core",
+ "candle-transformers",
  "percent-encoding",
  "rustls",
  "rusty_core 0.24.0",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
+ "tokenizers",
  "ureq",
 ]
 
@@ -3836,8 +3840,6 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rusty_checklist"
 version = "0.28.0"
 dependencies = [
- "candle-core",
- "candle-transformers",
  "checklist_core",
  "chrono",
  "eframe",
@@ -3852,9 +3854,6 @@ dependencies = [
  "rusty_server",
  "rusty_ui",
  "serde",
- "sha1",
- "sha2",
- "tokenizers",
  "toml 0.8.23",
  "ttf-parser",
  "ureq",

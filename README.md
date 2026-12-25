@@ -41,17 +41,28 @@ Les blocs de code et le code en ligne ne sont jamais interprétés.
 
 ## Assistant de rédaction (modèle local)
 
-Bouton « Assistant » (étincelle) : décrire une checklist en langage courant (« visite
-technique d'un local électrique, avec photos du tableau ») ; un petit modèle de langage qui
-tourne **seulement sur ce poste** (Qwen2.5 1,5B Instruct, licence Apache 2.0) la rédige au
-format des checklists (`docs/ELEMENTS.md`). Rien n'est envoyé sur Internet.
+Bouton « Assistant » (étincelle) : une **conversation** s'ouvre à droite de la checklist. On
+demande une nouvelle liste (« visite technique d'un local électrique, avec photos du
+tableau ») ou une modification de la liste ouverte (« ajoute une section sécurité »,
+« retire les photos »). Un petit modèle de langage qui tourne **seulement sur ce poste**
+(Qwen2.5 1,5B Instruct, licence Apache 2.0) rédige au format des checklists
+(`docs/ELEMENTS.md`). Rien n'est envoyé sur Internet.
 
+- **Il propose, vous décidez** : chaque proposition est montrée en différence (lignes
+  ajoutées en vert, retirées barrées) avec « Appliquer » / « Refuser ». Rien n'est jamais
+  appliqué tout seul.
+- **Retour en arrière** : une proposition appliquée se défait par « Revenir en arrière » ou
+  par Annuler (Ctrl+Z) : l'application est une seule étape de l'historique.
+- **Affiner** : tant qu'une proposition attend, le message suivant la reprend (« plus
+  court », « mets la date en haut »). Les cases déjà cochées et les champs déjà remplis
+  gardent leur valeur.
 - Modèle téléchargé une fois, avec accord (≈ 1,1 Go), vérifié par son empreinte avant usage ;
-  supprimable dans les réglages.
-- **Profil d'écriture** (réglages) : expliquer comment on veut ses listes (ton, niveau de
-  détail, sections habituelles) ; l'assistant le suit.
-- La proposition est relue par le lecteur de checklists (cases remises à faire, champs vides)
-  et n'est appliquée qu'après accord : nouvelle liste (brouillon) ou lignes ajoutées.
+  supprimable dans la section « IA ».
+- **Profils d'écriture** (section « IA ») : expliquer comment on veut ses listes (ton, niveau
+  de détail, sections habituelles), sur ce poste ou dans son compte serveur ; l'assistant
+  suit le profil choisi.
+- Le programme utilise toujours son modèle local : le serveur n'est pas chargé. Sur la page
+  web, le serveur peut rédiger pour les comptes qui ont le droit « Assistant depuis le web ».
 
 ## Mode serveur
 
