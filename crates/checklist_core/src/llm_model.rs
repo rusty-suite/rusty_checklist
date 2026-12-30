@@ -28,10 +28,41 @@ pub struct File {
     pub check: Check,
 }
 
-/// Dossier du modèle (dans le dossier de données du programme).
+/// Un modèle : son dossier (dans le dossier de données) et ses fichiers.
+#[derive(Clone, Copy, Debug)]
+pub struct Model {
+    pub dir: &'static str,
+    pub files: &'static [File],
+}
+
+/// Modèle de rédaction (assistant) : Qwen2.5 1,5B Instruct, licence Apache 2.0.
+pub const WRITER: Model = Model { dir: DIR, files: &FILES };
+
+/// Modèle de description d'images : BLIP « image captioning large » (Salesforce, licence
+/// BSD-3-Clause), quantifié pour candle. Décrit une image en anglais (traduite ensuite par
+/// le modèle de rédaction s'il est installé, voir `vision`).
+pub const VISION: Model = Model {
+    dir: "blip-image-captioning-large-q4k",
+    files: &[
+        File {
+            name: "model.gguf",
+            url: "https://huggingface.co/lmz/candle-blip/resolve/main/blip-image-captioning-large-q4k.gguf",
+            size: 270_847_360,
+            check: Check::Sha256("c7f7a3e19a562c0cfef02d023562705050fa555a79296f5d44d5047167571533"),
+        },
+        File {
+            name: "tokenizer.json",
+            url: "https://huggingface.co/Salesforce/blip-image-captioning-large/resolve/main/tokenizer.json",
+            size: 711_396,
+            check: Check::GitBlob("688882a79f44442ddc1f60d70334a7ff5df0fb47"),
+        },
+    ],
+};
+
+/// Dossier du modèle de rédaction (dans le dossier de données du programme).
 pub const DIR: &str = "qwen2.5-1.5b-instruct-q4km";
 
-/// Fichiers à télécharger.
+/// Fichiers du modèle de rédaction.
 pub const FILES: [File; 2] = [
     File {
         name: "model.gguf",
@@ -47,18 +78,51 @@ pub const FILES: [File; 2] = [
     },
 ];
 
+impl Model {
+    pub fn dir(&self, data_dir: &Path) -> PathBuf {
+        data_dir.join("models").join(self.dir)
+    }
+
+    /// Taille totale à télécharger (octets).
+    pub fn total_size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+
+    /// Modèle présent (fichiers à la bonne taille ; leur empreinte a été vérifiée au
+    /// téléchargement).
+    pub fn installed(&self, data_dir: &Path) -> bool {
+        self.files.iter().all(|f| std::fs::metadata(self.dir(data_dir).join(f.name)).is_ok_and(|m| m.len() == f.size))
+    }
+
+    /// Supprime le modèle (libérer la place).
+    pub fn remove(&self, data_dir: &Path) -> std::io::Result<()> {
+        let d = self.dir(data_dir);
+        if d.exists() {
+            std::fs::remove_dir_all(d)?;
+        }
+        Ok(())
+    }
+}
+
+// Modèle de rédaction : raccourcis (appelants d'origine).
 pub fn dir(data_dir: &Path) -> PathBuf {
-    data_dir.join("models").join(DIR)
+    WRITER.dir(data_dir)
 }
 
-/// Taille totale à télécharger (octets).
 pub fn total_size() -> u64 {
-    FILES.iter().map(|f| f.size).sum()
+    WRITER.total_size()
 }
 
-/// Modèle présent (fichiers à la bonne taille ; leur empreinte a été vérifiée au téléchargement).
 pub fn installed(data_dir: &Path) -> bool {
-    FILES.iter().all(|f| std::fs::metadata(dir(data_dir).join(f.name)).is_ok_and(|m| m.len() == f.size))
+    WRITER.installed(data_dir)
+}
+
+pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &dyn Fn() -> bool) -> Result<(), String> {
+    download_model(&WRITER, data_dir, progress, cancel)
+}
+
+pub fn remove(data_dir: &Path) -> std::io::Result<()> {
+    WRITER.remove(data_dir)
 }
 
 /// Calcule l'empreinte au fil de l'écriture.
@@ -96,14 +160,14 @@ impl Hasher {
     }
 }
 
-/// Télécharge les fichiers manquants. `progress(fait, total)` est appelé au fil de l'eau ;
-/// `cancel()` vrai arrête proprement (fichier `.part` supprimé).
-pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &dyn Fn() -> bool) -> Result<(), String> {
-    let target = dir(data_dir);
+/// Télécharge les fichiers manquants de `model`. `progress(fait, total)` est appelé au fil
+/// de l'eau ; `cancel()` vrai arrête proprement (fichier `.part` supprimé).
+pub fn download_model(model: &Model, data_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &dyn Fn() -> bool) -> Result<(), String> {
+    let target = model.dir(data_dir);
     std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-    let total = total_size();
+    let total = model.total_size();
     let mut done = 0u64;
-    for f in FILES {
+    for f in model.files.iter().copied() {
         let dest = target.join(f.name);
         if std::fs::metadata(&dest).is_ok_and(|m| m.len() == f.size) {
             done += f.size;
@@ -144,15 +208,6 @@ pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64), cancel: &dyn Fn() 
     Ok(())
 }
 
-/// Supprime le modèle (réglages : libérer la place).
-pub fn remove(data_dir: &Path) -> std::io::Result<()> {
-    let d = dir(data_dir);
-    if d.exists() {
-        std::fs::remove_dir_all(d)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +227,7 @@ mod tests {
         assert!(!bad.matches(Check::Sha256("5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")));
         assert!(!installed(&std::env::temp_dir().join("rcl_pas_de_modele")));
         assert_eq!(total_size(), 1_117_320_736 + 7_031_645);
+        assert_eq!(VISION.total_size(), 270_847_360 + 711_396);
+        assert_ne!(WRITER.dir, VISION.dir);
     }
 }

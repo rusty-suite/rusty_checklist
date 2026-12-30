@@ -46,6 +46,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                     ui.add_space(indent);
                     let note_width = (ui.available_width() * 0.38).clamp(160.0, 360.0);
                     match it.kind {
+                        ItemKind::Field if matches!(it.input, crate::model::FieldInput::Images { .. }) => {
+                            // Images à joindre : vignettes et noms, pas leur texte Markdown.
+                            ui.label(inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY));
+                            if let Some(v) = super::field_input::images_box(ui, &lang, it, true) {
+                                open.doc.edit_item(i, |x| x.note = v);
+                                edited = true;
+                            }
+                        }
                         ItemKind::Field => {
                             ui.label(inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY));
                             // Date, mot de passe : boutons à droite ; mot de passe masqué hors saisie.

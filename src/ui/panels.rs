@@ -93,6 +93,14 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
         ui.label(Text::Label.rich(lang.t(if it.kind == ItemKind::Field { "panel.value" } else { "panel.note" })).color(tk::TEXT_SECONDARY));
         let mut note = it.note.clone();
         let input = super::field_input::input_of(&it);
+        // Images à joindre : vignettes, noms (ou descriptions), décrire, retirer, ajouter.
+        if matches!(input, crate::model::FieldInput::Images { .. }) {
+            if let Some(v) = super::field_input::images_box(ui, &lang, &it, true) {
+                doc.edit_item(line, |x| x.note = v);
+                changed = true;
+            }
+            return;
+        }
         let r = if input == crate::model::FieldInput::Text {
             ui.add(egui::TextEdit::multiline(&mut note).id(egui::Id::new("rcl_panel_note")).desired_rows(3).desired_width(f32::INFINITY).char_limit(2000).hint_text(lang.t("list.note_hint")))
         } else {

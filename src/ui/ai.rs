@@ -24,6 +24,8 @@ pub enum AiView {
 pub struct AiState {
     pub view: AiView,
     pub download: super::model_download::Download,
+    /// Téléchargement du modèle de description d'images.
+    pub vision: super::model_download::Download,
     /// Profil ouvert dans l'éditeur, son texte et son nom en cours de saisie.
     pub open: Option<ProfileRef>,
     text: String,
@@ -148,6 +150,8 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
             ui.label(Text::Caption.rich(lang.t("ai.server_note")).color(tk::TEXT_MUTED));
         });
     });
+    ui.add_space(tk::SPACE_3);
+    vision_card(app, ui, &lang);
     ui.add_space(tk::SPACE_3);
     ui_kit::card(ui, |ui| {
         ui.label(Text::Heading.rich(lang.t("ai.profiles")).color(tk::TEXT_PRIMARY));
@@ -599,5 +603,42 @@ fn server_status(app: &mut App, ui: &mut egui::Ui, lang: &crate::lang::Lang) {
             ui.label(Text::Body.rich(lang.t(if s.allowed { "ai.server_allowed" } else { "ai.server_denied" })).color(tk::TEXT_SECONDARY));
         }
     }
+}
+
+/// Modèle de description d'images (champs « images à joindre ») : état, téléchargement,
+/// suppression.
+fn vision_card(app: &mut App, ui: &mut egui::Ui, lang: &crate::lang::Lang) {
+    let model = &crate::llm_model::VISION;
+    let installed = model.installed(&app.work_dir);
+    let mb = format!("{:.0}", model.total_size() as f64 / 1_048_576.0);
+    ui_kit::card(ui, |ui| {
+        ui.label(Text::Heading.rich(lang.t("images.vision_title")).color(tk::TEXT_PRIMARY));
+        if installed {
+            ui_kit::banner(ui, ui_kit::Tone::Success, &lang.tf("ai.model_installed", &[("mb", &mb)]), None);
+        } else {
+            ui_kit::banner(ui, ui_kit::Tone::Info, &lang.t("ai.vision_missing"), None);
+        }
+        ui.label(Text::Caption.rich(lang.t("images.vision_note")).color(tk::TEXT_MUTED));
+        if let Some(e) = &app.ai.vision.error {
+            ui.label(Text::Caption.rich(e).color(tk::DANGER));
+        }
+        if app.ai.vision.running() {
+            app.ai.vision.show(ui, lang);
+        } else if !installed {
+            if ui_kit::button(ui, &lang.tf("ai.download", &[("mb", &mb)]), ButtonKind::Primary).clicked() {
+                let dir = app.work_dir.clone();
+                app.ai.vision.start_model(ui.ctx(), &dir, model);
+            }
+        } else if ui_kit::button(ui, &lang.t("assistant.model_remove"), ButtonKind::Destructive).clicked() {
+            match model.remove(&app.work_dir) {
+                Ok(()) => {
+                    app.toasts.push(ui_kit::Tone::Success, lang.t("assistant.model_removed"), String::new());
+                }
+                Err(e) => {
+                    app.toasts.push(ui_kit::Tone::Error, lang.t("assistant.model_remove"), e.to_string());
+                }
+            }
+        }
+    });
 }
 

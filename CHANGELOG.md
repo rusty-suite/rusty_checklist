@@ -16,6 +16,16 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.30.0] - 2026-12-30
+
+### Ajouté
+- Champ « images à joindre » à l'écran et dans le panneau Remplir : vignette et nom de chaque image (ou sa description), « Décrire avec l'IA », « Retirer », « Ajouter ».
+- Description des images par une IA locale (BLIP, ≈ 259 Mo, téléchargé une fois avec accord, vérifié) ; traduite dans la langue de l'interface si le modèle de rédaction est installé. Automatique si le champ le demande (`describe`). Sans le modèle, son installation est proposée. Carte « Description des images » dans la section IA.
+
+### Corrigé
+- Ajouter une image dans un champ « images à joindre » ne faisait rien en vue Écran (bouton inactif, vignettes vides) : l'origine des images est maintenant connue de toutes les vues.
+- Une image refusée (format, taille, droits) est signalée par une notification au lieu d'être ignorée en silence.
+
 ## [0.29.0] - 2026-12-25
 
 ### Ajouté

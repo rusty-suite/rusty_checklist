@@ -109,7 +109,7 @@ impl Assistant {
 }
 
 /// Modèle chargé une fois et gardé ouvert (le recharger prend plusieurs secondes).
-fn engine() -> &'static Mutex<Option<crate::llm::Llm>> {
+pub(crate) fn engine() -> &'static Mutex<Option<crate::llm::Llm>> {
     static E: OnceLock<Mutex<Option<crate::llm::Llm>>> = OnceLock::new();
     E.get_or_init(|| Mutex::new(None))
 }

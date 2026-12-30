@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod ai;
 pub mod model_download;
+pub mod image_describe;
 pub mod assistant;
 pub mod bell;
 pub mod checklist;
