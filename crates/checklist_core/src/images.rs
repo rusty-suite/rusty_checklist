@@ -240,3 +240,4 @@ mod tests {
         assert_eq!(u, vec!["old.jpg".to_string()]);
     }
 }
+

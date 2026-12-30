@@ -909,6 +909,88 @@ impl App {
         }
     }
 
+    /// Description des images par l'IA : état du modèle donné aux vues, installation
+    /// demandée, descriptions terminées écrites dans les champs, erreurs montrées.
+    fn poll_image_descriptions(&mut self, ctx: &egui::Context) {
+        use crate::ui::image_describe as d;
+        let lang = self.lang.clone();
+        if self.ai.vision.poll() {
+            match self.ai.vision.error.clone() {
+                Some(e) => {
+                    self.toasts.push(Tone::Error, lang.t("images.vision_title"), e);
+                }
+                None => {
+                    self.toasts.push(Tone::Success, lang.t("images.vision_installed"), String::new());
+                    d::offer_install(ctx, false);
+                }
+            }
+        }
+        let status = d::Status { installed: crate::llm_model::VISION.installed(&self.work_dir), downloading: self.ai.vision.progress.filter(|_| self.ai.vision.running()) };
+        d::set_env(ctx, status, &self.work_dir, d::language_of(&self.settings.common.language));
+        if d::take_install_request(ctx) && !self.ai.vision.running() {
+            let dir = self.work_dir.clone();
+            self.ai.vision.start_model(ctx, &dir, &crate::llm_model::VISION);
+        }
+        let now = ctx.input(|i| i.time);
+        for done in d::finished() {
+            match done.text {
+                Ok(text) => {
+                    let Some(doc) = self.docs.iter_mut().find(|x| x.id == done.doc) else { continue };
+                    // L'image peut avoir changé de ligne : on la cherche dans tous les champs.
+                    let lines: Vec<usize> = doc.doc.item_indices().collect();
+                    let mut changed = false;
+                    for l in lines {
+                        doc.doc.edit_item(l, |it| {
+                            if !matches!(it.input, crate::model::FieldInput::Images { .. }) {
+                                return;
+                            }
+                            let mut refs = crate::images::of_field(&it.note);
+                            if let Some(r) = refs.iter_mut().find(|r| r.src == done.src) {
+                                r.alt = text.clone();
+                                it.note = crate::images::line("", &refs, false);
+                                changed = true;
+                            }
+                        });
+                    }
+                    if changed {
+                        doc.touch(now);
+                    }
+                }
+                Err(e) => {
+                    self.toasts.push(Tone::Error, lang.t("images.describe_failed"), e);
+                }
+            }
+        }
+        for e in d::take_errors(ctx) {
+            self.toasts.push(Tone::Error, lang.t("images.add_failed"), e);
+        }
+        // Description demandée sans modèle : proposer de l'installer (taille annoncée).
+        if d::install_offered(ctx) && !status.installed {
+            let mb = format!("{:.0}", crate::llm_model::VISION.total_size() as f64 / 1_048_576.0);
+            let mut open = true;
+            egui::Window::new(lang.t("images.vision_title")).collapsible(false).resizable(false).open(&mut open).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(rusty_ui::Text::Body.rich(lang.tf("images.vision_missing", &[("mb", &mb)])));
+                ui.label(rusty_ui::Text::Caption.rich(lang.t("images.vision_note")).color(rusty_ui::tokens::TEXT_MUTED));
+                if self.ai.vision.running() {
+                    self.ai.vision.show(ui, &lang);
+                } else {
+                    ui.horizontal(|ui| {
+                        if rusty_ui::button(ui, &lang.tf("images.vision_install", &[("mb", &mb)]), rusty_ui::ButtonKind::Primary).clicked() {
+                            d::ask_install(ctx);
+                        }
+                        if rusty_ui::button(ui, &lang.t("images.later"), rusty_ui::ButtonKind::Quiet).clicked() {
+                            d::offer_install(ctx, false);
+                        }
+                    });
+                }
+            });
+            if !open {
+                d::offer_install(ctx, false);
+            }
+        }
+    }
+
     /// Origine des images de l'onglet `i` : dossier du fichier, ou serveur (avec cache).
     pub fn image_base(&self, i: usize) -> Option<crate::image_store::Base> {
         let d = self.docs.get(i)?;
@@ -1748,6 +1830,7 @@ impl eframe::App for App {
         crate::ui::servers::poll(self, ctx);
         self.poll_remote_docs(ctx, now);
         self.poll_jobs(ctx);
+        self.poll_image_descriptions(ctx);
         self.shortcuts(ctx);
         self.autosave(now);
 

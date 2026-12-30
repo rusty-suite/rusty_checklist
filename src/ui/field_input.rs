@@ -104,16 +104,10 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
     match input_of(it) {
         FieldInput::Text => {}
         FieldInput::Images { .. } => {
-            // Liste de ce poste seulement pour l'instant (dossier `.images` à côté du fichier).
+            // Dossier `.images` à côté de la liste, ou serveur de la liste.
             let base = crate::image_store::current_base(ui.ctx());
             if mini_button(ui, ph::IMAGE, &lang.t("images.field_add"), size, base.is_some(), None).clicked() {
-                let files = rfd::FileDialog::new().add_filter(lang.t("images.filter"), &crate::app::IMAGE_EXTENSIONS).pick_files().unwrap_or_default();
-                if let (Some(dir), false) = (base, files.is_empty()) {
-                    match crate::image_store::import(&dir, &files) {
-                        Ok(new) => out.value = Some(with_images(&it.note, &new)),
-                        Err(e) => log::warn!("Images non ajoutées : {e}"),
-                    }
-                }
+                out.value = add_images(ui.ctx(), lang, it);
             }
         }
         FieldInput::Date => {
@@ -148,9 +142,124 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
     out
 }
 
+/// Choisit des images, les copie avec la liste et renvoie la nouvelle valeur du champ ;
+/// décrites tout de suite par l'IA si le champ le demande (`describe`). Une erreur est
+/// montrée en notification (jamais en silence).
+fn add_images(ctx: &egui::Context, lang: &Lang, it: &Item) -> Option<String> {
+    let base = crate::image_store::current_base(ctx)?;
+    let files = rfd::FileDialog::new().add_filter(lang.t("images.filter"), &crate::app::IMAGE_EXTENSIONS).pick_files().unwrap_or_default();
+    if files.is_empty() {
+        return None;
+    }
+    match crate::image_store::import(&base, &files) {
+        Ok(new) => {
+            if matches!(it.input, FieldInput::Images { describe: true, .. }) {
+                for n in &new {
+                    describe_or_offer(ctx, &n.src);
+                }
+            }
+            Some(with_images(&it.note, &new))
+        }
+        Err(e) => {
+            super::image_describe::report_error(ctx, e);
+            None
+        }
+    }
+}
+
+/// Décrit l'image par l'IA, ou propose d'installer le modèle de description s'il manque.
+fn describe_or_offer(ctx: &egui::Context, src: &str) {
+    if super::image_describe::status(ctx).installed {
+        super::image_describe::request(ctx, current_doc(ctx), src);
+    } else {
+        super::image_describe::offer_install(ctx, true);
+    }
+}
+
+fn current_doc(ctx: &egui::Context) -> u64 {
+    ctx.data(|d| d.get_temp(egui::Id::new("rcl_pw_doc"))).unwrap_or(0)
+}
+
+/// Nom montré d'une image : sa légende (nom du fichier d'origine, ou description par
+/// l'IA), sinon le nom du fichier.
+pub fn image_label(i: &crate::images::ImageRef) -> String {
+    if i.alt.trim().is_empty() { i.src.rsplit('/').next().unwrap_or(&i.src).to_string() } else { i.alt.trim().to_string() }
+}
+
+/// Champ « images à joindre » à l'écran et dans le panneau Remplir : pour chaque image, sa
+/// vignette, son nom (ou sa description), « Décrire avec l'IA » et « Retirer » ; puis
+/// « Ajouter ». Renvoie la nouvelle valeur du champ si elle change.
+pub fn images_box(ui: &mut egui::Ui, lang: &Lang, it: &Item, editable: bool) -> Option<String> {
+    let ctx = ui.ctx().clone();
+    let doc = current_doc(&ctx);
+    let refs = crate::images::of_field(&it.note);
+    let mut out = None;
+    ui.vertical(|ui| {
+        if refs.is_empty() {
+            ui.label(rusty_ui::Text::Caption.rich(lang.t("images.none")).color(tk::TEXT_MUTED));
+        }
+        for r in &refs {
+            ui.horizontal(|ui| {
+                thumbnail(ui, &r.src, 48.0);
+                let busy = super::image_describe::pending(doc, &r.src);
+                if editable {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if mini_button(ui, ph::X, &lang.t("images.remove"), tk::ICON_BUTTON, true, None).clicked() {
+                            out = Some(without_image(&it.note, &r.src));
+                        }
+                        if mini_button(ui, ph::SPARKLE, &lang.t("images.describe"), tk::ICON_BUTTON, !busy, None).clicked() {
+                            describe_or_offer(&ctx, &r.src);
+                        }
+                        label(ui, lang, r, busy);
+                    });
+                } else {
+                    label(ui, lang, r, busy);
+                }
+            });
+        }
+        let can_add = editable && crate::image_store::current_base(&ctx).is_some();
+        if can_add && ui.button(format!("{} {}", ph::IMAGE, lang.t("images.field_add"))).clicked() {
+            if let Some(v) = add_images(&ctx, lang, it) {
+                out = Some(v);
+            }
+        }
+    });
+    out
+}
+
+fn label(ui: &mut egui::Ui, lang: &Lang, r: &crate::images::ImageRef, busy: bool) {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        if busy {
+            ui.spinner();
+            ui.label(rusty_ui::Text::Caption.rich(lang.t("images.describing")).color(tk::TEXT_MUTED));
+        } else {
+            ui.add(egui::Label::new(rusty_ui::Text::Body.rich(image_label(r))).wrap());
+        }
+    });
+}
+
+/// Vignette d'une image (chargée en tâche de fond), de côté `side`.
+fn thumbnail(ui: &mut egui::Ui, src: &str, side: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
+    match crate::image_store::look(ui.ctx(), src) {
+        crate::image_store::Look::Ready(tex, size) => {
+            let scale = (side / size.x).min(side / size.y);
+            let r = egui::Rect::from_center_size(rect.center(), size * scale);
+            ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        }
+        crate::image_store::Look::Loading => {
+            ui.painter().rect_filled(rect, 3.0, tk::BG_RAISED);
+        }
+        crate::image_store::Look::Missing => {
+            ui.painter().rect_filled(rect, 3.0, tk::BG_RAISED);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, ph::IMAGE_BROKEN, rusty_ui::icons::font(side * 0.45), tk::TEXT_MUTED);
+        }
+    }
+}
+
 /// Noms lisibles des images d'un champ (légende, sinon nom du fichier).
 pub fn image_names(note: &str) -> String {
-    crate::images::of_field(note).iter().map(|i| if i.alt.trim().is_empty() { i.src.rsplit('/').next().unwrap_or(&i.src).to_string() } else { i.alt.trim().to_string() }).collect::<Vec<_>>().join(", ")
+    crate::images::of_field(note).iter().map(image_label).collect::<Vec<_>>().join(", ")
 }
 
 /// Valeur d'un champ images après l'ajout de `new` (une image déjà présente n'est pas doublée).

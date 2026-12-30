@@ -828,6 +828,7 @@ version = "0.29.0"
 dependencies = [
  "candle-core",
  "candle-transformers",
+ "image",
  "percent-encoding",
  "rustls",
  "rusty_core 0.24.0",
