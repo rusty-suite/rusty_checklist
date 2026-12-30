@@ -16,6 +16,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.30.1] - 2026-12-30
+
 ### Corrigé
 - Joindre une photo à une liste d'un serveur échouait (« connexion abandonnée », erreur 10053) : l'envoi entier devait tenir en 15 secondes. Les images sont maintenant envoyées par morceaux, chacun dans le délai, avec reprise automatique après une coupure.
 
