@@ -11,6 +11,7 @@
 //!   ligne à ligne (propositions de l'assistant) ;
 //! - [`assistant`], [`llm`], [`llm_model`] (fonction `assistant`) : assistant de rédaction
 //!   (consignes, vérification, modèle local), le même dans le programme et le serveur ;
+//! - [`vision`] (fonction `assistant`) : description d'images par un modèle local ;
 //! - [`connection`] : connexion HTTPS au serveur (empreinte épinglée), pour le client
 //!   lourd et les tests de bout en bout du serveur.
 //!
@@ -36,3 +37,5 @@ pub mod protocol;
 pub mod search;
 pub mod stats;
 pub mod tag_vars;
+#[cfg(feature = "assistant")]
+pub mod vision;

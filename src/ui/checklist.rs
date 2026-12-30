@@ -31,6 +31,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
     }
     app.active = app.active.min(app.docs.len() - 1);
     super::field_input::set_current_doc(ctx, app.docs[app.active].id);
+    // Origine des images de la liste affichée, avant toute vue (écran, panneau, feuille) :
+    // sans elle, ajouter une image était impossible et les vignettes restaient vides.
+    crate::image_store::set_base(ctx, app.image_base(app.active));
     enforce_mode(app);
     panes::workspace(ctx, |ui| {
         panes::top_strip(ui, "rcl_tabs", tk::TABS_ROW, tk::BG_PANEL, |ui| tabs(app, ui));

@@ -16,7 +16,7 @@ mod document;
 mod editor;
 mod explorer;
 mod history;
-pub use checklist_core::{assistant, line_diff, llm, llm_model, tag_vars};
+pub use checklist_core::{assistant, line_diff, llm, llm_model, tag_vars, vision};
 pub use checklist_core::highlight;
 pub use checklist_core::export;
 pub use checklist_core::images;

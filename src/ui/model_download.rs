@@ -25,17 +25,22 @@ impl Download {
         self.rx.is_some()
     }
 
-    /// Lance le téléchargement (après l'accord de la personne).
+    /// Lance le téléchargement du modèle de rédaction (après l'accord de la personne).
     pub fn start(&mut self, ctx: &egui::Context, data_dir: &std::path::Path) {
+        self.start_model(ctx, data_dir, &crate::llm_model::WRITER);
+    }
+
+    /// Lance le téléchargement de `model` (après l'accord de la personne).
+    pub fn start_model(&mut self, ctx: &egui::Context, data_dir: &std::path::Path, model: &'static crate::llm_model::Model) {
         let (tx, rx) = channel();
         self.cancel = Arc::new(AtomicBool::new(false));
         self.error = None;
-        self.progress = Some((0, crate::llm_model::total_size()));
+        self.progress = Some((0, model.total_size()));
         let (cancel, dir, ctx) = (self.cancel.clone(), data_dir.to_path_buf(), ctx.clone());
         std::thread::spawn(move || {
             let ptx = tx.clone();
             let pctx = ctx.clone();
-            let r = crate::llm_model::download(&dir, &move |d, t| {
+            let r = crate::llm_model::download_model(model, &dir, &move |d, t| {
                 let _ = ptx.send(Msg::Progress(d, t));
                 pctx.request_repaint();
             }, &|| cancel.load(Ordering::Relaxed));
