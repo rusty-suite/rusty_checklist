@@ -829,6 +829,7 @@ dependencies = [
  "candle-core",
  "candle-transformers",
  "image",
+ "log",
  "percent-encoding",
  "rustls",
  "rusty_core 0.24.0",

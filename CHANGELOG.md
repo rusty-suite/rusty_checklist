@@ -16,6 +16,13 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- Joindre une photo à une liste d'un serveur échouait (« connexion abandonnée », erreur 10053) : l'envoi entier devait tenir en 15 secondes. Les images sont maintenant envoyées par morceaux, chacun dans le délai, avec reprise automatique après une coupure.
+
+### Ajouté
+- Envoi des images en tâche de fond (la fenêtre ne se fige plus) : progression, « Annuler » (l'envoi en cours est effacé sur le serveur), fichier introuvable au moment de son tour signalé et sauté sans bloquer les autres.
+- Serveur plus ancien (sans envoi par morceaux) : envoi en une fois avec un délai allongé.
+
 ## [0.30.0] - 2026-12-30
 
 ### Ajouté

@@ -865,6 +865,9 @@ previous = "Page précédente"
 next = "Page suivante"
 
 [images]
+uploading = "Envoi {i}/{n} : {file} — {pct} %"
+upload_cancelled = "Envoi des images annulé"
+upload_busy = "Des images sont déjà en cours d'envoi pour ce champ : attendez la fin."
 none = "Aucune image pour l'instant"
 describe = "Décrire avec l'IA (modèle local)"
 describing = "Description en cours…"

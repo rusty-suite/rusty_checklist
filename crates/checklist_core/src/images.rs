@@ -88,6 +88,17 @@ pub fn file_name(data: &[u8], format: Format) -> String {
     format!("{h:016x}{:08x}.{}", data.len() as u32, format.ext())
 }
 
+/// Taille d'un morceau d'envoi vers le serveur (`/api/image/part`) : petit pour qu'un
+/// morceau passe toujours dans le délai d'une requête, même sur un réseau lent, et sous la
+/// limite de taille des requêtes du serveur.
+pub const CHUNK: usize = 192 * 1024;
+
+/// Nom de stockage d'une image (`None` : format refusé). Il dépend seulement du contenu :
+/// c'est aussi la clé d'un envoi par morceaux (reprise après une coupure, sans mélange).
+pub fn upload_name(data: &[u8]) -> Option<String> {
+    Format::sniff(data).map(|f| file_name(data, f))
+}
+
 /// Chemin écrit dans la liste pour un fichier du dossier des images.
 pub fn src_of(name: &str) -> String {
     format!("{DIR}/{name}")

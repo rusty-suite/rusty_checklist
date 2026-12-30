@@ -13,6 +13,8 @@ ureq = { version = "2", features = ["json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha2 = "0.10"
 serde_json = "1"
+# Journal (reprises d'un envoi d'image interrompu).
+log = "0.4"
 percent-encoding = "2"
 # Standard de compatibilité client / serveur (charte Rusty Suite, section 14).
 # Assistant de rédaction (fonction `assistant`) : modèle de langage local (candle, pur Rust,
