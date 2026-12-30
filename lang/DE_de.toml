@@ -865,6 +865,9 @@ previous = "Vorherige Seite"
 next = "Nächste Seite"
 
 [images]
+uploading = "Senden {i}/{n}: {file} — {pct} %"
+upload_cancelled = "Senden der Bilder abgebrochen"
+upload_busy = "Für dieses Feld werden bereits Bilder gesendet: Warten Sie das Ende ab."
 none = "Noch kein Bild"
 describe = "Mit KI beschreiben (lokales Modell)"
 describing = "Wird beschrieben…"

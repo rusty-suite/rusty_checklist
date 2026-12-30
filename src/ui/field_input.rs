@@ -107,7 +107,7 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
             // Dossier `.images` à côté de la liste, ou serveur de la liste.
             let base = crate::image_store::current_base(ui.ctx());
             if mini_button(ui, ph::IMAGE, &lang.t("images.field_add"), size, base.is_some(), None).clicked() {
-                out.value = add_images(ui.ctx(), lang, it);
+                pick_images(ui.ctx(), lang, line);
             }
         }
         FieldInput::Date => {
@@ -142,33 +142,20 @@ pub fn tools(ui: &mut egui::Ui, lang: &Lang, id_salt: impl std::hash::Hash, it: 
     out
 }
 
-/// Choisit des images, les copie avec la liste et renvoie la nouvelle valeur du champ ;
-/// décrites tout de suite par l'IA si le champ le demande (`describe`). Une erreur est
-/// montrée en notification (jamais en silence).
-fn add_images(ctx: &egui::Context, lang: &Lang, it: &Item) -> Option<String> {
-    let base = crate::image_store::current_base(ctx)?;
-    let files = rfd::FileDialog::new().add_filter(lang.t("images.filter"), &crate::app::IMAGE_EXTENSIONS).pick_files().unwrap_or_default();
-    if files.is_empty() {
-        return None;
+/// Choisit des images pour le champ de la ligne `line` : envoyées en tâche de fond (voir
+/// `uploads`), écrites dans le champ à la fin, décrites ensuite si le champ le demande.
+fn pick_images(ctx: &egui::Context, lang: &Lang, line: usize) {
+    if crate::image_store::current_base(ctx).is_none() {
+        return;
     }
-    match crate::image_store::import(&base, &files) {
-        Ok(new) => {
-            if matches!(it.input, FieldInput::Images { describe: true, .. }) {
-                for n in &new {
-                    describe_or_offer(ctx, &n.src);
-                }
-            }
-            Some(with_images(&it.note, &new))
-        }
-        Err(e) => {
-            super::image_describe::report_error(ctx, e);
-            None
-        }
+    let files = rfd::FileDialog::new().add_filter(lang.t("images.filter"), &crate::app::IMAGE_EXTENSIONS).pick_files().unwrap_or_default();
+    if !files.is_empty() {
+        super::uploads::request(ctx, super::uploads::Target::Field { line }, files);
     }
 }
 
 /// Décrit l'image par l'IA, ou propose d'installer le modèle de description s'il manque.
-fn describe_or_offer(ctx: &egui::Context, src: &str) {
+pub fn describe_or_offer(ctx: &egui::Context, src: &str) {
     if super::image_describe::status(ctx).installed {
         super::image_describe::request(ctx, current_doc(ctx), src);
     } else {
@@ -189,7 +176,7 @@ pub fn image_label(i: &crate::images::ImageRef) -> String {
 /// Champ « images à joindre » à l'écran et dans le panneau Remplir : pour chaque image, sa
 /// vignette, son nom (ou sa description), « Décrire avec l'IA » et « Retirer » ; puis
 /// « Ajouter ». Renvoie la nouvelle valeur du champ si elle change.
-pub fn images_box(ui: &mut egui::Ui, lang: &Lang, it: &Item, editable: bool) -> Option<String> {
+pub fn images_box(ui: &mut egui::Ui, lang: &Lang, it: &Item, line: usize, editable: bool) -> Option<String> {
     let ctx = ui.ctx().clone();
     let doc = current_doc(&ctx);
     let refs = crate::images::of_field(&it.note);
@@ -217,10 +204,18 @@ pub fn images_box(ui: &mut egui::Ui, lang: &Lang, it: &Item, editable: bool) -> 
                 }
             });
         }
-        let can_add = editable && crate::image_store::current_base(&ctx).is_some();
-        if can_add && ui.button(format!("{} {}", ph::IMAGE, lang.t("images.field_add"))).clicked() {
-            if let Some(v) = add_images(&ctx, lang, it) {
-                out = Some(v);
+        // Envoi en cours pour ce champ : progression et « Annuler ».
+        let target = super::uploads::Target::Field { line };
+        let busy = super::uploads::shown(&ctx).into_iter().find(|(t, _)| *t == target);
+        match busy {
+            Some((t, p)) => {
+                super::uploads::progress_ui(ui, lang, t, &p);
+            }
+            None => {
+                let can_add = editable && crate::image_store::current_base(&ctx).is_some();
+                if can_add && ui.button(format!("{} {}", ph::IMAGE, lang.t("images.field_add"))).clicked() {
+                    pick_images(&ctx, lang, line);
+                }
             }
         }
     });

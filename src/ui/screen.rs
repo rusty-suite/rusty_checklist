@@ -49,7 +49,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                         ItemKind::Field if matches!(it.input, crate::model::FieldInput::Images { .. }) => {
                             // Images à joindre : vignettes et noms, pas leur texte Markdown.
                             ui.label(inline(&it.label, Text::BodyStrong, tk::TEXT_PRIMARY));
-                            if let Some(v) = super::field_input::images_box(ui, &lang, it, true) {
+                            if let Some(v) = super::field_input::images_box(ui, &lang, it, i, true) {
                                 open.doc.edit_item(i, |x| x.note = v);
                                 edited = true;
                             }

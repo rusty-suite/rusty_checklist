@@ -4,7 +4,7 @@
 //!
 //! Les vues (feuille, écran, panneau Remplir) n'ont pas accès au programme : elles
 //! échangent avec lui par les données temporaires d'egui (état du modèle, demande
-//! d'installation, erreurs à montrer), relues à chaque image par `App::update`.
+//! d'installation), relues à chaque image par `App::update`.
 
 use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -151,19 +151,6 @@ pub fn offer_install(ctx: &egui::Context, on: bool) {
 
 pub fn install_offered(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::new("rcl_describe_offer"))).unwrap_or(false)
-}
-
-/// Erreur à montrer (ajout d'images refusé…) : le programme la montre en notification.
-pub fn report_error(ctx: &egui::Context, message: String) {
-    ctx.data_mut(|d| {
-        let mut list: Vec<String> = d.get_temp(egui::Id::new("rcl_field_errors")).unwrap_or_default();
-        list.push(message);
-        d.insert_temp(egui::Id::new("rcl_field_errors"), list);
-    });
-}
-
-pub fn take_errors(ctx: &egui::Context) -> Vec<String> {
-    ctx.data_mut(|d| d.remove_temp::<Vec<String>>(egui::Id::new("rcl_field_errors"))).unwrap_or_default()
 }
 
 #[cfg(test)]
