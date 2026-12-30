@@ -186,33 +186,42 @@ fn load(path: &Path) -> Option<(egui::ColorImage, Vec<u8>)> {
 /// Joint des fichiers image : copiés dans le dossier `.images` de la liste (liste de ce
 /// poste) ou envoyés au serveur (liste d'un serveur) ; renvoie les chemins à écrire dans
 /// la liste, ou l'erreur du premier fichier refusé.
+#[cfg(test)]
 pub fn import(origin: &Base, files: &[PathBuf]) -> Result<Vec<crate::images::ImageRef>, String> {
-    let mut out = Vec::new();
-    for f in files {
-        let raw = std::fs::read(f).map_err(|e| format!("{} : {e}", f.display()))?;
-        if raw.len() > crate::images::MAX_BYTES {
-            return Err(format!("{} : plus de {} Mo", f.display(), crate::images::MAX_BYTES / (1024 * 1024)));
-        }
-        let fmt = crate::images::Format::sniff(&raw).ok_or_else(|| format!("{} : format non pris en charge (PNG, JPEG, GIF, WebP)", f.display()))?;
-        let src = match origin {
-            Base::Local(dir) => {
-                let target = dir.join(crate::images::DIR);
-                std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-                let name = crate::images::file_name(&raw, fmt);
-                let dest = target.join(&name);
-                if !dest.exists() {
-                    // Écrit à côté puis renommé : jamais de fichier à moitié écrit.
-                    let tmp = target.join(format!(".{name}.tmp"));
-                    std::fs::write(&tmp, &raw).and_then(|_| std::fs::rename(&tmp, &dest)).map_err(|e| e.to_string())?;
-                }
-                crate::images::src_of(&name)
-            }
-            Base::Remote { conn, path, .. } => conn.upload_image(path, &raw).map_err(|e| format!("{} : {e:?}", f.display()))?,
-        };
-        let alt = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        out.push(crate::images::ImageRef { alt, src });
+    files.iter().map(|f| import_one(origin, f, &|_, _| {}, &|| false)).collect()
+}
+
+/// Range une image (copiée à côté de la liste, ou envoyée par morceaux au serveur) et
+/// renvoie sa référence (légende : nom du fichier d'origine). Un fichier disparu entre le
+/// choix et l'envoi est une erreur claire, pas un blocage.
+pub fn import_one(origin: &Base, f: &Path, progress: &dyn Fn(u64, u64), cancel: &dyn Fn() -> bool) -> Result<crate::images::ImageRef, String> {
+    let shown = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let raw = std::fs::read(f).map_err(|e| format!("{shown} : {e}"))?;
+    if raw.len() > crate::images::MAX_BYTES {
+        return Err(format!("{shown} : plus de {} Mo", crate::images::MAX_BYTES / (1024 * 1024)));
     }
-    Ok(out)
+    let fmt = crate::images::Format::sniff(&raw).ok_or_else(|| format!("{shown} : format non pris en charge (PNG, JPEG, GIF, WebP)"))?;
+    let src = match origin {
+        Base::Local(dir) => {
+            let target = dir.join(crate::images::DIR);
+            std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            let name = crate::images::file_name(&raw, fmt);
+            let dest = target.join(&name);
+            if !dest.exists() {
+                // Écrit à côté puis renommé : jamais de fichier à moitié écrit.
+                let tmp = target.join(format!(".{name}.tmp"));
+                std::fs::write(&tmp, &raw).and_then(|_| std::fs::rename(&tmp, &dest)).map_err(|e| e.to_string())?;
+            }
+            progress(raw.len() as u64, raw.len() as u64);
+            crate::images::src_of(&name)
+        }
+        Base::Remote { conn, path, .. } => conn.upload_image_resumable(path, &raw, progress, cancel).map_err(|e| match e {
+            crate::remote::RemoteError::Network(m) if m == "cancelled" => "cancelled".to_string(),
+            e => format!("{shown} : {e:?}"),
+        })?,
+    };
+    let alt = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(crate::images::ImageRef { alt, src })
 }
 
 #[cfg(test)]

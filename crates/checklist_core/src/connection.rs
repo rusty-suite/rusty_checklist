@@ -293,6 +293,84 @@ impl Connection {
         v.get("src").and_then(|s| s.as_str()).filter(|s| crate::images::stored_name(s).is_some()).map(str::to_string).ok_or_else(|| RemoteError::Network("réponse inattendue".into()))
     }
 
+    /// Envoie une image par morceaux (`images::CHUNK`) : chaque morceau passe dans le délai
+    /// ordinaire, une coupure est reprise là où le serveur s'est arrêté (jusqu'à `RETRIES`
+    /// essais par morceau, délai croissant), `cancel()` vrai arrête et efface l'envoi en cours
+    /// sur le serveur. `progress(envoyé, total)` suit l'envoi. Serveur plus ancien (sans
+    /// envoi par morceaux) : un seul envoi, avec un délai plus long.
+    pub fn upload_image_resumable(&self, path: &str, data: &[u8], progress: &dyn Fn(u64, u64), cancel: &dyn Fn() -> bool) -> Result<String, RemoteError> {
+        const RETRIES: u32 = 6;
+        let name = crate::images::upload_name(data).ok_or_else(|| RemoteError::Network("format non pris en charge (PNG, JPEG, GIF, WebP)".into()))?;
+        let total = data.len() as u64;
+        let query = |extra: &str| format!("{}/api/image/part?path={}&name={}{extra}", self.base, enc(path), enc(&name));
+        let seen = Arc::new(Mutex::new(None));
+        // Où en est le serveur (reprise d'un envoi interrompu, image déjà présente).
+        let status = |seen: &Arc<Mutex<Option<String>>>| -> Result<serde_json::Value, RemoteError> {
+            self.agent.get(&query("")).set("Cookie", &self.cookie).call().map_err(|e| call_error(e, seen, &self.fingerprint))?.into_json().map_err(|e| RemoteError::Network(e.to_string()))
+        };
+        let done = |v: &serde_json::Value| v.get("src").and_then(|s| s.as_str()).filter(|s| crate::images::stored_name(s).is_some()).map(str::to_string);
+        let mut state = match status(&seen) {
+            Ok(v) => v,
+            // Serveur sans envoi par morceaux : un seul envoi, plus long que le délai ordinaire.
+            Err(RemoteError::NotFound) => return self.upload_image_whole(path, data),
+            Err(e) => return Err(e),
+        };
+        let mut failures = 0u32;
+        loop {
+            if let Some(src) = done(&state) {
+                progress(total, total);
+                return Ok(src);
+            }
+            let sent = state.get("received").and_then(|r| r.as_u64()).unwrap_or(0).min(total);
+            progress(sent, total);
+            if cancel() {
+                let _ = self.agent.post(&query("&cancel=1")).set("Cookie", &self.cookie).set("X-CSRF", &self.csrf).send_bytes(&[]);
+                return Err(RemoteError::Network("cancelled".into()));
+            }
+            let end = (sent as usize + crate::images::CHUNK).min(data.len());
+            let reply = self
+                .agent
+                .post(&query(&format!("&offset={sent}&total={total}")))
+                .set("Cookie", &self.cookie)
+                .set("X-CSRF", &self.csrf)
+                .send_bytes(&data[sent as usize..end])
+                .map_err(|e| call_error(e, &seen, &self.fingerprint))
+                .and_then(|r| r.into_json::<serde_json::Value>().map_err(|e| RemoteError::Network(e.to_string())));
+            match reply {
+                Ok(v) => {
+                    failures = 0;
+                    state = v;
+                }
+                // Coupure : on attend un peu, puis on redemande où en est le serveur.
+                Err(RemoteError::Network(e)) if failures < RETRIES => {
+                    failures += 1;
+                    log::warn!("Envoi d'image interrompu ({e}), reprise {failures}/{RETRIES}");
+                    std::thread::sleep(Duration::from_secs(1 << failures.min(4)));
+                    if let Ok(v) = status(&seen) {
+                        state = v;
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Envoi en une fois (serveur sans envoi par morceaux), délai allongé pour une grande image.
+    fn upload_image_whole(&self, path: &str, data: &[u8]) -> Result<String, RemoteError> {
+        let seen = Arc::new(Mutex::new(None));
+        let v: serde_json::Value = self
+            .agent
+            .post(&format!("{}/api/image?path={}", self.base, enc(path)))
+            .set("Cookie", &self.cookie)
+            .set("X-CSRF", &self.csrf)
+            .timeout(Duration::from_secs(300))
+            .send_bytes(data)
+            .map_err(|e| call_error(e, &seen, &self.fingerprint))?
+            .into_json()
+            .map_err(|e| RemoteError::Network(e.to_string()))?;
+        v.get("src").and_then(|s| s.as_str()).filter(|s| crate::images::stored_name(s).is_some()).map(str::to_string).ok_or_else(|| RemoteError::Network("réponse inattendue".into()))
+    }
+
     /// Octets d'une image de la liste `path` (mêmes droits que la liste), 10 Mo au plus.
     pub fn image(&self, path: &str, src: &str) -> Result<Vec<u8>, RemoteError> {
         use std::io::Read;

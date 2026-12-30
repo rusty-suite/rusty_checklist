@@ -95,7 +95,7 @@ pub fn fill(app: &mut App, ui: &mut egui::Ui, now: f64) {
         let input = super::field_input::input_of(&it);
         // Images à joindre : vignettes, noms (ou descriptions), décrire, retirer, ajouter.
         if matches!(input, crate::model::FieldInput::Images { .. }) {
-            if let Some(v) = super::field_input::images_box(ui, &lang, &it, true) {
+            if let Some(v) = super::field_input::images_box(ui, &lang, &it, line, true) {
                 doc.edit_item(line, |x| x.note = v);
                 changed = true;
             }

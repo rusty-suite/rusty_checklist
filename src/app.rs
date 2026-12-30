@@ -214,6 +214,8 @@ pub struct App {
     pub show_settings: bool,
     /// Assistant de rédaction : colonne de conversation et conversations par onglet.
     pub assistant: crate::ui::assistant::Assistant,
+    /// Envois d'images en cours (tâches de fond).
+    pub uploads: Vec<crate::ui::uploads::Upload>,
     /// Section IA : vue, téléchargement du modèle, éditeur de profils.
     pub ai: crate::ui::ai::AiState,
     pub show_update: bool,
@@ -326,6 +328,7 @@ impl App {
             show_language: false,
             show_settings: false,
             assistant: Default::default(),
+            uploads: Vec::new(),
             ai: Default::default(),
             show_update: false,
             online: None,
@@ -880,32 +883,102 @@ impl App {
     /// par contenu) et ajoutées en galerie sous la ligne choisie (sous une case : décalées
     /// pour lui appartenir). Liste d'un serveur : après l'envoi au serveur (étape suivante).
     pub fn add_images(&mut self, files: Vec<PathBuf>) {
-        let now = self.ctx.input(|i| i.time);
         let lang = self.lang.clone();
-        let Some(origin) = self.image_base(self.active) else { return };
-        let Some(d) = self.docs.get_mut(self.active) else { return };
+        let Some(d) = self.docs.get(self.active) else { return };
         // Liste d'un serveur : poser une image change la structure (modèle ou sa propre liste).
         if d.remote.as_ref().is_some_and(|r| !r.can_edit_structure) {
             self.toasts.push(Tone::Warning, lang.t("images.add_failed"), lang.t("images.no_structure_right"));
             return;
         }
-        match crate::image_store::import(&origin, &files) {
-            Ok(refs) if !refs.is_empty() => {
-                let after = d.selected.or(d.doc.lines.len().checked_sub(1));
-                let indent = match after.and_then(|i| d.doc.lines.get(i)).map(|l| &l.kind) {
-                    Some(crate::model::LineKind::Item(it)) => format!("{}  ", it.prefix.chars().take_while(|c| c.is_whitespace()).collect::<String>()),
-                    Some(crate::model::LineKind::Images { indent, .. }) => indent.clone(),
-                    _ => String::new(),
-                };
-                let at = crate::editor::insert_raw(&mut d.doc, after, &crate::images::line(&indent, &refs, false));
-                d.selected = Some(at);
-                d.touch(now);
-                self.edit_state.clear();
+        let after = d.selected.or(d.doc.lines.len().checked_sub(1));
+        crate::ui::uploads::request(&self.ctx, crate::ui::uploads::Target::Line { after }, files);
+    }
+
+    /// Envois d'images (tâche de fond) : demandes des vues lancées, annulation, progression
+    /// donnée aux vues, images écrites dans la liste à la fin, erreurs montrées.
+    fn poll_uploads(&mut self, ctx: &egui::Context) {
+        use crate::ui::uploads::{self as up, Target};
+        let lang = self.lang.clone();
+        for (target, files) in up::take_requests(ctx) {
+            let (Some(base), Some(d)) = (self.image_base(self.active), self.docs.get(self.active)) else { continue };
+            let doc = d.id;
+            // Un seul envoi à la fois par champ (le suivant attend la fin du premier).
+            if self.uploads.iter().any(|u| u.doc == doc && u.target == target) {
+                self.toasts.push(Tone::Warning, lang.t("images.add_failed"), lang.t("images.upload_busy"));
+                continue;
             }
-            Ok(_) => {}
-            Err(e) => {
-                self.toasts.push(Tone::Error, lang.t("images.add_failed"), e);
+            self.uploads.push(up::start(ctx, doc, target, base, files));
+        }
+        let active = self.docs.get(self.active).map(|d| d.id);
+        if let Some(t) = up::take_cancel(ctx) {
+            for u in self.uploads.iter().filter(|u| Some(u.doc) == active && u.target == t) {
+                u.cancel();
             }
+        }
+        up::set_shown(ctx, self.uploads.iter().filter(|u| Some(u.doc) == active && !u.cancelled()).map(|u| (u.target, u.progress.lock().map(|p| p.clone()).unwrap_or_default())).collect());
+        let now = ctx.input(|i| i.time);
+        for f in up::finished(&mut self.uploads) {
+            for e in &f.errors {
+                self.toasts.push(Tone::Error, lang.t("images.add_failed"), e.clone());
+            }
+            if f.cancelled {
+                self.toasts.push(Tone::Info, lang.t("images.upload_cancelled"), String::new());
+            }
+            if f.refs.is_empty() {
+                continue;
+            }
+            let Some(d) = self.docs.iter_mut().find(|x| x.id == f.doc) else { continue };
+            let mut describe = false;
+            match f.target {
+                Target::Field { line } => {
+                    let mut written = false;
+                    d.doc.edit_item(line, |it| {
+                        if let crate::model::FieldInput::Images { describe: auto, .. } = it.input {
+                            it.note = crate::ui::field_input::with_images(&it.note, &f.refs);
+                            describe = auto;
+                            written = true;
+                        }
+                    });
+                    if !written {
+                        // La ligne a changé pendant l'envoi : les images ne sont pas perdues.
+                        let at = crate::editor::insert_raw(&mut d.doc, Some(line), &crate::images::line("", &f.refs, false));
+                        d.selected = Some(at);
+                    }
+                }
+                Target::Line { after } => {
+                    let after = after.filter(|a| *a < d.doc.lines.len());
+                    let indent = match after.and_then(|i| d.doc.lines.get(i)).map(|l| &l.kind) {
+                        Some(crate::model::LineKind::Item(it)) => format!("{}  ", it.prefix.chars().take_while(|c| c.is_whitespace()).collect::<String>()),
+                        Some(crate::model::LineKind::Images { indent, .. }) => indent.clone(),
+                        _ => String::new(),
+                    };
+                    let at = crate::editor::insert_raw(&mut d.doc, after, &crate::images::line(&indent, &f.refs, false));
+                    d.selected = Some(at);
+                }
+            }
+            d.touch(now);
+            self.edit_state.clear();
+            // Champ qui demande la description : l'IA décrit les images envoyées.
+            if describe && Some(f.doc) == active {
+                for r in &f.refs {
+                    crate::ui::field_input::describe_or_offer(ctx, &r.src);
+                }
+            }
+        }
+        // Zone d'état : tous les envois en cours (même d'un autre onglet), avec « Annuler ».
+        if !self.uploads.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            egui::Area::new(egui::Id::new("rcl_uploads")).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -36.0)).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(380.0);
+                    for u in &self.uploads {
+                        let p = u.progress.lock().map(|p| p.clone()).unwrap_or_default();
+                        if crate::ui::uploads::progress_ui(ui, &lang, u.target, &p) {
+                            u.cancel();
+                        }
+                    }
+                });
+            });
         }
     }
 
@@ -960,9 +1033,6 @@ impl App {
                     self.toasts.push(Tone::Error, lang.t("images.describe_failed"), e);
                 }
             }
-        }
-        for e in d::take_errors(ctx) {
-            self.toasts.push(Tone::Error, lang.t("images.add_failed"), e);
         }
         // Description demandée sans modèle : proposer de l'installer (taille annoncée).
         if d::install_offered(ctx) && !status.installed {
@@ -1831,6 +1901,7 @@ impl eframe::App for App {
         self.poll_remote_docs(ctx, now);
         self.poll_jobs(ctx);
         self.poll_image_descriptions(ctx);
+        self.poll_uploads(ctx);
         self.shortcuts(ctx);
         self.autosave(now);
 

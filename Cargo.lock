@@ -824,11 +824,12 @@ dependencies = [
 
 [[package]]
 name = "checklist_core"
-version = "0.30.0"
+version = "0.30.1"
 dependencies = [
  "candle-core",
  "candle-transformers",
  "image",
+ "log",
  "percent-encoding",
  "rustls",
  "rusty_core 0.24.0",
@@ -3839,7 +3840,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty_checklist"
-version = "0.30.0"
+version = "0.30.1"
 dependencies = [
  "checklist_core",
  "chrono",
