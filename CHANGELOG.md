@@ -16,6 +16,9 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- La croix « Retirer cette image » d'une image jointe clignotait quand la souris était dessus.
+
 ## [0.30.1] - 2026-12-30
 
 ### Corrigé
