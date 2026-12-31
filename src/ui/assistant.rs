@@ -116,10 +116,45 @@ impl Assistant {
     }
 }
 
-/// Modèle chargé une fois et gardé ouvert (le recharger prend plusieurs secondes).
-pub(crate) fn engine() -> &'static Mutex<Option<crate::llm::Llm>> {
-    static E: OnceLock<Mutex<Option<crate::llm::Llm>>> = OnceLock::new();
+/// Moteur chargé une fois et gardé ouvert (le recharger prend plusieurs secondes) ; rechargé
+/// si le réglage « Calcul de l'IA » change. Partagé par l'assistant et la traduction des
+/// descriptions d'images.
+struct Engine {
+    compute: crate::engine::Compute,
+    generator: Box<dyn crate::engine::Generator>,
+}
+
+fn engine() -> &'static Mutex<Option<Engine>> {
+    static E: OnceLock<Mutex<Option<Engine>>> = OnceLock::new();
     E.get_or_init(|| Mutex::new(None))
+}
+
+/// Réglage « Calcul de l'IA » en cours (donné par le programme à chaque image).
+static COMPUTE: Mutex<crate::engine::Compute> = Mutex::new(crate::engine::Compute::Auto);
+/// Où le modèle a tourné la dernière fois (affiché dans la section IA).
+static PLACE: Mutex<Option<crate::engine::Place>> = Mutex::new(None);
+
+pub fn set_compute(c: crate::engine::Compute) {
+    *COMPUTE.lock().unwrap_or_else(|e| e.into_inner()) = c;
+}
+
+pub fn last_place() -> Option<crate::engine::Place> {
+    PLACE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Exécute `f` avec le moteur du modèle installé dans `dir` (chargé au besoin), un appel à la
+/// fois.
+pub(crate) fn with_engine<R>(dir: &std::path::Path, f: impl FnOnce(&mut dyn crate::engine::Generator) -> R) -> Result<R, String> {
+    let compute = *COMPUTE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = engine().lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref().is_none_or(|e| e.compute != compute) {
+        // Ancien moteur libéré avant de charger le nouveau (mémoire de la carte graphique).
+        *guard = None;
+        *guard = Some(Engine { compute, generator: crate::engine::load(dir, compute)? });
+    }
+    let e = guard.as_mut().expect("moteur chargé");
+    *PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.generator.place());
+    Ok(f(e.generator.as_mut()))
 }
 
 /// Action demandée par la colonne (appliquée après le dessin).
@@ -511,28 +546,19 @@ fn send(app: &mut App, ctx: &egui::Context, key: u64) {
     let cancel = Arc::new(AtomicBool::new(false));
     let (stop, dir, ctx2) = (cancel.clone(), crate::llm_model::dir(&app.work_dir), ctx.clone());
     std::thread::spawn(move || {
-        let mut guard = engine().lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_none() {
-            match crate::llm::Llm::load(&dir) {
-                Ok(m) => *guard = Some(m),
-                Err(e) => {
-                    let _ = tx.send(JobMsg::Done(Err(e)));
-                    ctx2.request_repaint();
-                    return;
-                }
-            }
-        }
-        let llm = guard.as_mut().expect("modèle chargé");
         let mut last = std::time::Instant::now();
-        let r = llm.generate(&system, &user, max_tokens, &mut |t| {
-            // Interface rafraîchie quelques fois par seconde (pas à chaque jeton).
-            if last.elapsed().as_millis() > 120 {
-                let _ = tx.send(JobMsg::Partial(t.to_string()));
-                ctx2.request_repaint();
-                last = std::time::Instant::now();
-            }
-            !stop.load(Ordering::Relaxed)
-        });
+        let r = with_engine(&dir, |llm| {
+            llm.generate(&system, &user, max_tokens, &mut |t| {
+                // Interface rafraîchie quelques fois par seconde (pas à chaque jeton).
+                if last.elapsed().as_millis() > 120 {
+                    let _ = tx.send(JobMsg::Partial(t.to_string()));
+                    ctx2.request_repaint();
+                    last = std::time::Instant::now();
+                }
+                !stop.load(Ordering::Relaxed)
+            })
+        })
+        .and_then(|r| r);
         let _ = tx.send(JobMsg::Done(r));
         ctx2.request_repaint();
     });

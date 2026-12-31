@@ -20,6 +20,8 @@
 
 #[cfg(feature = "assistant")]
 pub mod assistant;
+#[cfg(feature = "assistant")]
+pub mod engine;
 pub mod connection;
 pub mod export;
 pub mod fsio;

@@ -257,7 +257,15 @@ mod tests {
         if !crate::llm_model::installed(&data) {
             crate::llm_model::download(&data, &|_, _| {}, &|| false).expect("téléchargement");
         }
-        let mut llm = crate::llm::Llm::load(&crate::llm_model::dir(&data)).expect("chargement");
+        // Moteur réel du programme (llama.cpp ; candle si `RC_NO_VULKAN=1`), réglage
+        // « Calcul de l'IA » lu dans `RC_COMPUTE` (auto, cpu, gpu).
+        let compute = match std::env::var("RC_COMPUTE").as_deref() {
+            Ok("cpu") => crate::engine::Compute::Cpu,
+            Ok("gpu") => crate::engine::Compute::Gpu,
+            _ => crate::engine::Compute::Auto,
+        };
+        let mut llm = crate::engine::load(&crate::llm_model::dir(&data), compute).expect("chargement");
+        eprintln!("--- moteur : {:?}", llm.place());
         let (system, user) = prompt(Task::NewList, "Checklist de départ en vacances : maison, voiture, bagages", "Phrases courtes. Un @field.date en haut.", None, &[]);
         let start = std::time::Instant::now();
         let answer = llm.generate(&system, &user, max_tokens(Task::NewList, None), &mut |_| true).expect("génération");
