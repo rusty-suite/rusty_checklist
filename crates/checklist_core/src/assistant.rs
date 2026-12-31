@@ -60,7 +60,20 @@ pub enum Task {
     NewList,
     /// La liste ouverte modifiée (ajouts, retraits, reformulations) : réécrite entière.
     Edit,
+    /// Orthographe, grammaire et ponctuation de la liste ouverte corrigées, rien d'autre
+    /// (bouton « Corriger l'orthographe »).
+    Spelling,
 }
+
+impl Task {
+    /// La tâche réécrit la liste ouverte (et a besoin d'elle).
+    pub fn rewrites(self) -> bool {
+        matches!(self, Task::Edit | Task::Spelling)
+    }
+}
+
+/// Demande faite au modèle pour « Corriger l'orthographe ».
+const SPELLING_REQUEST: &str = "corrige seulement l'orthographe, la grammaire et la ponctuation de tous les textes (titre, sections, tâches, notes, valeurs des champs). Garde TOUTES les lignes, dans le même ordre, y compris les champs « Libellé {valeur} » avec leur valeur. Garde la langue de la liste. Ne change rien d'autre : ni les cases, ni les marques, ni le sens.";
 
 /// Messages (système, utilisateur) pour le modèle. `earlier` : demandes précédentes de la
 /// conversation (les plus anciennes d'abord), rappelées pour le contexte.
@@ -95,6 +108,10 @@ pub fn prompt(task: Task, request: &str, profile: &str, current: Option<&str>, e
         user.push('\n');
     }
     match (task, current) {
+        (Task::Spelling, Some(doc)) => user.push_str(&format!(
+            "Liste actuelle :\n{}\n\nRéécris la liste ENTIÈRE : {SPELLING_REQUEST}\nRéponse :",
+            doc.chars().take(CURRENT_MAX).collect::<String>().trim_end(),
+        )),
         (Task::Edit, Some(doc)) => user.push_str(&format!(
             "Liste actuelle :\n{}\n\nRéécris la liste ENTIÈRE avec cette modification : {}\nGarde mot pour mot tout ce qui n'est pas concerné.\nRéponse :",
             doc.chars().take(CURRENT_MAX).collect::<String>().trim_end(),
@@ -109,7 +126,7 @@ pub fn prompt(task: Task, request: &str, profile: &str, current: Option<&str>, e
 /// peut être plus longue que l'actuelle (≈ 3 caractères par jeton, plus une marge).
 pub fn max_tokens(task: Task, current: Option<&str>) -> usize {
     match (task, current) {
-        (Task::Edit, Some(doc)) => (doc.chars().take(CURRENT_MAX).count() / 3 + 400).clamp(900, 3000),
+        (Task::Edit | Task::Spelling, Some(doc)) => (doc.chars().take(CURRENT_MAX).count() / 3 + 400).clamp(900, 3000),
         _ => 900,
     }
 }
@@ -134,6 +151,88 @@ pub fn check_edit(answer: &str, current: &str) -> Result<String, &'static str> {
     check_against(answer, Some(&crate::markdown::parse(current)))
 }
 
+/// Vérifie la réponse selon la tâche (`base` : liste donnée au modèle, pour une réécriture).
+pub fn check_for(task: Task, answer: &str, base: Option<&str>) -> Result<String, &'static str> {
+    match (task, base) {
+        (Task::Spelling, Some(b)) => check_spelling(answer, b),
+        (Task::Edit, Some(b)) => check_edit(answer, b),
+        _ => check(answer),
+    }
+}
+
+/// Comme `check`, pour une correction d'orthographe de `current` : les cases sont reprises
+/// **par position** (le libellé corrigé ne ressemble plus tout à fait à l'ancien) ; état des
+/// cases gardé, textes et valeurs corrigés. Si le modèle a changé la structure (nombre ou
+/// sorte des cases), on se rabat sur le rapprochement par libellé (`check_edit`).
+pub fn check_spelling(answer: &str, current: &str) -> Result<String, &'static str> {
+    let before = crate::markdown::parse(current);
+    // Réponse nettoyée sans remise à zéro : les valeurs corrigées par le modèle sont voulues.
+    let mut doc = crate::markdown::parse(&format_text(answer));
+    if doc.item_indices().next().is_none() {
+        return Err("empty");
+    }
+    while doc.lines.last().is_some_and(|l| matches!(l.kind, LineKind::Text | LineKind::Blank)) {
+        doc.lines.pop();
+    }
+    let old: Vec<crate::model::Item> = before.item_indices().filter_map(|i| before.item(i).cloned()).collect();
+    let mut used = vec![false; old.len()];
+    for i in doc.item_indices().collect::<Vec<_>>() {
+        let Some(new) = doc.item(i).cloned() else { continue };
+        // Case d'avant la plus ressemblante (même sorte, libellé proche malgré les fautes
+        // corrigées ; lignes ajoutées ou oubliées par le modèle sans conséquence).
+        let best = old
+            .iter()
+            .enumerate()
+            .filter(|(k, o)| !used[*k] && std::mem::discriminant(&o.kind) == std::mem::discriminant(&new.kind))
+            .map(|(k, o)| (k, similarity(&o.label, &new.label)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        match best {
+            Some((k, score)) if score >= 0.5 => {
+                used[k] = true;
+                let o = &old[k];
+                doc.edit_item(i, |it| {
+                    // État gardé ; la note ou la valeur corrigée reste celle du modèle, sauf
+                    // s'il l'a vidée (on ne perd jamais une valeur saisie).
+                    it.kind = o.kind;
+                    if it.note.trim().is_empty() {
+                        it.note = o.note.clone();
+                    }
+                });
+            }
+            // Ligne nouvelle (le modèle n'aurait pas dû en ajouter) : à faire, vide.
+            _ => doc.edit_item(i, |it| {
+                it.kind = match it.kind {
+                    ItemKind::Task(_) => ItemKind::Task(TaskStatus::Todo),
+                    ItemKind::Choice(_) => ItemKind::Choice(ChoiceStatus::Todo),
+                    k => k,
+                };
+            }),
+        }
+    }
+    doc.trailing_newline = true;
+    Ok(crate::markdown::write(&doc))
+}
+
+/// Ressemblance de deux libellés (1 : identiques), sans tenir compte de la casse :
+/// 1 − distance d'édition / longueur du plus long.
+fn similarity(a: &str, b: &str) -> f32 {
+    let a: Vec<char> = a.trim().to_lowercase().chars().collect();
+    let b: Vec<char> = b.trim().to_lowercase().chars().collect();
+    let longest = a.len().max(b.len());
+    if longest == 0 {
+        return 1.0;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    1.0 - prev[b.len()] as f32 / longest as f32
+}
+
 /// Clé de rapprochement d'une case entre deux versions : sorte et libellé.
 fn item_key(it: &crate::model::Item) -> (std::mem::Discriminant<ItemKind>, String) {
     (std::mem::discriminant(&it.kind), it.label.trim().to_lowercase())
@@ -151,16 +250,7 @@ fn check_against(answer: &str, current: Option<&crate::model::Document>) -> Resu
                 .collect()
         })
         .unwrap_or_default();
-    // Le modèle entoure parfois sa réponse d'un bloc ``` ou d'une phrase : on garde les
-    // lignes du format seulement.
-    let text: String = answer
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("```"))
-        .map(strip_after_marker)
-        .skip_while(|l| !is_format_line(l))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut doc = crate::markdown::parse(text.trim_end());
+    let mut doc = crate::markdown::parse(&format_text(answer));
     let mut items = 0;
     for i in doc.item_indices().collect::<Vec<_>>() {
         items += 1;
@@ -203,6 +293,20 @@ fn strip_after_marker(l: &str) -> &str {
     }
 }
 
+/// Texte de la réponse réduit aux lignes du format : le modèle entoure parfois sa réponse
+/// d'un bloc ``` ou d'une phrase.
+fn format_text(answer: &str) -> String {
+    answer
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("```"))
+        .map(strip_after_marker)
+        .skip_while(|l| !is_format_line(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_end()
+        .to_string()
+}
+
 /// Ligne qui appartient au format (titre, puce, séparateur, commentaire de réglage).
 fn is_format_line(l: &str) -> bool {
     let t = l.trim_start();
@@ -223,6 +327,18 @@ mod tests {
         assert!(out.contains("<!-- date -->"));
         assert!(!out.contains("Bonne visite") && !out.contains("```"), "texte autour retiré : {out}");
         assert_eq!(check("Je ne sais pas."), Err("empty"));
+        // Orthographe : cases reprises par position (libellés corrigés), valeurs corrigées.
+        let current_sp = "# Visit\n- [x] Coupper le courrant\n- Client {Dupond}\n";
+        let out = check_spelling("# Visite\n- [ ] Couper le courant\n- Client {Dupont}\n", current_sp).unwrap();
+        assert!(out.contains("- [Validé] Couper le courant") && out.contains("- Client {Dupont}") && out.starts_with("# Visite"), "{out}");
+        // Ligne oubliée par le modèle : les autres gardent leur état (ressemblance des libellés).
+        let short = check_spelling("# Visite\n- [ ] Couper le courant\n", current_sp).unwrap();
+        assert!(short.contains("- [Validé] Couper le courant"), "{short}");
+        assert!(check_spelling("# V\n- [ ] autre chose\n", current_sp).unwrap().contains("- [ ] autre chose"), "ligne sans rapport : à faire");
+        assert!(similarity("Coupper le courrant", "Couper le courant") > 0.8 && similarity("abc", "xyz") < 0.5);
+        let (_, user) = prompt(Task::Spelling, "", "", Some("# Visit\n"), &[]);
+        assert!(user.contains("orthographe") && user.contains("# Visit"));
+        assert!(Task::Spelling.rewrites() && !Task::NewList.rewrites());
         // Modification : ce qui était fait ou rempli le reste, le nouveau est à faire.
         let current = "# V\n- [x] Couper le courant\n- Client {Dupont}\n";
         let out = check_edit("# V\n- [x] Couper le courant\n- [x] Fermer l'eau\n- Client {Martin}\n", current).unwrap();
@@ -281,5 +397,21 @@ mod tests {
         eprintln!("--- modification {:?} ---\n{edited}", start.elapsed());
         let (added, _) = crate::line_diff::counts(&crate::line_diff::diff(&list, &edited));
         assert!(added > 0, "{edited}");
+    }
+
+    /// Essai réel de « Corriger l'orthographe » (`RC_MODEL_DATA`, modèle déjà installé).
+    #[test]
+    #[ignore]
+    fn real_model_corrects_spelling_and_keeps_states() {
+        let data = std::path::PathBuf::from(std::env::var("RC_MODEL_DATA").expect("RC_MODEL_DATA"));
+        let mut llm = crate::engine::load(&crate::llm_model::dir(&data), crate::engine::Compute::Auto).expect("chargement");
+        let list = "# Visitte du locale électrique\n- [x] Coupper le courrant générale\n- ( ) Extincteure présant\n- Technicien {Jean Dupond}\n";
+        let (system, user) = prompt(Task::Spelling, "", "", Some(list), &[]);
+        let start = std::time::Instant::now();
+        let answer = llm.generate(&system, &user, max_tokens(Task::Spelling, Some(list)), &mut |_| true).expect("génération");
+        let fixed = check_spelling(&answer, list).expect("liste valable");
+        eprintln!("--- {:?} ---\n{fixed}", start.elapsed());
+        assert!(fixed.contains("[Validé]"), "case cochée gardée : {fixed}");
+        assert!(fixed.contains("Couper le courant"), "orthographe corrigée : {fixed}");
     }
 }

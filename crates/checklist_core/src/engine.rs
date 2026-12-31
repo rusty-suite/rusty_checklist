@@ -8,21 +8,10 @@
 //!   (une puce graphique intégrée est souvent plus lente que le processeur pour ce travail).
 //! - Le même fichier de modèle (GGUF) sert aux deux moteurs : rien de plus à télécharger.
 
-use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::OnceLock;
 
-/// Où faire tourner le modèle (réglage « Calcul de l'IA »).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Compute {
-    /// Carte graphique dédiée s'il y en a une, sinon le processeur.
-    #[default]
-    Auto,
-    Cpu,
-    /// Carte graphique (dédiée, sinon intégrée) ; processeur s'il n'y en a aucune d'utilisable.
-    Gpu,
-}
+pub use crate::protocol::Compute;
 
 /// Carte graphique vue par llama.cpp (Vulkan).
 #[derive(Clone, Debug, PartialEq)]

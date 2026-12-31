@@ -891,6 +891,9 @@ add_failed = "Bilder nicht hinzugefügt"
 no_structure_right = "Ein Bild einzufügen ändert die Liste selbst: Sie brauchen das Recht, diese Vorlage oder diese Liste zu bearbeiten"
 
 [assistant]
+spelling = "Rechtschreibung korrigieren"
+spelling_help = "Die KI korrigiert Rechtschreibung, Grammatik und Zeichensetzung der ganzen Liste (Titel, Zeilen, Notizen, Feldwerte), ohne sonst etwas zu ändern; angekreuzte Kästchen bleiben angekreuzt. Als Vorschlag zum Übernehmen oder Ablehnen gezeigt."
+spelling_me = "Rechtschreibung der Liste korrigieren"
 task_edit = "Diese Liste ändern"
 chat_hint = "Bitten Sie um eine Liste oder eine Änderung… (Eingabe: senden, Umschalt+Eingabe: neue Zeile)"
 send = "Senden"

@@ -891,6 +891,9 @@ add_failed = "Images non ajoutées"
 no_structure_right = "Poser une image change la liste elle-même : il faut le droit de modifier ce modèle ou cette liste"
 
 [assistant]
+spelling = "Corriger l'orthographe"
+spelling_help = "L'IA corrige l'orthographe, la grammaire et la ponctuation de toute la liste (titres, lignes, notes, valeurs des champs), sans rien changer d'autre ; les cases cochées le restent. Montré en proposition à appliquer ou refuser."
+spelling_me = "Corriger l'orthographe de la liste"
 task_edit = "Modifier cette liste"
 chat_hint = "Demandez une liste ou une modification… (Entrée : envoyer, Maj+Entrée : nouvelle ligne)"
 send = "Envoyer"

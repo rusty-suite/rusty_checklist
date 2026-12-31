@@ -162,6 +162,8 @@ enum Act {
     Download,
     OpenProfiles,
     Send,
+    /// « Corriger l'orthographe » de la liste ouverte.
+    Spelling,
     Stop,
     Clear,
     Close,
@@ -237,6 +239,12 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         ui.add_enabled_ui(editable, |ui| ui.radio_value(&mut chat.task, Task::Edit, lang.t("assistant.task_edit")));
         ui.radio_value(&mut chat.task, Task::NewList, lang.t("assistant.task_new"));
     });
+    // Orthographe, grammaire et ponctuation de toute la liste, en un clic (proposition à
+    // valider comme les autres).
+    let busy_any = app.assistant.job.is_some();
+    if editable && ui.add_enabled(!busy_any, egui::Button::new(format!("{} {}", ph::CHECK, lang.t("assistant.spelling")))).on_hover_text(lang.t("assistant.spelling_help")).clicked() {
+        act = Some(Act::Spelling);
+    }
     if !editable && key != 0 {
         ui.label(Text::Caption.rich(lang.t("assistant.read_only")).color(tk::TEXT_MUTED));
     }
@@ -321,7 +329,7 @@ fn message(ui: &mut egui::Ui, lang: &crate::lang::Lang, i: usize, m: &Message, c
         }
         let Some(p) = &m.proposal else { return };
         match p.task {
-            Task::Edit => {
+            Task::Edit | Task::Spelling => {
                 // Différence avec la liste d'aujourd'hui ; une fois appliquée, avec celle d'avant.
                 let before = match (p.state, &p.before) {
                     (ProposalState::Applied | ProposalState::Reverted, Some(b)) => b.as_str(),
@@ -422,11 +430,7 @@ fn poll(app: &mut App, ctx: &egui::Context) {
     let job = app.assistant.job.take().expect("rédaction en cours");
     let lang = app.lang.clone();
     let checked = result.and_then(|answer| {
-        match &job.base {
-            Some(base) => crate::assistant::check_edit(&answer, base),
-            None => crate::assistant::check(&answer),
-        }
-        .map_err(|_| lang.t("assistant.empty"))
+        crate::assistant::check_for(job.task, &answer, job.base.as_deref()).map_err(|_| lang.t("assistant.empty"))
     });
     let msg = match checked {
         Ok(md) => Message { who: Who::Ai, text: lang.t("assistant.proposal"), proposal: Some(Proposal { task: job.task, md, state: ProposalState::Pending, before: None }) },
@@ -463,7 +467,11 @@ fn finish(app: &mut App, ctx: &egui::Context, key: u64, act: Option<Act>) {
                 crate::ui::ai::open_profile(app, r);
             }
         }
-        Act::Send => send(app, ctx, key),
+        Act::Send => send(app, ctx, key, None),
+        Act::Spelling => {
+            let shown = app.lang.t("assistant.spelling_me");
+            send(app, ctx, key, Some((Task::Spelling, shown)));
+        }
         Act::Apply(i) => apply(app, key, i),
         Act::Reject(i) => set_state(app, key, i, ProposalState::Rejected),
         Act::Revert(i) => {
@@ -500,11 +508,11 @@ fn apply(app: &mut App, key: u64, i: usize) {
             app.use_assistant_list(&md);
             set_state(app, key, i, ProposalState::Applied);
         }
-        Task::Edit => {
+        Task::Edit | Task::Spelling => {
             let Some(before) = app.current().filter(|d| d.id == key).map(|d| crate::markdown::write(&d.doc)) else { return };
             // États et valeurs repris de la liste d'aujourd'hui (elle a pu changer pendant
             // la rédaction).
-            let md = crate::assistant::check_edit(&md, &before).unwrap_or(md);
+            let md = crate::assistant::check_for(task, &md, Some(&before)).unwrap_or(md);
             if app.replace_doc_text(key, &md) {
                 if let Some(p) = proposal_mut(app, key, i) {
                     p.state = ProposalState::Applied;
@@ -515,19 +523,22 @@ fn apply(app: &mut App, key: u64, i: usize) {
     }
 }
 
-/// Envoie le message saisi : le modèle rédige dans une tâche de fond.
-fn send(app: &mut App, ctx: &egui::Context, key: u64) {
+/// Envoie le message saisi, ou une demande toute faite (`fixed` : tâche et texte montré,
+/// par exemple « Corriger l'orthographe ») : le modèle rédige dans une tâche de fond.
+fn send(app: &mut App, ctx: &egui::Context, key: u64, fixed: Option<(Task, String)>) {
     if app.assistant.job.is_some() {
         return;
     }
     let current = app.current().filter(|d| d.id == key).map(|d| crate::markdown::write(&d.doc));
     let profile = app.assistant.chats.get(&key).and_then(|c| c.profile.clone()).and_then(|r| crate::ui::ai::profile_text(app, &r)).unwrap_or_default();
     let Some(chat) = app.assistant.chats.get_mut(&key) else { return };
-    let request = std::mem::take(&mut chat.input).trim().to_string();
+    let (task, request) = match fixed {
+        Some((t, text)) => (t, text),
+        None => (chat.task, std::mem::take(&mut chat.input).trim().to_string()),
+    };
     if request.is_empty() {
         return;
     }
-    let task = chat.task;
     let earlier: Vec<String> = chat.messages.iter().filter(|m| matches!(m.who, Who::Me)).map(|m| m.text.clone()).collect();
     // Liste donnée au modèle : la proposition en attente si on l'affine, sinon la liste ouverte.
     let pending = chat.pending().map(|p| {
@@ -535,9 +546,9 @@ fn send(app: &mut App, ctx: &egui::Context, key: u64) {
         (p.task, p.md.clone())
     });
     let base = match (task, pending) {
-        (Task::Edit, Some((Task::Edit, md))) => Some(md),
-        (Task::Edit, _) => current,
-        (Task::NewList, _) => None,
+        (t, Some((pt, md))) if t.rewrites() && pt.rewrites() => Some(md),
+        (t, _) if t.rewrites() => current,
+        _ => None,
     };
     chat.messages.push(Message { who: Who::Me, text: request.clone(), proposal: None });
     let (system, user) = crate::assistant::prompt(task, &request, &profile, base.as_deref(), &earlier);

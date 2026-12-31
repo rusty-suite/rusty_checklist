@@ -20,6 +20,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 - Assistant beaucoup plus rapide : nouveau moteur llama.cpp (même modèle, rien à retélécharger) ; une liste en une quinzaine de secondes au lieu d'une minute et demie sur le processeur.
 - Carte graphique utilisable par l'IA (Vulkan : NVIDIA, AMD, Intel) : réglage « Calcul de l'IA » dans la section IA (Automatique, Processeur seulement, Carte graphique), cartes détectées et endroit de la dernière rédaction. Automatique : carte dédiée s'il y en a une, sinon le processeur.
 - Poste sans Vulkan (pas de pilote graphique) : le programme démarre et l'IA tourne sur le processeur avec l'ancien moteur.
+- Bouton « Corriger l'orthographe » dans la conversation : l'IA corrige l'orthographe, la grammaire et la ponctuation de toute la liste (titres, lignes, notes, valeurs), sans rien changer d'autre ; les cases cochées le restent ; proposition à appliquer ou refuser.
+- Administration : réglage « Calcul de l'IA » du serveur, ses cartes graphiques et l'endroit de la dernière rédaction.
 
 ### Modifié
 - Le programme Windows n'a plus besoin des bibliothèques Visual C++ (runtime lié dans l'exe).
