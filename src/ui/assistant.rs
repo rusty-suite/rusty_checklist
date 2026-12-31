@@ -8,8 +8,9 @@
 //!   Ctrl+Z : l'application est une seule étape de l'historique) ;
 //! - on peut affiner : tant qu'une proposition attend, le message suivant la reprend.
 //!
-//! Une conversation par onglet (clé : identifiant du document ; 0 = aucune liste ouverte,
-//! seulement « Nouvelle liste »). Une seule rédaction à la fois : le modèle tient en mémoire
+//! Chaque onglet est indépendant (règle de l'utilisateur) : colonne ouverte ou fermée,
+//! conversation et profil choisi sont propres à l'onglet (clé : identifiant du document ;
+//! 0 = aucune liste ouverte, seulement « Nouvelle liste »). Une seule rédaction à la fois : le modèle tient en mémoire
 //! une fois et travaille sur le processeur.
 
 use crate::app::App;
@@ -17,7 +18,7 @@ use crate::assistant::Task;
 use crate::line_diff::{self, Change};
 use rusty_ui::icons::phosphor as ph;
 use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -61,11 +62,13 @@ pub struct Chat {
     messages: Vec<Message>,
     input: String,
     task: Task,
+    /// Profil d'écriture suivi par cette conversation (`None` : aucun).
+    profile: Option<crate::profiles::ProfileRef>,
 }
 
 impl Chat {
-    fn new(task: Task) -> Chat {
-        Chat { messages: Vec::new(), input: String::new(), task }
+    fn new(task: Task, profile: Option<crate::profiles::ProfileRef>) -> Chat {
+        Chat { messages: Vec::new(), input: String::new(), task, profile }
     }
 
     /// Proposition en attente (la dernière), que le prochain message affine.
@@ -93,18 +96,23 @@ struct Job {
 /// État de l'assistant dans le programme.
 #[derive(Default)]
 pub struct Assistant {
-    /// Colonne de conversation affichée.
-    pub open: bool,
+    /// Onglets dont la colonne de conversation est ouverte.
+    open: HashSet<u64>,
     chats: HashMap<u64, Chat>,
-    /// Profil d'écriture suivi (`None` : aucun) ; au départ, celui par défaut.
-    profile: Option<Option<crate::profiles::ProfileRef>>,
     job: Option<Job>,
 }
 
 impl Assistant {
-    /// Ouvre la colonne (ou la ferme).
-    pub fn toggle(&mut self) {
-        self.open = !self.open;
+    /// La colonne est-elle ouverte pour l'onglet `key` ?
+    pub fn is_open(&self, key: u64) -> bool {
+        self.open.contains(&key)
+    }
+
+    /// Ouvre (ou ferme) la colonne de l'onglet `key`, sans toucher aux autres.
+    pub fn toggle(&mut self, key: u64) {
+        if !self.open.remove(&key) {
+            self.open.insert(key);
+        }
     }
 }
 
@@ -144,9 +152,6 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     let key = key_of(app);
     let editable = can_edit(app);
     let default_task = if editable { Task::Edit } else { Task::NewList };
-    if app.assistant.profile.is_none() {
-        app.assistant.profile = Some(app.settings.default_profile.clone());
-    }
     let profiles = crate::ui::ai::all_profiles(app);
     let installed = crate::llm_model::installed(&app.work_dir);
     let current = app.current().map(|d| crate::markdown::write(&d.doc));
@@ -187,7 +192,8 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
 
-    let chat = app.assistant.chats.entry(key).or_insert_with(|| Chat::new(default_task));
+    let default_profile = app.settings.default_profile.clone();
+    let chat = app.assistant.chats.entry(key).or_insert_with(|| Chat::new(default_task, default_profile));
     if !editable {
         chat.task = Task::NewList;
     }
@@ -199,7 +205,7 @@ pub fn panel(app: &mut App, ui: &mut egui::Ui) {
     if !editable && key != 0 {
         ui.label(Text::Caption.rich(lang.t("assistant.read_only")).color(tk::TEXT_MUTED));
     }
-    let profile = app.assistant.profile.get_or_insert(None);
+    let profile = &mut chat.profile;
     ui.horizontal(|ui| {
         ui.label(Text::Label.rich(lang.t("assistant.profile")));
         let shown = profile.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| lang.t("assistant.profile_no"));
@@ -400,7 +406,9 @@ fn poll(app: &mut App, ctx: &egui::Context) {
 fn finish(app: &mut App, ctx: &egui::Context, key: u64, act: Option<Act>) {
     let Some(act) = act else { return };
     match act {
-        Act::Close => app.assistant.open = false,
+        Act::Close => {
+            app.assistant.open.remove(&key);
+        }
         Act::Clear => {
             app.assistant.chats.remove(&key);
         }
@@ -416,7 +424,7 @@ fn finish(app: &mut App, ctx: &egui::Context, key: u64, act: Option<Act>) {
         Act::OpenProfiles => {
             app.section = crate::app::Section::Ai;
             app.ai.view = crate::ui::ai::AiView::Profiles;
-            if let Some(Some(r)) = app.assistant.profile.clone() {
+            if let Some(r) = app.assistant.chats.get(&key).and_then(|c| c.profile.clone()) {
                 crate::ui::ai::open_profile(app, r);
             }
         }
@@ -478,7 +486,7 @@ fn send(app: &mut App, ctx: &egui::Context, key: u64) {
         return;
     }
     let current = app.current().filter(|d| d.id == key).map(|d| crate::markdown::write(&d.doc));
-    let profile = app.assistant.profile.clone().flatten().and_then(|r| crate::ui::ai::profile_text(app, &r)).unwrap_or_default();
+    let profile = app.assistant.chats.get(&key).and_then(|c| c.profile.clone()).and_then(|r| crate::ui::ai::profile_text(app, &r)).unwrap_or_default();
     let Some(chat) = app.assistant.chats.get_mut(&key) else { return };
     let request = std::mem::take(&mut chat.input).trim().to_string();
     if request.is_empty() {

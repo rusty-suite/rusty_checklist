@@ -35,6 +35,9 @@ pub struct OpenDoc {
     pub history: crate::history::History,
     /// Ligne choisie (anneau teal sur la page, panneau de droite).
     pub selected: Option<usize>,
+    /// État de la vue de cet onglet quand il n'est pas affiché (mode, zoom, recherche) :
+    /// chaque onglet garde le sien (voir `App::switch_to`).
+    pub view: Option<crate::app::TabView>,
 }
 
 /// Prochain identifiant d'onglet.
@@ -78,7 +81,7 @@ impl OpenDoc {
     }
 
     fn new(path: PathBuf, doc: crate::model::Document, mtime: Option<SystemTime>, remote: Option<crate::remote::RemoteLink>) -> Self {
-        Self { path, doc, mtime, dirty_since: None, id: next_id(), remote, draft: false, history: Default::default(), selected: None }
+        Self { path, doc, mtime, dirty_since: None, id: next_id(), remote, draft: false, history: Default::default(), selected: None, view: None }
     }
 
     /// Nature du document ouvert (badge de la barre d'outils, icône de l'onglet).

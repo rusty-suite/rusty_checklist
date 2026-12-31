@@ -101,6 +101,15 @@ pub struct SavedLogin {
 /// Révision actuelle des réglages d'affichage (1 : vue « Pages » par défaut).
 const LAYOUT_REV: u8 = 1;
 
+/// État de la vue propre à un onglet : chaque onglet est indépendant des autres (règle de
+/// l'utilisateur) ; changer d'onglet range l'état du précédent et reprend celui du suivant.
+#[derive(Clone, Debug)]
+pub struct TabView {
+    pub mode: DocMode,
+    pub zoom: ui_kit::page_editor::Zoom,
+    pub search: String,
+}
+
 /// Manière de travailler sur la checklist ouverte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocMode {
@@ -297,6 +306,8 @@ pub struct App {
     /// Remplir les cases, éditer les lignes, ou écrire le Markdown.
     pub mode: DocMode,
     pub edit_state: crate::ui::page::EditState,
+    /// Onglet dont l'état de vue est chargé (voir `switch_to`).
+    pub view_doc: Option<u64>,
     pub confirm: Option<Confirm>,
 }
 
@@ -382,6 +393,7 @@ impl App {
             fetches: Vec::new(),
             last_refresh: 0.0,
             edit_state: Default::default(),
+            view_doc: None,
         };
         app.migrate_settings();
         app.templates = crate::templates::load(&app.work_dir);
@@ -419,14 +431,14 @@ impl App {
     /// Ouvre une liste du serveur dans un onglet (ou affiche son onglet).
     pub fn open_remote(&mut self, conn: std::sync::Arc<crate::remote::Connection>, data: &crate::protocol::ListData) {
         if let Some(i) = self.docs.iter().position(|d| d.remote.as_ref().is_some_and(|r| r.path == data.path && r.conn.base == conn.base)) {
-            self.active = i;
+            self.switch_to(i);
             self.section = Section::Checklist;
             return;
         }
         let label = format!("{}/{}", crate::remote::host_key(&conn.base), data.path);
         let link = crate::remote::RemoteLink::new(conn, data);
         self.docs.push(OpenDoc::remote(link, &label));
-        self.active = self.docs.len() - 1;
+        self.switch_to(self.docs.len() - 1);
         self.section = Section::Checklist;
         // Une liste du serveur se remplit : pas d'édition de structure à distance.
         self.mode = DocMode::Fill;
@@ -598,17 +610,52 @@ impl App {
 
     // ── Checklists ─────────────────────────────────────────────────────────────
 
+    /// Affiche l'onglet `i` : l'état de l'onglet quitté (mode, zoom, recherche) est rangé
+    /// avec lui, celui de l'onglet affiché est repris. Un onglet tout juste ouvert part de
+    /// l'état actuel (son mode est choisi par celui qui l'ouvre), recherche vide.
+    pub fn switch_to(&mut self, i: usize) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if i != self.active {
+            let view = TabView { mode: self.mode, zoom: self.zoom, search: std::mem::take(&mut self.search) };
+            if let Some(d) = self.docs.get_mut(self.active) {
+                d.view = Some(view);
+            }
+            self.edit_state.clear();
+        }
+        self.active = i;
+        self.restore_view();
+    }
+
+    /// Reprend l'état de vue de l'onglet affiché (après un changement d'onglet, ou la
+    /// fermeture de celui qui était affiché).
+    pub fn restore_view(&mut self) {
+        let Some(d) = self.docs.get_mut(self.active) else { return };
+        if self.view_doc == Some(d.id) {
+            return;
+        }
+        if let Some(v) = d.view.take() {
+            self.mode = v.mode;
+            self.zoom = v.zoom;
+            self.search = v.search;
+        } else {
+            self.search.clear();
+        }
+        self.view_doc = Some(d.id);
+    }
+
     /// Ouvre une checklist (ou affiche son onglet si elle est déjà ouverte).
     pub fn open(&mut self, path: &Path) {
         if let Some(i) = self.docs.iter().position(|d| d.path == path) {
-            self.active = i;
+            self.switch_to(i);
             self.section = Section::Checklist;
             return;
         }
         match OpenDoc::open(path) {
             Ok(doc) => {
                 self.docs.push(doc);
-                self.active = self.docs.len() - 1;
+                self.switch_to(self.docs.len() - 1);
                 self.section = Section::Checklist;
                 self.set_mode(DocMode::Fill);
                 self.remember(path);
@@ -776,7 +823,7 @@ impl App {
             Ok(mut d) => {
                 d.draft = true;
                 self.docs.push(d);
-                self.active = self.docs.len() - 1;
+                self.switch_to(self.docs.len() - 1);
                 self.section = Section::Checklist;
                 true
             }
@@ -1803,7 +1850,7 @@ impl App {
             self.close(self.active);
         }
         if pressed(Modifiers::COMMAND, Key::Tab) && !self.docs.is_empty() {
-            self.active = (self.active + 1) % self.docs.len();
+            self.switch_to((self.active + 1) % self.docs.len());
         }
         if pressed(Modifiers::COMMAND, Key::N) {
             self.new_blank();
