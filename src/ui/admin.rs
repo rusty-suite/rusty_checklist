@@ -176,6 +176,28 @@ fn assistant_model(ui: &mut egui::Ui, lang: &crate::lang::Lang, view: &AdminView
         if !m.error.is_empty() {
             ui.label(Text::Caption.rich(&m.error).color(tk::DANGER));
         }
+        // « Calcul de l'IA » du serveur : processeur, carte graphique ou automatique.
+        ui.separator();
+        ui.label(Text::LabelStrong.rich(lang.t("ai.compute_title")).color(tk::TEXT_PRIMARY));
+        ui.horizontal_wrapped(|ui| {
+            use crate::protocol::Compute;
+            for (c, key, help) in [(Compute::Auto, "ai.compute_auto", "ai.compute_auto_help"), (Compute::Cpu, "ai.compute_cpu", "ai.compute_cpu_help"), (Compute::Gpu, "ai.compute_gpu", "ai.compute_gpu_help")] {
+                if ui.radio(m.compute == c, lang.t(key)).on_hover_text(lang.t(help)).clicked() && m.compute != c {
+                    *op = Some(AdminOp::AssistantCompute { compute: c });
+                }
+            }
+        });
+        if m.devices.is_empty() {
+            ui.label(Text::Caption.rich(lang.t("ai.compute_no_card")).color(tk::TEXT_MUTED));
+        }
+        for (name, integrated) in &m.devices {
+            let kind = lang.t(if *integrated { "ai.compute_integrated" } else { "ai.compute_dedicated" });
+            ui.label(Text::Caption.rich(format!("{name} — {kind}")).color(tk::TEXT_SECONDARY));
+        }
+        if !m.place.is_empty() {
+            let text = if m.place == "cpu" { lang.t("ai.compute_ran_cpu") } else { lang.tf("ai.compute_ran_gpu", &[("name", &m.place)]) };
+            ui.label(Text::Caption.rich(text).color(tk::TEXT_MUTED));
+        }
     });
 }
 

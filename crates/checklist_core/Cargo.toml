@@ -25,7 +25,10 @@ tokenizers = { version = "0.21", default-features = false, features = ["onig"], 
 sha1 = { version = "0.10", optional = true }
 # Description d'images (fonction `assistant`) : lecture de l'image donnée au modèle.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+# Moteur principal du modèle de rédaction : llama.cpp, processeur ou carte graphique (Vulkan :
+# NVIDIA, AMD, Intel). Compilation : voir llama_env.sh (Vulkan SDK, libclang, CMake).
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["vulkan"], optional = true }
 rusty_core = { git = "https://github.com/rusty-suite/rusty_kit", tag = "v0.24.0" }
 
 [features]
-assistant = ["dep:candle-core", "dep:candle-transformers", "dep:tokenizers", "dep:sha1", "dep:image"]
+assistant = ["dep:candle-core", "dep:candle-transformers", "dep:tokenizers", "dep:sha1", "dep:image", "dep:llama-cpp-2"]

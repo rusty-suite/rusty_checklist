@@ -87,6 +87,9 @@ pub struct Settings {
     /// Profil d'écriture utilisé par défaut par l'assistant.
     #[serde(default)]
     pub default_profile: Option<crate::profiles::ProfileRef>,
+    /// Où faire tourner l'IA (processeur, carte graphique, automatique).
+    #[serde(default)]
+    pub ai_compute: crate::engine::Compute,
 }
 
 
@@ -1949,6 +1952,7 @@ impl eframe::App for App {
         self.poll_jobs(ctx);
         self.poll_image_descriptions(ctx);
         self.poll_uploads(ctx);
+        crate::ui::assistant::set_compute(self.settings.ai_compute);
         self.shortcuts(ctx);
         self.autosave(now);
 

@@ -70,6 +70,19 @@ pub struct AdminView {
     pub assistant: Option<AssistantModel>,
 }
 
+/// Où faire tourner le modèle de rédaction (réglage « Calcul de l'IA », dans le programme et
+/// pour le serveur ; voir `engine`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Compute {
+    /// Carte graphique dédiée s'il y en a une, sinon le processeur.
+    #[default]
+    Auto,
+    Cpu,
+    /// Carte graphique (dédiée, sinon intégrée) ; processeur s'il n'y en a aucune d'utilisable.
+    Gpu,
+}
+
 /// État du modèle de langage de l'assistant sur le serveur.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AssistantModel {
@@ -82,6 +95,15 @@ pub struct AssistantModel {
     /// Dernière erreur de téléchargement.
     #[serde(default)]
     pub error: String,
+    /// Réglage « Calcul de l'IA » du serveur.
+    #[serde(default)]
+    pub compute: Compute,
+    /// Cartes graphiques du serveur (nom, « intégrée » ou non).
+    #[serde(default)]
+    pub devices: Vec<(String, bool)>,
+    /// Où le modèle a tourné la dernière fois (`""` : pas encore ; « cpu » ; nom de la carte).
+    #[serde(default)]
+    pub place: String,
 }
 
 /// État de l'assistant du serveur pour le compte connecté (`/api/assistant/status`).
@@ -116,6 +138,8 @@ pub enum AdminOp {
     SetAssistant { name: String, assistant: bool },
     /// Modèle de l'assistant sur le serveur : télécharger (`true`) ou supprimer (`false`).
     AssistantModel { install: bool },
+    /// Réglage « Calcul de l'IA » du serveur.
+    AssistantCompute { compute: Compute },
 }
 
 /// Réponse à une opération : vue à jour, ou code d'erreur (`name`, `password`, `exists`,

@@ -69,14 +69,9 @@ fn describe(vision: &mut Option<crate::vision::Vision>, job: &Job) -> Result<Str
     // Traduction par le modèle de rédaction, s'il est installé ; sinon l'anglais reste.
     let Some(language) = job.language.filter(|_| crate::llm_model::installed(&job.data_dir)) else { return Ok(caption) };
     let (system, user) = crate::vision::translation_prompt(&caption, language);
-    let mut guard = crate::ui::assistant::engine().lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        match crate::llm::Llm::load(&crate::llm_model::dir(&job.data_dir)) {
-            Ok(m) => *guard = Some(m),
-            Err(_) => return Ok(caption),
-        }
-    }
-    let answer = guard.as_mut().expect("modèle chargé").generate(&system, &user, 80, &mut |_| true).unwrap_or_default();
+    let answer = crate::ui::assistant::with_engine(&crate::llm_model::dir(&job.data_dir), |llm| llm.generate(&system, &user, 80, &mut |_| true))
+        .and_then(|r| r)
+        .unwrap_or_default();
     Ok(crate::vision::clean_translation(&answer, &caption).unwrap_or(caption))
 }
 
