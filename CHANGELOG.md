@@ -16,6 +16,10 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Corrigé
+- La croix « Retirer cette image » d'une image jointe clignotait quand la souris était dessus.
+- Chaque onglet est indépendant : ouvrir la conversation avec l'assistant, choisir un profil, le mode (Remplir, Éditer, Texte), le zoom ou une recherche ne change plus les autres onglets.
+
 ## [0.30.1] - 2026-12-30
 
 ### Corrigé
