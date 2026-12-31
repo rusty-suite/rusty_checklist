@@ -54,6 +54,14 @@ pub struct RemoteUi {
     pub(crate) error: Option<String>,
     /// Premier contact : empreinte à confirmer (adresse, empreinte, empreinte annoncée).
     trust: Option<(String, String, Option<String>)>,
+    /// Certificat changé depuis la dernière connexion (serveur réinstallé ?) : (adresse,
+    /// ancienne empreinte, nouvelle, empreinte annoncée sur le réseau local). Rien n'est
+    /// envoyé tant que la personne ne l'a pas acceptée.
+    changed: Option<(String, String, String, Option<String>)>,
+    /// Case « je suis sûr » cochée pour le certificat changé.
+    changed_sure: bool,
+    /// Serveur mémorisé à retirer (confirmation en deux clics).
+    forget_ask: Option<String>,
     /// Dernière lecture des listes (relues seules toutes les 15 s quand la page est ouverte).
     loaded_at: f64,
     /// Recherche saisie et ses derniers résultats.
@@ -306,10 +314,15 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
                 }
                 match app.settings.known_servers.get(&key) {
                     Some(known) if known.eq_ignore_ascii_case(&fp) => login(app, ctx, base, fp),
-                    // Empreinte différente de celle déjà connue : refus (serveur remplacé ou usurpé).
-                    Some(_) => {
+                    // Empreinte différente de celle déjà connue (serveur réinstallé, ou usurpé) :
+                    // rien n'est envoyé ; la personne compare et décide (voir `connect_form`).
+                    Some(old) => {
+                        let old = old.clone();
                         app.remote_ui.end_splash(ctx, false);
-                        app.remote_ui.error = Some(lang.t("remote.err_changed"));
+                        app.remote_ui.auto_running = false;
+                        let announced = app.discovery.found.iter().find(|r| r.urls.iter().any(|u| remote::host_key(&remote::normalize(u)) == key)).map(|r| r.fingerprint.clone());
+                        app.remote_ui.changed = Some((base, old, fp, announced));
+                        app.remote_ui.changed_sure = false;
                     }
                     None => {
                         app.remote_ui.splash = None;
@@ -620,6 +633,39 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
         }
         return;
     }
+    // Certificat changé : comparaison et accord explicite avant tout envoi.
+    if let Some((base, old, new, announced)) = app.remote_ui.changed.clone() {
+        ui_kit::card(ui, |ui| {
+            ui.label(Text::LabelStrong.rich(lang.t("remote.changed_title")).color(tk::TEXT_PRIMARY));
+            ui_kit::banner(ui, Tone::Warning, &lang.tf("remote.changed_text", &[("server", &base)]), None);
+            ui.label(Text::Caption.rich(lang.t("remote.changed_old")).color(tk::TEXT_MUTED));
+            ui_kit::copy_value(ui, "remote_fp_old", &old);
+            ui.label(Text::Caption.rich(lang.t("remote.changed_new")).color(tk::TEXT_MUTED));
+            ui_kit::copy_value(ui, "remote_fp_new", &new);
+            match &announced {
+                Some(a) if a.eq_ignore_ascii_case(&new) => ui_kit::banner(ui, Tone::Success, &lang.t("remote.trust_announced_same"), None),
+                Some(_) => ui_kit::banner(ui, Tone::Error, &lang.t("remote.trust_announced_diff"), None),
+                None => {
+                    ui.label(Text::Caption.rich(lang.t("remote.trust_check")).color(tk::TEXT_MUTED));
+                }
+            }
+            ui.checkbox(&mut app.remote_ui.changed_sure, lang.t("remote.changed_sure"));
+            ui.horizontal_wrapped(|ui| {
+                let sure = app.remote_ui.changed_sure;
+                if ui.add_enabled(sure, egui::Button::new(lang.t("remote.changed_trust"))).clicked() {
+                    app.settings.known_servers.insert(remote::host_key(&base), new.clone());
+                    app.save_settings();
+                    app.remote_ui.changed = None;
+                    login(app, ui.ctx(), base.clone(), new.clone());
+                }
+                if ui_kit::button(ui, &lang.t("web.cancel"), ButtonKind::Quiet).clicked() {
+                    app.remote_ui.changed = None;
+                    app.remote_ui.password.clear();
+                }
+            });
+        });
+        return;
+    }
     // Premier contact : l'empreinte est montrée avant d'envoyer le mot de passe.
     if let Some((base, fp, announced)) = app.remote_ui.trust.clone() {
         ui_kit::card(ui, |ui| {
@@ -646,6 +692,54 @@ fn connect_form(app: &mut App, ui: &mut egui::Ui) {
             });
         });
         return;
+    }
+    // Serveurs mémorisés : se connecter à l'un d'eux, ou le retirer (identifiants et
+    // empreinte oubliés : la prochaine connexion redemandera de confirmer le certificat).
+    let saved = crate::ui::servers::profiles(app);
+    if !saved.is_empty() {
+        let mut connect: Option<String> = None;
+        let mut remove: Option<String> = None;
+        ui_kit::card(ui, |ui| {
+            ui.label(Text::LabelStrong.rich(lang.t("remote.saved_title")).color(tk::TEXT_PRIMARY));
+            for p in &saved {
+                ui.horizontal_wrapped(|ui| {
+                    let (dot, color) = match p.reachable {
+                        Some(true) => ("●", tk::SUCCESS),
+                        Some(false) => ("●", tk::DANGER),
+                        None => ("○", tk::TEXT_MUTED),
+                    };
+                    ui.label(Text::Body.rich(dot).color(color));
+                    ui.label(Text::Body.rich(format!("{} — {}", p.key, p.user)).color(tk::TEXT_SECONDARY));
+                    if ui_kit::button(ui, &lang.t("remote.saved_connect"), ButtonKind::Secondary).clicked() {
+                        connect = Some(p.key.clone());
+                    }
+                    let asking = app.remote_ui.forget_ask.as_deref() == Some(p.key.as_str());
+                    let label = lang.t(if asking { "remote.saved_remove_confirm" } else { "remote.saved_remove" });
+                    if ui_kit::button(ui, &label, if asking { ButtonKind::Destructive } else { ButtonKind::Quiet }).clicked() {
+                        if asking {
+                            remove = Some(p.key.clone());
+                        } else {
+                            app.remote_ui.forget_ask = Some(p.key.clone());
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(key) = remove {
+            app.settings.saved_logins.remove(&key);
+            app.settings.known_servers.remove(&key);
+            if remote::host_key(&remote::normalize(&app.settings.last_server)) == key {
+                app.settings.last_server.clear();
+            }
+            app.save_settings();
+            app.remote_ui.forget_ask = None;
+            app.toasts.push(Tone::Success, lang.t("remote.saved_removed"), key);
+        }
+        if let Some(key) = connect {
+            app.remote_ui.forget_ask = None;
+            connect_saved(app, ui.ctx(), &[key]);
+        }
+        ui.add_space(tk::SPACE_2);
     }
     ui_kit::card(ui, |ui| {
         // Serveurs trouvés sur le réseau : un clic remplit l'adresse.
