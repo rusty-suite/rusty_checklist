@@ -23,13 +23,15 @@ use rusty_ui::{self as ui_kit, tokens as tk, ButtonKind, Text, Tone};
 pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
     if app.docs.is_empty() {
         // Sans liste ouverte, l'assistant peut rédiger une nouvelle liste.
-        if app.assistant.open {
+        if app.assistant.is_open(0) {
             egui::SidePanel::right("rcl_chat_empty").exact_width(super::assistant::WIDTH).frame(egui::Frame::new().fill(tk::BG_PANEL).inner_margin(ui_kit::theme::margin(tk::SPACE_3))).show(ctx, |ui| super::assistant::panel(app, ui));
         }
         ui_kit::content(ctx, true, |ui| empty(app, ui));
         return;
     }
     app.active = app.active.min(app.docs.len() - 1);
+    // Onglet affiché changé (fermeture de celui qui l'était…) : son propre état de vue.
+    app.restore_view();
     super::field_input::set_current_doc(ctx, app.docs[app.active].id);
     // Origine des images de la liste affichée, avant toute vue (écran, panneau, feuille) :
     // sans elle, ajouter une image était impossible et les vignettes restaient vides.
@@ -48,8 +50,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
         app.active = app.active.min(app.docs.len() - 1);
         doc_banner(app, ui);
         panes::top_strip(ui, "rcl_tools", tk::TOOLS_ROW, tk::BG_WINDOW, |ui| tools(app, ui));
-        // Conversation avec l'assistant : colonne tout à droite, dans tous les modes.
-        if app.assistant.open {
+        // Conversation avec l'assistant : colonne tout à droite, dans tous les modes ; ouverte
+        // pour cet onglet seulement (chaque onglet est indépendant).
+        if app.assistant.is_open(app.docs[app.active].id) {
             panes::side_column(ui, "rcl_chat", Side::Right, Width::Resizable { default: super::assistant::WIDTH, min: 280.0, max: 560.0 }, tk::BG_PANEL, |ui| super::assistant::panel(app, ui));
         }
         if app.mode == DocMode::Text {
@@ -84,8 +87,8 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
         if ui_kit::button_icon(ui, ph::FOLDER_OPEN, &lang.t("checklist.go_files"), ButtonKind::Secondary).clicked() {
             app.section = Section::Files;
         }
-        if !app.assistant.open && ui_kit::button_icon(ui, ph::SPARKLE, &lang.t("assistant.create_with"), ButtonKind::Secondary).clicked() {
-            app.assistant.open = true;
+        if !app.assistant.is_open(0) && ui_kit::button_icon(ui, ph::SPARKLE, &lang.t("assistant.create_with"), ButtonKind::Secondary).clicked() {
+            app.assistant.toggle(0);
         }
     });
 }
@@ -157,7 +160,7 @@ fn tabs(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if let Some(i) = ev.select {
-        app.active = i;
+        app.switch_to(i);
     }
     if let Some(i) = ev.close.or(close) {
         app.close(i);
@@ -301,8 +304,9 @@ fn tools(app: &mut App, ui: &mut egui::Ui) {
         app.save_settings();
     }
     // Assistant de rédaction (modèle local) : conversation dans une colonne à droite.
-    if pe::toggle_icon(ui, app.assistant.open, ph::SPARKLE, &lang.t("assistant.open")).clicked() {
-        app.assistant.toggle();
+    let key = app.current().map(|d| d.id).unwrap_or(0);
+    if pe::toggle_icon(ui, app.assistant.is_open(key), ph::SPARKLE, &lang.t("assistant.open")).clicked() {
+        app.assistant.toggle(key);
     }
     // Images jointes (mode Éditer) : choix dans l'explorateur ; dépôt sur la fenêtre aussi.
     if app.mode == DocMode::Edit && app.current().is_some() && pe::toggle_icon(ui, false, ph::IMAGE, &lang.t("images.add")).clicked() {

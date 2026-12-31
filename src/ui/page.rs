@@ -467,8 +467,10 @@ fn draw_field_images(ui: &mut egui::Ui, painter: &egui::Painter, area: Rect, ref
             draw_thumb(painter, cell, im, s);
         }
         if let Some((lang, id)) = remove {
-            let hit = ui.interact(cell, id.with(("img", k)), egui::Sense::hover());
-            if hit.hovered() {
+            // Bouton montré quand le pointeur est SUR la vignette (sa position), pas quand la
+            // vignette est « survolée » : sinon le bouton, une fois dessiné, prenait le survol,
+            // la vignette ne l'était plus, le bouton disparaissait… et la croix clignotait.
+            if ui.rect_contains_pointer(cell) {
                 let b = Rect::from_min_size(Pos2::new(cell.right() - 14.0 * s.max(0.8), cell.top()), Vec2::splat(14.0 * s.max(0.8)));
                 let r = ui.interact(b, id.with(("img_rm", k)), egui::Sense::click()).on_hover_text(lang.t("images.remove"));
                 ui.painter().rect_filled(b, 3.0, if r.hovered() { tk::DANGER } else { tk::INK_MUTED });
