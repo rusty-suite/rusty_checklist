@@ -26,6 +26,9 @@ pub struct AiState {
     pub download: super::model_download::Download,
     /// Téléchargement du modèle de description d'images.
     pub vision: super::model_download::Download,
+    /// Cartes graphiques vues par llama.cpp (lues une fois, en tâche de fond).
+    devices: Option<Vec<crate::engine::Device>>,
+    devices_rx: Option<std::sync::mpsc::Receiver<Vec<crate::engine::Device>>>,
     /// Profil ouvert dans l'éditeur, son texte et son nom en cours de saisie.
     pub open: Option<ProfileRef>,
     text: String,
@@ -150,6 +153,8 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
             ui.label(Text::Caption.rich(lang.t("ai.server_note")).color(tk::TEXT_MUTED));
         });
     });
+    ui.add_space(tk::SPACE_3);
+    compute_card(app, ui, &lang);
     ui.add_space(tk::SPACE_3);
     vision_card(app, ui, &lang);
     ui.add_space(tk::SPACE_3);
@@ -640,5 +645,59 @@ fn vision_card(app: &mut App, ui: &mut egui::Ui, lang: &crate::lang::Lang) {
             }
         }
     });
+}
+
+/// « Calcul de l'IA » : processeur, carte graphique ou automatique ; cartes détectées et
+/// endroit où le modèle a tourné la dernière fois.
+fn compute_card(app: &mut App, ui: &mut egui::Ui, lang: &crate::lang::Lang) {
+    use crate::engine::{Compute, Place};
+    // Cartes graphiques : lues une fois en tâche de fond (Vulkan peut prendre un instant).
+    if app.ai.devices.is_none() && app.ai.devices_rx.is_none() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::engine::devices());
+            ctx.request_repaint();
+        });
+        app.ai.devices_rx = Some(rx);
+    }
+    if let Some(d) = app.ai.devices_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        app.ai.devices = Some(d);
+        app.ai.devices_rx = None;
+    }
+    let mut changed = false;
+    ui_kit::card(ui, |ui| {
+        ui.label(Text::Heading.rich(lang.t("ai.compute_title")).color(tk::TEXT_PRIMARY));
+        for (c, key, help) in [(Compute::Auto, "ai.compute_auto", "ai.compute_auto_help"), (Compute::Cpu, "ai.compute_cpu", "ai.compute_cpu_help"), (Compute::Gpu, "ai.compute_gpu", "ai.compute_gpu_help")] {
+            if ui.radio_value(&mut app.settings.ai_compute, c, lang.t(key)).on_hover_text(lang.t(help)).changed() {
+                changed = true;
+            }
+        }
+        match &app.ai.devices {
+            None => {
+                ui.spinner();
+            }
+            Some(list) if list.is_empty() => {
+                let key = if crate::engine::vulkan_available() { "ai.compute_no_card" } else { "ai.compute_no_vulkan" };
+                ui.label(Text::Caption.rich(lang.t(key)).color(tk::TEXT_MUTED));
+            }
+            Some(list) => {
+                for d in list {
+                    let kind = lang.t(if d.integrated { "ai.compute_integrated" } else { "ai.compute_dedicated" });
+                    ui.label(Text::Caption.rich(format!("{} — {kind} · {:.1} Go", d.name, d.memory as f64 / 1_073_741_824.0)).color(tk::TEXT_SECONDARY));
+                }
+            }
+        }
+        if let Some(p) = crate::ui::assistant::last_place() {
+            let text = match p {
+                Place::Cpu => lang.t("ai.compute_ran_cpu"),
+                Place::Gpu(name) => lang.tf("ai.compute_ran_gpu", &[("name", &name)]),
+            };
+            ui.label(Text::Caption.rich(text).color(tk::TEXT_MUTED));
+        }
+    });
+    if changed {
+        app.save_settings();
+    }
 }
 
