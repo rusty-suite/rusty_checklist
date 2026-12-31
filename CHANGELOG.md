@@ -16,6 +16,10 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+### Ajouté
+- Certificat d'un serveur changé (serveur réinstallé) : ancienne et nouvelle empreinte montrées, case « je suis sûr » puis « Faire confiance au nouveau certificat et se connecter » ; rien n'est envoyé avant l'accord.
+- Liste des serveurs mémorisés dans la page de connexion : se connecter à l'un d'eux ou le retirer (identifiants et certificat oubliés, confirmation en deux clics).
+
 ## [0.31.0] - 2026-12-31
 
 ### Ajouté
