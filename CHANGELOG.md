@@ -16,6 +16,8 @@ et le projet respecte le [Versionnage sémantique](https://semver.org/lang/fr/) 
 
 ## [Non publié]
 
+## [0.31.0] - 2026-12-31
+
 ### Ajouté
 - Assistant beaucoup plus rapide : nouveau moteur llama.cpp (même modèle, rien à retélécharger) ; une liste en une quinzaine de secondes au lieu d'une minute et demie sur le processeur.
 - Carte graphique utilisable par l'IA (Vulkan : NVIDIA, AMD, Intel) : réglage « Calcul de l'IA » dans la section IA (Automatique, Processeur seulement, Carte graphique), cartes détectées et endroit de la dernière rédaction. Automatique : carte dédiée s'il y en a une, sinon le processeur.
